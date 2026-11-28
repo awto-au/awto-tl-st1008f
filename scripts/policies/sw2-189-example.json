@@ -1,0 +1,30 @@
+{
+  "target": "192.168.25.56",
+  "stale_s": 5,
+  "frozen_s": 60,
+  "carrier_grace_s": 3,
+  "modules": [
+    {
+      "port": "lan3",
+      "case_sensor": "sfp_p3",
+      "phy_sensor": "smbussfpp311",
+      "case_min_mc": 0,
+      "case_stop_mc": 65000,
+      "phy_stop_mc": 60000,
+      "vcc_min_mv": 3135,
+      "vcc_max_mv": 3465,
+      "source": "EXAMPLE: verify sensor mapping and module inventory before use. Issue #189 (2026-11-28): case rating 70 C, operational margin 5 C; separate PHY warning 60 C and critical 70 C. Supply 3.3 V +/-5%. FS SFP-10G-T datasheet pp. 2, 4: https://resource.fs.com/mall/file/datasheet/10g-t-sfp-plus.pdf (confirm part identity)."
+    },
+    {
+      "port": "lan4",
+      "case_sensor": "sfp_p4",
+      "phy_sensor": "smbussfpp411",
+      "case_min_mc": 0,
+      "case_stop_mc": 65000,
+      "phy_stop_mc": 60000,
+      "vcc_min_mv": 3135,
+      "vcc_max_mv": 3465,
+      "source": "EXAMPLE: verify sensor mapping and module inventory before use. Issue #189 (2026-11-28): case rating 70 C, operational margin 5 C; separate PHY warning 60 C and critical 70 C. Supply 3.3 V +/-5%. FS SFP-10G-T datasheet pp. 2, 4: https://resource.fs.com/mall/file/datasheet/10g-t-sfp-plus.pdf (confirm part identity)."
+    }
+  ]
+}

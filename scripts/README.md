@@ -675,3 +675,16 @@ Log: `tmp/logs/patch_rebase.log`.
 - Run: `python3 scripts/iperf_hwloop.py [--dur 10] [--udp-mbit 1000]`.
 - Line-rate iperf3 from selwyn (netns on VLANs 991/992) through sw2, ASIC-switched out lan3 -> cable -> lan6 and back. Loop detect off on both switches for the run, watchdogs + restore.
 - Log: `tmp/logs/iperf_hwloop.log`.
+
+## Protected stress testing (#189)
+
+`./dev.py stress-all IP --policy FILE` prints an offline operation plan; only
+`--execute` contacts/configures the switch. A reviewed per-module inventory and
+ratings are mandatory. Thermal and fast voltage monitoring are ready before any
+loop is activated; a fault cancels the owned load groups. Cleanup leaves loop
+ports down. **Port-down does not remove module power: unsafe modules require
+physical removal.** The lab additionally requires `--lab-ok`.
+
+`./dev.py rail-watch IP --policy FILE` is the standalone read-only guard and
+returns nonzero on a fault. Policy caveats, exact example operations and offline
+validation: [STRESS-PROTECTION-189.md](../docs/STRESS-PROTECTION-189.md).

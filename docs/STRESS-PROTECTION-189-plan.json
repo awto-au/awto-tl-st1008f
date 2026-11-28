@@ -1,0 +1,71 @@
+{
+  "target": "192.168.25.56",
+  "policy": "scripts/policies/sw2-189-example.json",
+  "run_token": "stress-all-39aa20d4f6b04d56b73229ceadb97956",
+  "order": [
+    "start read-only sensor SSH",
+    "5 s healthy baseline",
+    "preflight",
+    "loop setup (if requested)",
+    "wait at most 20 s for both carriers",
+    "ping",
+    "servers and loads",
+    "stop owned groups and leave loop ports down"
+  ],
+  "sensor_ssh": [
+    "ssh",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=3",
+    "-o",
+    "ServerAliveInterval=2",
+    "-o",
+    "ServerAliveCountMax=2",
+    "root@192.168.25.56",
+    "v() { x='?'; read -r x < \"$1\" 2>/dev/null || x='?'; }\nwhile :; do\nread -r boot < /proc/sys/kernel/random/boot_id\nread -r up rest < /proc/uptime\nprintf 'BEGIN %s %s\\n' \"$boot\" \"$up\"\nfor h in /sys/class/hwmon/hwmon*; do\n v \"$h/name\"; n=$x; printf 'H %s' \"$n\"\n for key in temp1_input temp1_max temp1_crit temp1_min temp1_lcrit temp1_max_alarm temp1_crit_alarm temp1_fault in0_input in0_min in0_max in0_lcrit in0_crit in0_min_alarm in0_max_alarm in0_lcrit_alarm in0_crit_alarm; do\n  if [ -e \"$h/$key\" ]; then v \"$h/$key\"; printf ' %s=%s' \"$key\" \"$x\"; fi\n done\n if [ \"$n\" = cpu_thermal ] && [ ! -e \"$h/temp1_crit\" ]; then\n  v /sys/class/thermal/thermal_zone0/trip_point_0_temp; printf ' temp1_crit=%s' \"$x\"\n fi\n printf '\\n'\ndone\nif [ -e /sys/class/net/lan3/flags ]; then\n v /sys/class/net/lan3/flags; flags=$x; v /sys/class/net/lan3/carrier\n printf 'P lan3 %s %s\\n' \"$((flags & 1))\" \"$x\"\nelse\n ip netns exec lp4 sh -c 'read -r f < /sys/class/net/lan3/flags; read -r c < /sys/class/net/lan3/carrier; printf \"P lan3 %s %s\\n\" \"$((f & 1))\" \"$c\"' 2>/dev/null\nfi\nif [ -e /sys/class/net/lan4/flags ]; then\n v /sys/class/net/lan4/flags; flags=$x; v /sys/class/net/lan4/carrier\n printf 'P lan4 %s %s\\n' \"$((flags & 1))\" \"$x\"\nelse\n ip netns exec lp4 sh -c 'read -r f < /sys/class/net/lan4/flags; read -r c < /sys/class/net/lan4/carrier; printf \"P lan4 %s %s\\n\" \"$((f & 1))\" \"$c\"' 2>/dev/null\nfi\nprintf 'END\\n'\nsleep 1\ndone"
+  ],
+  "switch_commands": {
+    "read_only_preflight": "set -e\ncommand -v setsid\ncommand -v iperf3\n! ip netns list | grep -q '^lp4'\n[ ! -e /sys/class/net/lan3/master ]\n[ ! -e /sys/class/net/lan4/master ]\n! ip -o addr show | grep -q '10[.]98[.]34[.]'\ncat /sys/class/net/lan4/address",
+    "loop_setup": "mkdir -p /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956 && setsid sh -c 'echo $$ > /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956/loop_setup.pid; sh -c '\"'\"'set -e; ip netns add lp4; ip link set lan4 down; ip link set lan4 netns lp4; ip -n lp4 link set lan4 address 3a:de:0a:91:10:f4; ip -n lp4 link set lo up; ip -n lp4 addr replace 10.98.34.2/30 dev lan4; ip addr replace 10.98.34.1/30 dev lan3; ip -n lp4 link set lan4 up; ip link set lan3 up'\"'\"' & child=$!; wait \"$child\"' stress-all-39aa20d4f6b04d56b73229ceadb97956-loop_setup",
+    "ping": "ping -c3 -W1 -I lan3 10.98.34.2",
+    "host_server": "mkdir -p /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956 && setsid sh -c 'echo $$ > /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956/host_server.pid; sh -c '\"'\"'iperf3 -s -p 5201'\"'\"' & child=$!; wait \"$child\"' stress-all-39aa20d4f6b04d56b73229ceadb97956-host_server",
+    "loop_server": "mkdir -p /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956 && setsid sh -c 'echo $$ > /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956/loop_server.pid; sh -c '\"'\"'ip netns exec lp4 iperf3 -s -p 5202 -B 10.98.34.2'\"'\"' & child=$!; wait \"$child\"' stress-all-39aa20d4f6b04d56b73229ceadb97956-loop_server",
+    "loop_client": "mkdir -p /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956 && setsid sh -c 'echo $$ > /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956/loop_client.pid; sh -c '\"'\"'iperf3 -c 10.98.34.2 -B 10.98.34.1 -p 5202 --bidir -t 30 -J'\"'\"' & child=$!; wait \"$child\"' stress-all-39aa20d4f6b04d56b73229ceadb97956-loop_client"
+  },
+  "host_load": [
+    "iperf3",
+    "-c",
+    "192.168.25.56",
+    "-B",
+    "192.168.25.30",
+    "-p",
+    "5201",
+    "--bidir",
+    "-P",
+    "4",
+    "-t",
+    "30",
+    "-J"
+  ],
+  "cleanup": "failed=0\nif [ -r /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956/vcc.pid ]; then\n read -r p < /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956/vcc.pid\n case \"$p\" in ''|*[!0-9]*|0|1) echo 'invalid owned PID' >&2; failed=1;; *)\n if tr '\\000' '\\n' < /proc/$p/cmdline 2>/dev/null | grep -Fxq stress-all-39aa20d4f6b04d56b73229ceadb97956-vcc; then\n  kill -TERM -- -\"$p\" 2>/dev/null || :\n  sleep 0.2\n  kill -KILL -- -\"$p\" 2>/dev/null || ! kill -0 -- -\"$p\" 2>/dev/null || failed=1\n elif kill -0 -- -\"$p\" 2>/dev/null; then\n  echo 'unverified process group: leader marker missing' >&2\n  failed=1\n fi\n ;; esac\nelse\n echo 'owned PID file missing; remote stop unverified' >&2\n failed=1\nfi\n[ \"$failed\" -eq 0 ]\nfailed=0\nif [ -r /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956/host_server.pid ]; then\n read -r p < /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956/host_server.pid\n case \"$p\" in ''|*[!0-9]*|0|1) echo 'invalid owned PID' >&2; failed=1;; *)\n if tr '\\000' '\\n' < /proc/$p/cmdline 2>/dev/null | grep -Fxq stress-all-39aa20d4f6b04d56b73229ceadb97956-host_server; then\n  kill -TERM -- -\"$p\" 2>/dev/null || :\n  sleep 0.2\n  kill -KILL -- -\"$p\" 2>/dev/null || ! kill -0 -- -\"$p\" 2>/dev/null || failed=1\n elif kill -0 -- -\"$p\" 2>/dev/null; then\n  echo 'unverified process group: leader marker missing' >&2\n  failed=1\n fi\n ;; esac\nelse\n echo 'owned PID file missing; remote stop unverified' >&2\n failed=1\nfi\nif [ -r /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956/loop_setup.pid ]; then\n read -r p < /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956/loop_setup.pid\n case \"$p\" in ''|*[!0-9]*|0|1) echo 'invalid owned PID' >&2; failed=1;; *)\n if tr '\\000' '\\n' < /proc/$p/cmdline 2>/dev/null | grep -Fxq stress-all-39aa20d4f6b04d56b73229ceadb97956-loop_setup; then\n  kill -TERM -- -\"$p\" 2>/dev/null || :\n  sleep 0.2\n  kill -KILL -- -\"$p\" 2>/dev/null || ! kill -0 -- -\"$p\" 2>/dev/null || failed=1\n elif kill -0 -- -\"$p\" 2>/dev/null; then\n  echo 'unverified process group: leader marker missing' >&2\n  failed=1\n fi\n ;; esac\nelse\n echo 'owned PID file missing; remote stop unverified' >&2\n failed=1\nfi\nif [ -r /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956/loop_server.pid ]; then\n read -r p < /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956/loop_server.pid\n case \"$p\" in ''|*[!0-9]*|0|1) echo 'invalid owned PID' >&2; failed=1;; *)\n if tr '\\000' '\\n' < /proc/$p/cmdline 2>/dev/null | grep -Fxq stress-all-39aa20d4f6b04d56b73229ceadb97956-loop_server; then\n  kill -TERM -- -\"$p\" 2>/dev/null || :\n  sleep 0.2\n  kill -KILL -- -\"$p\" 2>/dev/null || ! kill -0 -- -\"$p\" 2>/dev/null || failed=1\n elif kill -0 -- -\"$p\" 2>/dev/null; then\n  echo 'unverified process group: leader marker missing' >&2\n  failed=1\n fi\n ;; esac\nelse\n echo 'owned PID file missing; remote stop unverified' >&2\n failed=1\nfi\nif [ -r /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956/loop_client.pid ]; then\n read -r p < /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956/loop_client.pid\n case \"$p\" in ''|*[!0-9]*|0|1) echo 'invalid owned PID' >&2; failed=1;; *)\n if tr '\\000' '\\n' < /proc/$p/cmdline 2>/dev/null | grep -Fxq stress-all-39aa20d4f6b04d56b73229ceadb97956-loop_client; then\n  kill -TERM -- -\"$p\" 2>/dev/null || :\n  sleep 0.2\n  kill -KILL -- -\"$p\" 2>/dev/null || ! kill -0 -- -\"$p\" 2>/dev/null || failed=1\n elif kill -0 -- -\"$p\" 2>/dev/null; then\n  echo 'unverified process group: leader marker missing' >&2\n  failed=1\n fi\n ;; esac\nelse\n echo 'owned PID file missing; remote stop unverified' >&2\n failed=1\nfi\nip link set lan3 down\nif [ -e /sys/class/net/lan4 ]; then ip link set lan4 down; else ip -n lp4 link set lan4 down; fi\nip addr del 10.98.34.1/30 dev lan3 2>/dev/null || :\nif ip netns list | grep -q '^lp4'; then ip -n lp4 addr del 10.98.34.2/30 dev lan4 2>/dev/null || :; ip -n lp4 link set lan4 netns 1; ip netns del lp4; fi\nip link set lan4 address ORIGINAL_MAC_FROM_PREFLIGHT\n[ \"$failed\" -eq 0 ]",
+  "power_removed": false,
+  "on_fault": "No retries. Physical module removal required; port-down is not power-off.",
+  "fast_voltage": {
+    "order": "after preflight, before loop setup; wait for validated voltage baseline",
+    "build_if_missing": [
+      "python3",
+      "scripts/build_fastsample.py",
+      "vccsample"
+    ],
+    "upload": [
+      "scp",
+      "-O",
+      "-q",
+      "tmp/vccsample",
+      "root@192.168.25.56:/tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956-vccsample"
+    ],
+    "remote": "mkdir -p /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956 && setsid sh -c 'echo $$ > /tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956/vcc.pid; sh -c '\"'\"'/tmp/stress-all-39aa20d4f6b04d56b73229ceadb97956-vccsample 10 90 30 p1,p3,p4'\"'\"' & child=$!; wait \"$child\"' stress-all-39aa20d4f6b04d56b73229ceadb97956-vcc",
+    "slow_cages": "p1,p3,p4"
+  }
+}

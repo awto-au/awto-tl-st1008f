@@ -81,6 +81,19 @@ def _script(rel: str, extra: list[str], sudo: bool = False) -> int:
 
 
 # ---- hardware: power, console, RAM loads ---------------------------------
+@command("coordinated thermal/voltage protected stress; prints an offline plan unless --execute (#189)",
+         args="IP --policy FILE [--secs N] [--loop lanA:lanB] [--no-selftest] [--no-fast-vcc] [--lab-ok] [--execute]",
+         kind="check")
+def cmd_stress_all(extra: list[str]) -> int:
+    return _script("stress_all.py", extra)
+
+
+@command("read-only thermal/voltage guard; reviewed module policy required (#189)",
+         args="IP --policy FILE [--secs N]", kind="check")
+def cmd_rail_watch(extra: list[str]) -> int:
+    return _script("rail_watch.py", extra)
+
+
 @command("RAM-load and run an image from stock U-Boot, then check the boot log",
          args="uboot-mainline|openwrt|openwrt-ours|openwrt-ours-6.18|openwrt-ours-6.18-debug|mainline-kernel|stock [--cage N] [--no-cycle] [--no-network] [--then IMG] [--linux-console-baud N] [--verbose-console] [--procd-watch]",
          kind="hardware")
@@ -840,6 +853,7 @@ HOST_ONLY = {"storm-watch", "check-log", "flash-guard", "doc-check", "console-wa
              "canary"}  # orchestrator: every board flow it spawns goes through dev.py/board_guard itself
 # Owner-approved management of a running switch over SSH (any unit, sw1 included): no power, console or flash.
 NET_MANAGE = {"openwrt-snmp", "openwrt-luci", "switch-net-clean", "switch-snmp", "switch-vlan",
+              "stress-all", "rail-watch",  # own policy/target gates; offline stress plan makes no board contact
               "netboot",  # UDP + TFTP into U-Boot's network window; reboot via ssh/relay only, no flash write (#80)
               "uboot-chain-install-ssh",  # jffs2-log write only (flash_guard), owner OK 2026-10-13
               "openwrt-sysupgrade-ssh",

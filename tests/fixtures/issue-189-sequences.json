@@ -1,0 +1,9 @@
+{
+  "source": "https://github.com/awto-au/awto-tl-st1008f/issues/189",
+  "note": "Recorded endpoints, not a reconstructed raw trace. Intermediate times/values are not invented.",
+  "first_failure": {"phy_start_mc": 65600, "phy_end_mc": 85900, "duration_s": 300, "case_end_mc": 74300, "vcc_end_mv": 3072},
+  "frozen_phy": {"phy_mc": 66875, "duration_s": 480, "case_start_mc": 31000, "case_end_mc": 55000},
+  "second_failure": {"phy_mc": 89400, "lan3_carrier": 1, "lan4_carrier": 0},
+  "bad_eeprom": {"temp1_max": -52500, "temp1_crit": 80500},
+  "phy_thresholds": {"temp1_max": 60000, "temp1_crit": 70000}
+}
