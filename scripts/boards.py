@@ -19,8 +19,8 @@ LAB_IP, LAB_MAC = _UNITS[LAB_UNIT]
 FREE_UNITS = {"sw2"}  # owner 2026-11-28: flash + reboot any time, whatever its role
 LAB_GUARDED = LAB_UNIT not in FREE_UNITS  # lab-unit refusals apply only to a unit not in FREE_UNITS
 # by-path, not by-id: CH340s have no serial, so every one is `usb-1a86_USB2.0-Serial-if00-port0` and the name follows
-# the last one plugged (awto-unvr's console took ours, 2026-12-05). Host USB port 8.1.1 = bench CH340.
-BENCH_CONSOLE = "/dev/serial/by-path/pci-0000:00:14.0-usb-0:8.1.1:1.0-port0"
+# the last one plugged (awto-unvr's console took ours, 2026-12-05). Host USB port 8.4 = the CH340 on sw2 (2026-12-05).
+BENCH_CONSOLE = "/dev/serial/by-path/pci-0000:00:14.0-usb-0:8.4:1.0-port0"
 
 BENCH_NIC_MAC = "00:02:c9:56:ff:e2"  # selwyn 10G NIC (bench cage 1, .30); its enpNs0 name moves between boots
 
