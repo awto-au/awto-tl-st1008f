@@ -8,9 +8,20 @@
 dev=$(uci -q get network.lan.device)
 [ -n "$dev" ] || dev=switch.1
 
+# STP always (cage loop #19); the rest only on a factory config. uci-defaults rerun on every new overlay, so after
+# an A/B sysupgrade (config kept) this would replace the kept lan with DHCP + 192.168.0.1 (#191).
 uci -q batch <<EOF
 set network.switch.stp='1'
 set network.switch.forward_delay='2'
+commit network
+EOF
+proto=$(uci -q get network.lan.proto) ip=$(uci -q get network.lan.ipaddr)
+case "$proto:$ip" in
+	static:192.168.1.1|static:|:*) ;;	# OpenWrt's generated lan (02_network) or none: apply the defaults
+	*) exit 0 ;;			# a kept or user lan config: leave it
+esac
+
+uci -q batch <<EOF
 set network.lan.proto='dhcp'
 delete network.lan.ipaddr
 delete network.lan.netmask
