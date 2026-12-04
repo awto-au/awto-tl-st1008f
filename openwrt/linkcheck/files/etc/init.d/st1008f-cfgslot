@@ -6,11 +6,17 @@ USE_PROCD=1
 
 MARK=/etc/.st1008f-cfgslot	# lives in the overlay: present = this overlay has been through a save/restore
 
+# Save outside rc.common's per-service lock (procd.sh `flock 1000`): save runs `sysupgrade -b`, which calls
+# `/etc/init.d/<svc> enabled` for this service too -> deadlock if the save holds fd 1000 or runs inside it (#191).
+save_detached() {
+	( exec 1000>&-; setsid sh -c "st1008f-cfgslot save >/dev/null 2>&1 && : > $MARK" </dev/null >/dev/null 2>&1 & )
+}
+
 start_service() {
 	if [ ! -e $MARK ] && st1008f-cfgslot status | grep -q '^active: [01]'; then
 		st1008f-cfgslot restore && : > $MARK	# before network (START=20) reads its config
 	fi
-	( st1008f-cfgslot save >/dev/null 2>&1 && : > $MARK ) &
+	save_detached
 	# procd drops config triggers of a service without an instance: keep an idle one
 	procd_open_instance
 	procd_set_param command /usr/bin/tail -f /dev/null
@@ -18,7 +24,7 @@ start_service() {
 }
 
 reload_service() {
-	st1008f-cfgslot save >/dev/null 2>&1
+	save_detached
 }
 
 service_triggers() {
