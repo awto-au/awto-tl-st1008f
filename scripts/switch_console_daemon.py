@@ -51,7 +51,7 @@ SOCK_PATH = RUNTIME / "tio-st1008.daemon.sock"
 PID_PATH = RUNTIME / "tio-st1008.daemon.pid"
 DEV = os.environ.get(
     "ST1008_SERIAL",
-    "/dev/serial/by-id/usb-1a86_USB2.0-Serial-if00-port0",  # sw2 bench UART (CH340); same as scripts/boards.py
+    "/dev/serial/by-path/pci-0000:00:14.0-usb-0:8.1.1:1.0-port0",  # bench CH340 by USB port; same as scripts/boards.py
 )
 LOG = Path(__file__).resolve().parent.parent / "logs/serial/st1008-console.log"
 # Held [TX] marker: the rest of a prompt line arrives within ~2 ms at 115200 (16 B);
