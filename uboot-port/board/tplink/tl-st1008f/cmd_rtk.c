@@ -566,6 +566,25 @@ int rtk_sfp_copper_phy_init(int cage)
 	return r < 0 ? r : 0;
 }
 
+/* A module PHY can revert to power-on config after init (#188): re-init if lost; mirrors Linux 300-53 */
+void rtk_sfp_copper_phy_check(int cage)
+{
+	struct rtk_phy p = { rtk_chip(cage - 1, SFP_PHY), 0 };
+	struct sfp_phy_ops ops = { rtk_phy_rd, rtk_phy_wr, rtk_phy_delay, &p };
+	unsigned short v;
+	int r;
+
+	if (!p.dev || sfp_phy_identify(&ops) != SFP_PHY_88E1111)
+		return;
+	r = sfp_phy_check(&ops, SFP_PHY_88E1111, &v);
+	if (r == -SFP_E_IO)
+		printf("rtk: cage %d: copper PHY not answering (mid-reset?): link down\n", cage);
+	else if (!r) {
+		printf("rtk: cage %d: copper PHY host mode 0x%04x lost SGMII (power-on config?): re-init\n", cage, v);
+		rtk_sfp_copper_phy_init(cage);
+	}
+}
+
 static int sfp_phy_write(int cage, int reg, int val)
 {
 	struct udevice *dev = rtk_chip(cage - 1, SFP_PHY);

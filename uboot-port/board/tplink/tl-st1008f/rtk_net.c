@@ -761,6 +761,7 @@ const char *rtk_media_name(int port)
 static void network_on(bool quick)
 {
 	int c, port, m, ret;
+	bool sgmii[NCAGES] = { false };
 	ulong t0 = get_timer(0), t1;
 
 	io_err = 0;
@@ -776,7 +777,7 @@ static void network_on(bool quick)
 		if (ret)	/* e.g. 0xf00d: 1G next to a 2.5G pair partner (shared ring PLL) */
 			printf("rtk: cage %d media %d: FAIL (0x%x)\n", c, m, ret);
 		else if (m == MEDIA_SGMII)	/* host side SGMII: the module PHY must match (#178) */
-			rtk_sfp_copper_phy_init(c);
+			sgmii[c - 1] = !rtk_sfp_copper_phy_init(c);
 	}
 	if (!quick)
 		rtk_sfp_power_sum(false);	/* total vs budget, WARNING if over (#30) */
@@ -794,6 +795,9 @@ static void network_on(bool quick)
 	} else {
 		mdelay(SETTLE_MS);	/* stock: link-status settle */
 	}
+	for (c = 1; c <= (quick ? 1 : NCAGES); c++)	/* after settle: init still in place (#188) */
+		if (sgmii[c - 1])
+			rtk_sfp_copper_phy_check(c);
 	if (io_err) {
 		printf("rtk: %d SerDes access errors during network on (%lu ms)\n", io_err,
 		       get_timer(t0));

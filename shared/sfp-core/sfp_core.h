@@ -111,4 +111,10 @@ const char *sfp_phy_name(enum sfp_phy_id id);
  * does not clear in 600 ms. */
 int sfp_phy_init(const struct sfp_phy_ops *o, enum sfp_phy_id id);
 
+/* Is the init still in place? A module PHY can revert to its power-on config after init (st1008f #188).
+ * Returns 1 if in place (or nothing to check), 0 if lost (re-run sfp_phy_init), -SFP_E_IO if the PHY does
+ * not answer (read error or 0xffff: module mid-reset; treat as link down and check again later).
+ * *val gets the register read. Linux twin: st1008f patch 300-53 m88e1111_read_status(). */
+int sfp_phy_check(const struct sfp_phy_ops *o, enum sfp_phy_id id, unsigned short *val);
+
 #endif

@@ -11,12 +11,13 @@ Subject: [PATCH] net: phy: marvell: 88E1111 re-applies SGMII init when the PHY r
 ---
 --- a/drivers/net/phy/marvell.c
 +++ b/drivers/net/phy/marvell.c
-@@ -1271,6 +1271,42 @@ static int m88e1111gbe_config_init(struct phy_device *phydev)
+@@ -1271,6 +1271,43 @@ static int m88e1111gbe_config_init(struct phy_device *phydev)
  	return m88e1111_config_init(phydev);
  }
  
 +/* SFP module PHY that reverts to its power-on config after config_init (1000BASE-X host mode, copper
 + * AN off) leaves the SGMII host link dead with copper up: the poll re-applies the init (#188).
++ * U-Boot twin (keep in sync): shared/sfp-core sfp_phy.c sfp_phy_check(), run after network on.
 + */
 +static int marvell_read_status(struct phy_device *phydev);
 +
@@ -54,7 +55,7 @@ Subject: [PATCH] net: phy: marvell: 88E1111 re-applies SGMII init when the PHY r
  static int marvell_1011gbe_config_init(struct phy_device *phydev)
  {
  	int err;
-@@ -3783,7 +3819,7 @@ static struct phy_driver marvell_drivers[] = {
+@@ -3783,7 +3820,7 @@ static struct phy_driver marvell_drivers[] = {
  		.config_inband = m88e1111_config_inband,
  		.config_init = m88e1111gbe_config_init,
  		.config_aneg = m88e1111_config_aneg,
@@ -63,7 +64,7 @@ Subject: [PATCH] net: phy: marvell: 88E1111 re-applies SGMII init when the PHY r
  		.config_intr = marvell_config_intr,
  		.handle_interrupt = marvell_handle_interrupt,
  		.resume = genphy_resume,
-@@ -3808,7 +3844,7 @@ static struct phy_driver marvell_drivers[] = {
+@@ -3808,7 +3845,7 @@ static struct phy_driver marvell_drivers[] = {
  		.config_inband = m88e1111_config_inband,
  		.config_init = m88e1111gbe_config_init,
  		.config_aneg = m88e1111_config_aneg,

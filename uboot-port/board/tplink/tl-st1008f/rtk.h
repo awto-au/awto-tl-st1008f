@@ -117,6 +117,8 @@ void rtk_cage_up(int cage);	/* rtk_net.c: SerDes on with the module's media (lin
 
 /* cmd_rtk.c: 88E1111 copper module PHY as Linux marvell.c sets it for SGMII (mode, soft reset, autoneg restart); 0 = done or not that PHY */
 int rtk_sfp_copper_phy_init(int cage);
+/* cmd_rtk.c: 88E1111 init still in place? lost -> re-init; same check as Linux 300-53 (#188) */
+void rtk_sfp_copper_phy_check(int cage);
 
 /* rtk_sfppower.c: declared module power vs board budget (#30); warn only */
 int rtk_sfp_power_mw(const u8 *id, const char **why);

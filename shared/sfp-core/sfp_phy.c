@@ -93,8 +93,8 @@ enum sfp_phy_id sfp_phy_identify(const struct sfp_phy_ops *o)
 	unsigned short id1, id2;
 	unsigned int i;
 
-	if (o->rd(o->ctx, PHY_ID1, &id1) || o->rd(o->ctx, PHY_ID2, &id2))
-		return SFP_PHY_NONE;	/* no PHY answer: a fibre or MCU-only module */
+	if (o->rd(o->ctx, PHY_ID1, &id1) || o->rd(o->ctx, PHY_ID2, &id2) || id1 == 0xffff)
+		return SFP_PHY_NONE;	/* no PHY answer: a fibre or MCU-only module, or one mid-reset */
 	/* byte pointer off by one (ID1 reads 0x4101): one extra read re-aligns it (st1008f #33) */
 	if (id1 == 0x4101 && o->rd(o->ctx, PHY_ID1, &id1))
 		return SFP_PHY_NONE;
@@ -139,4 +139,17 @@ int sfp_phy_init(const struct sfp_phy_ops *o, enum sfp_phy_id id)
 		}
 	}
 	return 1;
+}
+
+int sfp_phy_check(const struct sfp_phy_ops *o, enum sfp_phy_id id, unsigned short *val)
+{
+	unsigned short v = 0xffff;
+
+	*val = v;
+	if (id != SFP_PHY_88E1111)
+		return 1;
+	if (o->rd(o->ctx, M1111_EXT_SR, &v) || v == 0xffff)
+		return -SFP_E_IO;
+	*val = v;
+	return (v & M1111_MODE_MASK) == M1111_MODE_SGMII_NO_CLK;
 }
