@@ -431,10 +431,11 @@ static void rx_calibrate(unsigned int sds, bool dac)
 		printf("rtk: sds %u rx cal skipped (no signal)\n", sds);
 		return;
 	}
-	for (i = 0; i < ARRAY_SIZE(cal_sds); i++)
+	for (i = 0; i < ARRAY_SIZE(cal_sds); i++) {	/* every one: an odd lane also writes its even partner */
 		cal_sds[i].id = i;
-	s->ctrl = &cal_ctrl;
-	s->ops = &cal_ops;
+		cal_sds[i].ctrl = &cal_ctrl;
+		cal_sds[i].ops = &cal_ops;
+	}
 	s->hw_mode = RTPCS_SDS_MODE_10GBASER;
 	s->attachment = dac ? RTPCS_SDS_ATTACH_DAC_SHORT : RTPCS_SDS_ATTACH_FIBER;
 	for (i = 1; i <= RTPCS_RXCAL_MAX_TRIES && ret; i++) {
