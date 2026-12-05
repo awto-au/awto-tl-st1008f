@@ -292,7 +292,9 @@ step_sfp() {
 		pres=-
 		[ -n "$gd" ] && pres=$(( (gd >> (c - 1)) & 1 ? 0 : 1 ))	# MOD-DEF0 low = present
 		[ -d /sys/class/net/$p ] || { log "sfp: cage $c: no $p"; continue; }
+		c0=$(now_cs)
 		a=$(ethtool -m $p hex on 2>/dev/null | awk "$SFP_AWK")
+		kv sfp "$p.ms" $(( ($(now_cs) - c0) * 10 ))	# a timeout's partial data names the slow cage
 		if [ -z "$a" ]; then
 			log "sfp: cage $c $p: no module data (presence pin $pres)"
 			kv sfp "$p.present" "$pres"
@@ -584,6 +586,22 @@ flash_settle() {	# returns when the flash is idle or at the cap; stall_s = secon
 	stall_s=$w
 }
 
+# Copper SFP PHY bring-up (AQR113C over the cage I2C) holds the bus for seconds; ethtool -m on any cage then stalls.
+# Busy = a kernel sfp state machine in a bring-up state; cap 20 s = observed attach window x1.25 (#162).
+SFP_SETTLE_CAP_S=20
+sfp_settle() {	# sfp_s = seconds waited; sfp_busy = cages still busy at the cap
+	dbgfs
+	w=0
+	while :; do
+		sfp_busy=$(grep -l -E '^Main state: (wait|init|init_phy|init_tx_fault|reinit)$' $DBG/sfp-p*/state 2>/dev/null |
+			sed 's|.*/sfp-p\([0-9]\)/state|p\1|' | tr '\n' ' ')
+		[ -z "$sfp_busy" ] || [ $w -ge $SFP_SETTLE_CAP_S ] && break
+		sleep 1
+		w=$((w + 1))
+	done
+	sfp_s=$w
+}
+
 run() {	# run ITEM LIMIT_S [retried]: step_ITEM in its own process group, TERM'd at LIMIT_S
 	s0=$(now_cs)
 	$SETSID /bin/sh "$0" --step "$1" > $W/$1.out 2>&1 &
@@ -600,6 +618,10 @@ run() {	# run ITEM LIMIT_S [retried]: step_ITEM in its own process group, TERM'd
 		if [ -z "$3" ] && [ "$2" -le 3 ]; then
 			flash_settle
 			log "retry: $1 timed out after $2 s; flash idle after $stall_s s"
+			if [ "$1" = sfp ]; then
+				sfp_settle
+				log "retry: sfp: cage state machines settled after $sfp_s s${sfp_busy:+, still busy: $sfp_busy}"
+			fi
 			rm -f $W/$1.timeout
 			grep -v "^$1|" $W/results > $W/results.n
 			mv $W/results.n $W/results
