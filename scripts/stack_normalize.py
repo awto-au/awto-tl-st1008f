@@ -174,7 +174,7 @@ SNAP_SYSCTL = (
     "/proc/sys/net/netfilter/nf_conntrack_buckets /proc/sys/net/netfilter/nf_conntrack_tcp_* "
     "/proc/sys/net/netfilter/nf_conntrack_udp_* /proc/sys/net/netfilter/nf_flowtable* "
     "/proc/sys/kernel/printk* 2>&1 | awk '/^grep: .*(No such file|Is a directory)/{next} "
-    "/^grep: /{sub(/^grep: /,\"\"); print \"FAIL sysctl read \" $0; next} "
+    "/^grep: /{sub(/^grep: /,\"\"); sub(\"/proc/sys/\",\"\"); print \"FAIL sysctl read \" $0; next} "
     "{k=$0; sub(/:.*/,\"\",k); v=$0; sub(/^[^:]*:/,\"\",v); sub(\"/proc/sys/\",\"\",k); gsub(\"/\",\".\",k); print k \" = \" v}' | sort"  # one grep + one awk: per-file forks took 31 s
 )
 

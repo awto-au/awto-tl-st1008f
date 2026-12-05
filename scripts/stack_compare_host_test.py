@@ -4,6 +4,7 @@
 import contextlib
 import io
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -184,10 +185,12 @@ class NormalizationSnapshotTest(unittest.TestCase):
             path = root / "net/core/skb_defer_max"
             path.parent.mkdir(parents=True)
             path.write_text("128\n")
-            command = "cat() { echo permission-denied >&2; return 1; }; " + \
-                      normalize.SNAP_SYSCTL.replace("/proc/sys/", f"{root}/")
+            path.chmod(0)  # one grep reads every file: an unreadable one is the read failure
+            if os.access(path, os.R_OK):
+                self.skipTest("running as root: chmod 0 does not block reads")
+            command = normalize.SNAP_SYSCTL.replace("/proc/sys/", f"{root}/")
             output = subprocess.run(["sh", "-c", command], check=True, capture_output=True, text=True).stdout
-        self.assertIn("FAIL sysctl read net/core/skb_defer_max: permission-denied", output)
+        self.assertIn("FAIL sysctl read net/core/skb_defer_max: Permission denied", output)
 
     def test_snapshot_only_fails_on_sysctl_read_error(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -297,7 +300,7 @@ class SharedEnvironmentTest(unittest.TestCase):
         with mock.patch.object(bench.subprocess, "Popen", return_value=server) as spawn, \
              mock.patch.object(bench, "host_run", return_value=client), mock.patch.object(bench.time, "sleep"):
             self.assertEqual(bench.iperf("natwan", "10.99.2.2", "natlan", 10, 4, False, None, None), {"end": {}})
-        remote = spawn.call_args.args[0][-1]
+        remote = " ".join(spawn.call_args.args[0])  # local generator: argv; remote: one ssh string
         self.assertIn("timeout 25 iperf3 -s -1 -B 10.99.2.2", remote)
         self.assertNotIn("-D", remote)
         server.communicate.assert_called_once()
@@ -311,7 +314,7 @@ class SharedEnvironmentTest(unittest.TestCase):
              mock.patch.object(bench, "host_run", return_value=client) as run, mock.patch.object(bench.time, "sleep"):
             self.assertEqual(bench.iperf("natwan", "fd99:22::5", "natlan", 10, 4, True, None, None,
                                          ipv6=True, src_ip="fd99:11::5"), {"end": {}})
-        self.assertIn("timeout 25 iperf3 -6 -s -1 -B fd99:22::5", spawn.call_args.args[0][-1])
+        self.assertIn("timeout 25 iperf3 -6 -s -1 -B fd99:22::5", " ".join(spawn.call_args.args[0]))
         self.assertEqual(run.call_args.args[0],
                          ["nice", "-n", "19", "ip", "netns", "exec", "natlan", "iperf3", "-6",
                           "-c", "fd99:22::5", "-B", "fd99:11::5", "-t", "10", "-P", "4", "-J", "-O", "2", "-R"])
