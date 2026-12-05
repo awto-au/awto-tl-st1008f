@@ -1,55 +1,60 @@
 #!/usr/bin/env python3
-"""Read the pstore RAM console kept in the bootrec page (phys 0x0e000800, 2 KiB) over SSH (#120).
+"""Fetch the previous boot's pstore records (ramoops in the bootrec area, #120 #186) over SSH.
 
-Layout: persistent_ram header (sig 'DBGC', start, size) then a ring of text.
-Run on the booted slot a within ~60 s of boot; the log is written to tmp/logs/ramlog_read.log.
+- Kernel decodes them into /sys/fs/pstore: console-ramoops-0 (console tail) and dmesg-ramoops-N (panic/oops dumps).
+- Saved per file to tmp/logs/pstore-<ip>-<YYYYMMDD-HHMMSS>/; summary in tmp/logs/ramlog_read.log.
+- Records survive a warm reboot only; a power cut clears the RAM.
 """
 import argparse
-import struct
 import subprocess
 import sys
+import time
 from pathlib import Path
-from boards import BENCH_IP  # noqa: E402
 
-BASE = 0x0E000800
-SIZE = 0x800
-SIG = 0x43474244  # 'DBGC'
+from boards import BENCH_IP
+
 ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "tmp/logs/ramlog_read.log"
+PSTORE = "/sys/fs/pstore"
+# ssh: LAN answer <1 ms, 62 KiB of text; ConnectTimeout 3 s, whole call 10 s, then fail with the command named
+SSH = ["ssh", "-o", "ConnectTimeout=3", "-o", "BatchMode=yes"]
+CALL_S = 10
 
 
-def read_words(ip: str) -> list[int]:
-    # SSH ConnectTimeout 3 s: LAN answer is <1 ms; 512 devmem forks finish in ~2 s, limit 20 s
-    cmd = f"a={BASE}; e={BASE + SIZE}; while [ $a -lt $e ]; do devmem $a 32; a=$((a+4)); done"
-    r = subprocess.run(["ssh", "-o", "ConnectTimeout=3", "-o", "BatchMode=yes", f"root@{ip}", cmd],
-                       capture_output=True, text=True, timeout=20)
+def log(msg: str) -> None:
+    print(msg)
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    with LOG.open("a") as f:
+        f.write(msg + "\n")
+
+
+def ssh(ip: str, cmd: str) -> str:
+    try:
+        r = subprocess.run(SSH + [f"root@{ip}", cmd], capture_output=True, text=True, timeout=CALL_S)
+    except subprocess.TimeoutExpired:
+        sys.exit(f"ssh {ip} '{cmd}': no answer in {CALL_S} s")
     if r.returncode:
-        sys.exit(f"ssh rc={r.returncode}: {r.stderr.strip()}")
-    return [int(x, 16) for x in r.stdout.split()]
-
-
-def decode(words: list[int]) -> str:
-    raw = b"".join(struct.pack(">I", w) for w in words)  # big-endian SoC: devmem word = memory order
-    sig, start, size = struct.unpack_from(">III", raw, 0)
-    if sig != SIG or size > SIZE - 12:
-        return f"no ramoops header (sig {sig:#x} start {start:#x} size {size:#x}); raw text:\n" + \
-            raw.decode("ascii", "replace")
-    data = raw[12:12 + SIZE - 12]
-    if size < len(data):  # ring not full yet: text is data[:size]
-        text = data[:size]
-    else:  # wrapped: oldest byte at `start`
-        text = data[start:] + data[:start]
-    return f"ramoops sig ok, start {start} size {size}\n" + text.decode("ascii", "replace")
+        sys.exit(f"ssh {ip} '{cmd}': rc={r.returncode}: {r.stderr.strip()}")
+    return r.stdout
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--ip", default=BENCH_IP)
     a = ap.parse_args()
-    out = decode(read_words(a.ip))
-    LOG.parent.mkdir(parents=True, exist_ok=True)
-    LOG.write_text(out)
-    print(out)
+    names = ssh(a.ip, f"ls {PSTORE}").split()
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    if not names:
+        log(f"{stamp} {a.ip}: {PSTORE} empty (no warm reboot since the last power-up, or records cleared)")
+        return 1
+    out = ROOT / f"tmp/logs/pstore-{a.ip}-{time.strftime('%Y%m%d-%H%M%S')}"
+    out.mkdir(parents=True)
+    for n in names:
+        text = ssh(a.ip, f"cat {PSTORE}/{n}")
+        (out / n).write_text(text)
+        log(f"{stamp} {a.ip}: {n} {len(text)} B -> {out.relative_to(ROOT)}/{n}")
+    oops = [n for n in names if n.startswith("dmesg-")]
+    log(f"{stamp} {a.ip}: {len(names)} records, {len(oops)} panic/oops dumps" + (f": {' '.join(oops)}" if oops else ""))
     return 0
 
 
