@@ -254,6 +254,10 @@ def main() -> int:
     a = ap.parse_args()
     log(f"=== build_uboot_mainline {TAG} cross={a.cross} ===")
     check_tree()
+    # host test of the shared RX-cal glue on every lane (0449e61 crash class); ~1 s, cap 60 s
+    if subprocess.run([sys.executable, str(ROOT / "scripts/sds_rxcal_host_test.py")], timeout=60).returncode:
+        log("FAIL: scripts/sds_rxcal_host_test.py (tmp/logs/sds_rxcal_host_test.log)")
+        return 1
     if a.clean:
         shutil.rmtree(BUILDDIR, ignore_errors=True)
         log("removed build dir")

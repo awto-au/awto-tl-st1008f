@@ -407,7 +407,7 @@ static const struct rtpcs_sds_ops cal_ops = { .read = cal_read, .write = cal_wri
 #include "rtl930x_sds_rxcal.c"
 
 static struct rtpcs_serdes cal_sds[10];
-static struct rtpcs_ctrl cal_ctrl = { .serdes = cal_sds };
+static struct rtpcs_ctrl cal_ctrl;
 
 /* debug-out 0x35 on the even SerDes of the pair: 0x1f/0x14 bit 0/1 = RX idle (as rtk_sdstest.c dbg35) */
 static bool rx_idle(unsigned int sds)
@@ -431,11 +431,7 @@ static void rx_calibrate(unsigned int sds, bool dac)
 		printf("rtk: sds %u rx cal skipped (no signal)\n", sds);
 		return;
 	}
-	for (i = 0; i < ARRAY_SIZE(cal_sds); i++) {	/* every one: an odd lane also writes its even partner */
-		cal_sds[i].id = i;
-		cal_sds[i].ctrl = &cal_ctrl;
-		cal_sds[i].ops = &cal_ops;
-	}
+	rtpcs_rxcal_ctrl_init(&cal_ctrl, cal_sds, ARRAY_SIZE(cal_sds), &cal_ops);
 	s->hw_mode = RTPCS_SDS_MODE_10GBASER;
 	s->attachment = dac ? RTPCS_SDS_ATTACH_DAC_SHORT : RTPCS_SDS_ATTACH_FIBER;
 	for (i = 1; i <= RTPCS_RXCAL_MAX_TRIES && ret; i++) {

@@ -48,4 +48,18 @@ struct rtpcs_serdes {
 	u8 rxcal_tries;
 };
 
+/* Set up every lane, not only the one calibrated: an odd lane also writes its even partner (0449e61). */
+static inline void rtpcs_rxcal_ctrl_init(struct rtpcs_ctrl *c, struct rtpcs_serdes *s, unsigned int n,
+					 const struct rtpcs_sds_ops *ops)
+{
+	unsigned int i;
+
+	c->serdes = s;
+	for (i = 0; i < n; i++) {
+		s[i].id = i;
+		s[i].ctrl = c;
+		s[i].ops = ops;
+	}
+}
+
 #endif
