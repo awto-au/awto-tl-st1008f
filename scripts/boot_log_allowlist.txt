@@ -590,3 +590,4 @@ otto_dsa_93xx_setup called  # upstream rename of the rtldsa_93xx_setup debug pri
 jffs2: jffs2_scan_eraseblock\(\): Magic bitmask 0x1985 not found at 0x[0-9a-f]+: 0xdead instead  # first boot after sysupgrade: blank-erase marker region of the new overlay (benign #185)
 rtl83xx-switch 1b000000\.switch lan[1-8]: Link is Up - (10Gbps|1Gbps|2\.5Gbps)/Full - flow control rx/tx  # port link with pause negotiated (benign #185)
 rtl83xx-switch 1b000000\.switch: routes in table 57 are not offloaded  # st1008f-mgmt-fallback reply table: management traffic via the CPU only; known #194
+switch: port \d+\(lan[1-8]\) neighbor [0-9a-f]{4}\.[0-9a-f:]{17} lost  # STP: the neighbour bridge on that port went away (sw1 reboot / recabling; units bridged since 2026-12-06, #194)
