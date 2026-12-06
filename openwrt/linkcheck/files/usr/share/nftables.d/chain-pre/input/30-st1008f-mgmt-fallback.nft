@@ -1,0 +1,2 @@
+# input on a detached lanN = fallback management (#194); bridge members arrive as switch.1, not lanN
+iifname "lan*" accept comment "st1008f: fallback management on ports outside the bridge (#194)"

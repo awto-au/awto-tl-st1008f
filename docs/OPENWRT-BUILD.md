@@ -19,6 +19,14 @@ Operations: [OPENWRT-BUILD-OPS.md](OPENWRT-BUILD-OPS.md). Script: `scripts/build
 ## Image overlay (`files/`, every image)
 
 - `openwrt/linkcheck/files`: st1008f-linkcheck + selftest (init.d, `/usr/sbin`), `/lib/preinit/01_st1008f_stamp` (boot stamps of every preinit hook to `/tmp/st1008f-boot.log`, #114), `/lib/preinit/02_st1008f_preinit` (no failsafe network: `pi_ifname=none`; 1 s console key window, #114), `/etc/init.d/dropbear` = the package's init with `START=21` (after `network`: procd runs init scripts one at a time and a RAM boot's host-key generation took 7-21 s before the bridge; an rc.d symlink override alone is undone by the image postinst, which recreates the link from START, #114).
+- `st1008f-mgmt-fallback` (init START=21, procd, #194): every `lanN` outside the bridge gets `192.168.25.57/24` (uci `st1008f.mgmt.fallback`, `""` = off; registry `st1008f-2-fallback`).
+  - Port set up (netifd leaves non-members admin-down), IPv4 forwarding off on it, address `noprefixroute`.
+  - Replies: `ip rule` pref 57 from the address -> table 57, one route per detached port; `ignore_routes_with_linkdown=1` skips dead ones; two live detached ports = lowest lanN wins.
+  - `arp_ignore=1`, `arp_announce=2`: the bridge does not answer for `.57`, a detached port not for `.56`.
+  - Re-applied within 5 s of a membership change (poll; a bridge release fires no hotplug event).
+  - fw4 input: `/usr/share/nftables.d/chain-pre/input/30-st1008f-mgmt-fallback.nft` accepts `iifname "lan*"` (no zone otherwise; bridge members arrive as `switch.1`).
+  - `lanN` carry no IPv6 link-local, so there is no `fe80::` path on a detached port.
+  - U-Boot twin: `ethport=any` ([UBOOT-MAINLINE.md](UBOOT-MAINLINE.md)).
 - `/etc/rc.common` = the buildroot's base-files copy + a stamp at start and exit of every init script (`build_openwrt.py rc_common_stamps`, #114).
 - `./dev.py boot-timeline run` reads the stamps, dmesg and logread into one stage table ([scripts/README.md](../scripts/README.md)).
 

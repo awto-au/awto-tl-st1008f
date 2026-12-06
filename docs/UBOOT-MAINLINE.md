@@ -223,6 +223,7 @@ Implementation: [RTK-COMMANDS.md](RTK-COMMANDS.md#stage-4-network-on-10g-macsds-
 - Size: `u-boot.bin` 456593 B (375 KiB before net); build fails above the chain copy (`CHAIN_COPY_MAX` = slot - 0x40; 960 KiB default, [growing](DEFAULT-BOOT.md#growing-the-chain-slot-155)).
 - Env defaults: `ethport=1` (mgmt cage), `ipaddr=192.168.25.48` (st1008f-1-mgmt), `serverip=192.168.25.30`, `gatewayip=192.168.25.254`, `netmask=255.255.255.0`, `autoload=no`. MAC: stock flash env `ethaddr` (same as Linux nvmem); random MAC + warning if absent.
 - Debug: `ethstat` (ring index, TX re-kicks, frames per RX ring, last RX tag, switch drops: CPU queue 0 egress + port 0 ingress, RX runout status, NIC registers); `setenv ethrxany 1` accepts frames from every cage.
+- `setenv ethport any` (#194): answers on every cage. RX from all cages; source MAC -> cage learned (8 entries); TX unicast out the learned cage, broadcast/unknown out every linked cage; all lasers on. Cages stay isolated (CPU only), so cable loops do not forward. Linux twin: `st1008f-mgmt-fallback` ([OPENWRT-BUILD.md](OPENWRT-BUILD.md)). Verified sw2 2026-12-06: `ping 192.168.25.30` alive, reply on port 27 (cage 8).
 
 | Item | Value | Source / why |
 |---|---|---|
@@ -234,8 +235,8 @@ Implementation: [RTK-COMMANDS.md](RTK-COMMANDS.md#stage-4-network-on-10g-macsds-
 | Reason map | all `QM_RSN2CPUQID` / `FLAG2CPUQID` fields -> ring 0 | one main ring |
 | Frame limit | `MAC_L2_CPU_MAX_LEN` = 1600 | one frame = one descriptor; no `MORE` chains |
 | CPU port | `MAC_FORCE(28)` = 0x217 (link, 1G); `L2_UNKN_UC_FLD_PMSK` += port 28 | stock + OpenWrt values |
-| TX | CPU tag: FWD_TYPE physical, BP_FLTR + BP_STP + BP_VLAN_EGR, DPM = `ethport` cage port only; doorbell, then wait for the fetch, re-ring every 29 us | never flooded; lost doorbells (below) |
-| RX filter | frames whose tag rx port != `ethport` port dropped (`rx other-port`) | isolated cages still reach the CPU |
+| TX | CPU tag: FWD_TYPE physical, BP_FLTR + BP_STP + BP_VLAN_EGR, DPM = `ethport` cage port only (`any`: learned/linked cages, one frame per port); doorbell, then wait for the fetch, re-ring every 29 us | never flooded; lost doorbells (below) |
+| RX filter | frames whose tag rx port != `ethport` port dropped (`rx other-port`); `any`: none dropped | isolated cages still reach the CPU |
 | Start (first) | no network on yet (CPU force bits clear) -> our `rtk network on`; NIC + queue reset (`RST_GLB_CTRL_0` bits 1-2, never bit 0 = chip reset); rings; laser of `ethport` only | once per boot |
 | Start (every) | `rtk_iso_guard` (cages -> CPU only); DMA RX/TX on; CPU port MAC on | stock network on does not isolate |
 | Stop | wait for TX fetch, then CPU port MAC off; DMA stays on | DMA off between commands desynced the RX ring (below) |

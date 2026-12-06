@@ -1,0 +1,55 @@
+#!/bin/sh
+# st1008f-mgmt-fallback: management address on every lanN outside the bridge (#194).
+# - Same address on each such port, port set up (netifd leaves non-members down); no forwarding.
+# - Replies from it leave by policy table 57, one route per port; dead ports skipped (linkdown).
+# - --watch: re-apply when membership changes (bridge release fires no hotplug). U-Boot twin: rtk_net.c.
+# Address: uci st1008f.mgmt.fallback (default 192.168.25.57/24, registry st1008f-2-fallback); "" = off.
+
+FB=$(uci -q get st1008f.mgmt.fallback || echo 192.168.25.57/24)
+TBL=57
+POLL_S=5	# fallback back within 5 s of a detach; one sysfs scan per poll
+
+apply() {
+	sysctl -qw net.ipv4.conf.all.arp_ignore=1 net.ipv4.conf.all.arp_announce=2 \
+		net.ipv4.conf.all.ignore_routes_with_linkdown=1
+	ip rule del pref 57 2>/dev/null
+	ip route flush table $TBL 2>/dev/null
+	[ -n "$FB" ] || return 0
+	net=$(ipcalc.sh "$FB" | sed -n 's/^NETWORK=//p')/${FB#*/}
+	metric=0
+	on=""
+	for d in /sys/class/net/lan*; do
+		p=${d##*/}
+		if [ -e "$d/master" ]; then
+			ip addr del "$FB" dev "$p" 2>/dev/null
+			continue
+		fi
+		sysctl -qw "net.ipv4.conf.$p.forwarding=0"
+		ip link set "$p" up
+		ip addr replace "$FB" dev "$p" noprefixroute
+		metric=$((metric + 1))
+		ip route replace "$net" dev "$p" src "${FB%/*}" metric $metric table $TBL
+		on="$on $p"
+	done
+	[ -n "$on" ] && ip rule add pref 57 from "${FB%/*}" lookup $TBL
+	logger -t st1008f-mgmt-fallback "$FB on:${on:- none}"
+	echo "mgmt-fallback $FB on:${on:- none}"
+}
+
+# membership + admin state + address presence: any change (netifd re-downs a port) -> re-apply
+state() {
+	for d in /sys/class/net/lan*; do
+		[ -e "$d/master" ] && echo "${d##*/} m" || echo "${d##*/} $(cat "$d/flags") $(ip -br addr show dev "${d##*/}" | wc -w)"
+	done
+}
+
+# snapshot before apply: a change during apply (netifd joining ports at boot) shows up at the next poll
+last=$(state)
+apply
+[ "$1" = --watch ] || exit 0
+while sleep $POLL_S; do
+	now=$(state)
+	[ "$now" = "$last" ] && continue
+	last=$now
+	apply > /dev/null
+done

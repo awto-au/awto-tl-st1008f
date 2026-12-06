@@ -3,6 +3,8 @@
  * RTL930x CPU-port NIC (switch port 28): DM_ETH glue, polling, one-cage loop guard (#80, #83).
  * Hardware facts live in the shared core rtl930x_nic.h (same file as Linux 300-20; copied at build).
  * Loop guard: TX = physical forward to the one `ethport` cage; RX from other ports is dropped.
+ * ethport=any (#194): RX from every cage; TX unicast out the cage its MAC was learned on, broadcast or
+ * unknown out every linked cage. Cages stay isolated (CPU only), so a cable loop cannot forward.
  */
 
 #include <command.h>
@@ -73,10 +75,12 @@ struct rtl930x_eth_priv {
 	unsigned int rx_idx[NRX], tx_idx, port, cage;
 	int rx_pend;			/* flat RX slot handed to the stack, -1 = none */
 	ulong rx_ring_frames[NRX];
-	bool hw_ready, rx_any, sram;
+	bool hw_ready, rx_any, sram, any_port;
 	u32 dma_if_ctrl;		/* doorbell base from rtl930x_nic_enable() */
 	ulong rx_other, rx_bad, tx_timeout, tx_rekick;
 	struct rtl930x_nic_rx_tag last;	/* tag of the last RX frame */
+	struct { u8 mac[6]; u8 port; } learn[8];	/* ethport=any: source MAC -> SDK port, round robin */
+	unsigned int learn_next;
 };
 
 static void nic_sync(void)
@@ -89,18 +93,25 @@ static u32 phys(volatile const void *p)
 	return virt_to_phys(p);
 }
 
+/* cage 1-8, 0 = any (reply out the receiving cage), -1 = bad */
 static int eth_cage(void)
 {
-	ulong c = env_get_ulong("ethport", 10, 1);
+	const char *e = env_get("ethport");
+	ulong c;
+
+	if (e && !strcmp(e, "any"))
+		return 0;
+	c = env_get_ulong("ethport", 10, 1);
 
 	return c >= 1 && c <= NCAGES ? c : -1;
 }
 
-/* laser of `cage` on, every other off (`rtk laser N`): one lit cage (CLAUDE.md cage loop) */
+/* laser of `cage` on, every other off (`rtk laser N`): one lit cage (CLAUDE.md cage loop); 0 = all on
+ * (ethport=any: cages isolated, so a cable loop cannot forward) */
 static int laser_only(int cage)
 {
 	struct udevice *dev = rtk_chip(EXP_BUS, EXP_ADDR);
-	u8 out = 0xff & ~BIT(cage - 1), cfg = 0;
+	u8 out = cage ? 0xff & ~BIT(cage - 1) : 0, cfg = 0;
 
 	if (!dev || dm_i2c_write(dev, EXP_OUT, &out, 1) || dm_i2c_write(dev, EXP_CFG, &cfg, 1))
 		return -EIO;
@@ -195,7 +206,7 @@ static int rtl930x_eth_start(struct udevice *dev)
 	int cage = eth_cage(), ret;
 
 	if (cage < 0) {
-		printf("rtl930x-eth: env ethport must be a cage 1-%d\n", NCAGES);
+		printf("rtl930x-eth: env ethport must be a cage 1-%d or any\n", NCAGES);
 		return -EINVAL;
 	}
 	if (!p->hw_ready) {
@@ -218,7 +229,15 @@ static int rtl930x_eth_start(struct udevice *dev)
 	}
 	rtk_iso_guard();	/* every start: stock network on does not isolate the cages */
 	p->rx_any = env_get_yesno("ethrxany") == 1;	/* debug: accept frames from every cage */
-	if (cage != p->cage) {
+	if (!cage && !p->any_port) {
+		p->any_port = true;
+		p->cage = 0;
+		memset(p->learn, 0, sizeof(p->learn));
+		if (laser_only(0))
+			printf("rtl930x-eth: laser expander not responding (lasers unchanged)\n");
+		printf("rtl930x-eth: every cage: unicast out the learned cage, broadcast out every linked cage (cages isolated)\n");
+	} else if (cage && (cage != p->cage || p->any_port)) {
+		p->any_port = false;
 		if (laser_only(cage))
 			printf("rtl930x-eth: laser expander not responding (cage %d laser unchanged)\n", cage);
 		p->cage = cage;
@@ -231,9 +250,8 @@ static int rtl930x_eth_start(struct udevice *dev)
 	return 0;
 }
 
-static int rtl930x_eth_send(struct udevice *dev, void *packet, int length)
+static int tx_port(struct rtl930x_eth_priv *p, void *packet, int length, unsigned int port)
 {
-	struct rtl930x_eth_priv *p = dev_get_priv(dev);
 	unsigned int i = p->tx_idx;
 	volatile struct rtl930x_nic_hdr *h = &p->d->tx[i];
 	u8 *b = txb(p, i);
@@ -256,7 +274,7 @@ static int rtl930x_eth_send(struct udevice *dev, void *packet, int length)
 	h->size = BUF_SIZE;
 	h->off_more = 0;
 	h->len = len;
-	rtl930x_nic_tx_tag((u16 *)h->tag, p->port, -1, TX_BYPASS);
+	rtl930x_nic_tx_tag((u16 *)h->tag, port, -1, TX_BYPASS);
 	nic_sync();
 	p->d->tx_ring[i] = phys(h) | RTL930X_NIC_OWN | (i == TX_N - 1 ? RTL930X_NIC_WRAP : 0);
 	nic_sync();
@@ -278,6 +296,45 @@ static int rtl930x_eth_send(struct udevice *dev, void *packet, int length)
 		}
 	}
 	return 0;
+}
+
+static void learn(struct rtl930x_eth_priv *p, const u8 *src, unsigned int port)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(p->learn); i++)
+		if (!memcmp(p->learn[i].mac, src, 6)) {
+			p->learn[i].port = port;
+			return;
+		}
+	memcpy(p->learn[p->learn_next].mac, src, 6);
+	p->learn[p->learn_next].port = port;
+	p->learn_next = (p->learn_next + 1) % ARRAY_SIZE(p->learn);
+}
+
+static int rtl930x_eth_send(struct udevice *dev, void *packet, int length)
+{
+	struct rtl930x_eth_priv *p = dev_get_priv(dev);
+	const u8 *dst = packet;
+	unsigned int i, c;
+	u32 up;
+	int ret = -ENETDOWN, e;
+
+	if (!p->any_port)
+		return tx_port(p, packet, length, p->port);
+	if (!(dst[0] & 1))
+		for (i = 0; i < ARRAY_SIZE(p->learn); i++)
+			if (!memcmp(p->learn[i].mac, dst, 6))
+				return tx_port(p, packet, length, p->learn[i].port);
+	sw_r(MAC_LINK_STS);		/* latched low: second read = now */
+	up = sw_r(MAC_LINK_STS);
+	for (c = 0; c < NCAGES; c++)	/* broadcast / unknown: every linked cage */
+		if (up & BIT(rtk_cage_port[c])) {
+			e = tx_port(p, packet, length, rtk_cage_port[c]);
+			if (ret == -ENETDOWN || e)	/* first send sets it; any error sticks */
+				ret = e;
+		}
+	return ret;
 }
 
 /* Give the slot back to the NIC and the queue manager; lift a runout on that ring (SDK nic.c) */
@@ -310,11 +367,13 @@ static int rtl930x_eth_recv(struct udevice *dev, int flags, uchar **packetp)
 			rtl930x_nic_rx_tag((const u16 *)h->tag, &p->last);
 			if (h->off_more & RTL930X_NIC_MORE || len < ETH_HLEN + FCS_LEN || len > BUF_SIZE) {
 				p->rx_bad++;
-			} else if (!p->rx_any && p->last.port != p->port) {
+			} else if (!p->rx_any && !p->any_port && p->last.port != p->port) {
 				p->rx_other++;		/* isolated cages still reach the CPU: not ours */
 			} else {
 				b = rxb(p, f);
 				invalidate_dcache_range((ulong)b, (ulong)b + BUF_SIZE);
+				if (p->any_port)
+					learn(p, b + 6, p->last.port);
 				*packetp = b;
 				p->rx_pend = r;
 				return len - FCS_LEN;
