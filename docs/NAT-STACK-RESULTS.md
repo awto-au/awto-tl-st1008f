@@ -66,6 +66,37 @@ Table labels: `nat` is normal address translation; `nat-ft` adds software flow a
 | zcnat-P4-fwd | - | 1674.4 (1673.7-1675.1) | 1674.1 (1672.0-1675.3) | |
 | zcnat-P4-rev | - | 1669.9 (1663.8-1673.7) | 1673.4 (1671.4-1676.4) | |
 
+## Separate set: woomera (UNVR) to Selwyn through sw2, plain forwarding (2026-12-07)
+
+Not part of the A/B/C comparison: different generator, different path, no NAT. Source: awto-unvr session (`scripts/iperf-matrix.py`, `./dev.py iperf-matrix --iface enp0s2`; raw `tmp/logs/iperf-matrix-20261207-132651.md` 10G and `-133245.md` 1G in awto-unvr).
+
+- Client: woomera, kernel 7.4.0-rc5-perf-7b3382c+, CPU 2000 MHz, iperf3 3.20, pinned with `-B <nic ip> --bind-dev <nic>`. Server: private iperf3 on Selwyn, `-B 192.168.25.30 --bind-dev enp8s0` (unpinned, it replied out of the 1G NIC and read 941 Mbit/s on the 10G path).
+- 10G path: woomera enp0s2 (.41) -> sw2 lan6 -> sw2 lan8 -> Selwyn enp8s0 (.30), link 10000 Mb/s. 1G path: enp0s1 (.40) -> sw2 lan4 -> lan8 -> same server, 1000 Mb/s.
+- 15 s per run (2 s omitted), 3 repeats; `-R` = Selwyn sends. Retr = retransmits summed over the 3 runs; CPU = woomera client CPU, percent of one of 4 cores.
+
+| Test | 10G Mbit/s mean (min-max) | Retr | CPU % |
+|---|---:|---:|---:|
+| TCP -P1 | 9413 (9413-9414) | 979 | 29 |
+| TCP -P1 -R | 9389 (9387-9391) | 6311 | 63 |
+| TCP -P2 | 9414 (9413-9415) | 101 | 33 |
+| TCP -P2 -R | 9395 (9390-9397) | 7559 | 88 |
+| TCP -P4 | 9415 (9415-9415) | 0 | 43 |
+| TCP -P4 -R | 9396 (9396-9397) | 7443 | 120 |
+| UDP 1400 B -b 0 fwd | 2459 (2453-2471) | - | 96 |
+| UDP 1400 B -b 0 -R | 7699 (7660-7757) | - | 99 |
+
+| Test | 1G Mbit/s mean (min-max) | Retr | CPU % |
+|---|---:|---:|---:|
+| TCP -P1 | 941 (941-941) | 0 | 3 |
+| TCP -P1 -R | 941 (941-941) | 56 | 10 |
+| TCP -P2 | 942 (942-942) | 0 | 3 |
+| UDP 1400 B fwd | 962 (955-972) | - | 30 |
+| UDP 1400 B -R | 958 (958-958) | - | 15 |
+
+- Line rate in both directions on both links through sw2's bridge.
+- 10G `-R` retransmits (6311-7559 per 3 runs) are loss in the Selwyn-to-woomera direction (sender: Selwyn's ConnectX-3); not investigated, not attributed to sw2 or woomera. 10G UDP forward is sender-bound on one woomera core.
+- Not measured: 1G TCP -P2 -R, -P4, -P4 -R (woomera panicked at 13:29:25, awto-unvr#394; resumes after woomera's disk erase, about 01:35 on 2026-12-08).
+
 ## History
 
 - Shared-host run (VOID) and local-generator run: [history/NAT-STACK-RESULTS-shared-host-2026-11.md](history/NAT-STACK-RESULTS-shared-host-2026-11.md).
