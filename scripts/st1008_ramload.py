@@ -77,6 +77,7 @@ IMAGES = {
     "openwrt-ours-zcdef": ("openwrt-ours-zcdef-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # l3fix3 + tx_by_cpu reclaim fix + zc/offload boot defaults (#158)
     "openwrt-ours-rc6": ("openwrt-ours-bump35f-rc6-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # OpenWrt pin 35f268a4d4 + kernel v7.4-rc6, no ustp (#204); unpacks 32.96 MiB: needs ST1008F_UBOOT_BIN=uboot-mainline-big.bin
     "openwrt-ours-rc6b": ("openwrt-ours-bump35f-rc6b-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6 + zc flowtable per-block ident + no 10/100/half (#205); needs ST1008F_UBOOT_BIN=uboot-mainline.bin (BOOTM_LEN 0x3000000)
+    "openwrt-ours-rc6c": ("openwrt-ours-bump35f-rc6c-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6b + 300-60 module PHY never advertises/links 10/100 (#205); needs ST1008F_UBOOT_BIN=uboot-mainline.bin
     "openwrt-ours-glct": ("openwrt-ours-glct-rc6-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6 series + parked 300-57 (GLC-T 1000BASE-X, #188)
     "openwrt-7.4-sw": ("openwrt-7.4-sw-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # 7.4 without the 300-17 fixes? (#59)
     "openwrt-ours-clean": ("openwrt-ours-clean-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # l3fix2 tree, no PERF/PROFILING/DYNAMIC_DEBUG (NAT-STACK-TESTS.md)

@@ -577,6 +577,11 @@ void rtk_sfp_copper_phy_check(int cage)
 	if (!p.dev || sfp_phy_identify(&ops) != SFP_PHY_88E1111)
 		return;
 	r = sfp_phy_check(&ops, SFP_PHY_88E1111, &v);
+	if (r == 1 && !rtk_phy_rd(&p, 4, &v) && v != 0xffff && (v & 0x01e0)) {	/* ANAR 10/100 bits (#205) */
+		printf("rtk: cage %d: copper PHY advertises 10/100 (reg 4 0x%04x): re-init\n", cage, v);
+		rtk_sfp_copper_phy_init(cage);
+		return;
+	}
 	if (r == -SFP_E_IO)
 		printf("rtk: cage %d: copper PHY not answering (mid-reset?): link down\n", cage);
 	else if (!r) {
