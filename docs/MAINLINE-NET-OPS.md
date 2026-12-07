@@ -91,6 +91,16 @@ cat /sys/kernel/debug/sfp-p1/state   # tx_disable: 0 now
 - Plain kernel `--mgmt`: after ping, `ssh root@BENCH_IP true` (2 x ConnectTimeout 2 s); fail = rc 13. The address is still set over the console (`port-up`), so the console cannot be skipped.
 - Host check: `python3 scripts/test_ramload_rc.py`. Hardware check pending: `./dev.py ramload uboot-mainline --stock-clocks --then mainline-kernel --cage 1 --mgmt --pre <turbo>` x N, count `WARN ... missed on the console`.
 
+## SFP watch (`st1008f-sfpwatch`)
+
+- Read: `logread -e st1008f-sfpwatch`; levels `daemon.warning` (90 %), `daemon.err` (100 %, or reset limit hit), `daemon.notice` (cleared). Line = port, sensor, T mC, rated mC, rated source (`own-crit`, `own-max`, `default`).
+- Reset lines: `lanN: <reason>: link down/up k/3`; `reset skipped` = rate limit or management path.
+- State: `/tmp/st1008f-sfpwatch/` (cleared at reboot). Facts and thresholds: [hardware.md](hardware.md#runtime-sfp-watch).
+- Host test: `python3 scripts/test_sfpwatch.py` (mock sysfs, `once` mode, no waiting).
+- On the box without acting: `ST1008F_STATE=/tmp/sw-dry st1008f-sfpwatch once dry-run; logread -e st1008f-sfpwatch | tail`.
+- Does not: power-cycle a module (board has no per-cage power switch; pull it), fix GLC-T config loss, touch admin-down ports.
+- Shipping: `openwrt/linkcheck/files` is copied whole by `build_openwrt.py` (`default_boot_files`); init scripts get rc.d links at image build. Next image build carries it; no script change.
+
 ## Recover
 
 - Power-cycle via the relay: `./dev.py power off`, `./dev.py power on` (flash chain boots OpenWrt with STP). `./dev.py stock` to stop at the stock prompt.

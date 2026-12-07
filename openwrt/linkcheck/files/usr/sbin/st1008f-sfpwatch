@@ -1,0 +1,174 @@
+#!/bin/sh
+# st1008f-sfpwatch: runtime SFP module watch. Usage: st1008f-sfpwatch [once] [dry-run]
+# TEMP (every 60 s): WARN >= 90 % / ERR >= 100 % of the module's rated temperature, edge-triggered.
+# NIC (every 5 s): hung module / light-but-no-carrier -> ip link down/up, rate-limited. Docs: docs/hardware.md#runtime-sfp-watch
+# Test hooks: ST1008F_SYSFS_ROOT (mock tree), ST1008F_STATE, ST1008F_NOW (clock, s), ST1008F_LOGFILE.
+R=${ST1008F_SYSFS_ROOT:-}
+ST=${ST1008F_STATE:-/tmp/st1008f-sfpwatch}
+# Both periods are poll periods, not timeouts: a cycle is ~100 sysfs reads (<50 ms, I2C-backed hwmon reads
+# up to ~9 ms each per SW1-PANICS 2026-11-28); 60 s = owner request; 5 s x3 checks = 15 s to a hung-link verdict.
+TEMP_S=60 NIC_S=5 STUCK=3 RX_LIVE=5 FROZEN_N=5 FROZEN_MC=5000 REMIND_N=10
+MAXR=3 RWIN=3600 RGAP=60 DEF_RATED=70 LIM_LO=40 LIM_HI=110
+ONCE=0 DRY=${ST1008F_DRYRUN:-0}
+for a in "$@"; do
+	case $a in once) ONCE=1 ;; dry-run) DRY=1 ;; *) echo "usage: $0 [once] [dry-run]" >&2; exit 2 ;; esac
+done
+mkdir -p "$ST"
+
+say() {	# say <prio> <msg>
+	if [ -n "$ST1008F_LOGFILE" ]; then echo "$1 $2" >> "$ST1008F_LOGFILE"
+	else logger -t st1008f-sfpwatch -p "daemon.$1" "$2"; fi
+}
+rd() { V=; [ -r "$1" ] || return 1; { read -r V < "$1"; } 2>/dev/null; [ -n "$V" ]; }
+sget() { V=; [ -r "$ST/$1.$2" ] && read -r V < "$ST/$1.$2"; [ -n "$V" ] || V=$3; }
+sput() { echo "$3" > "$ST/$1.$2"; }
+isnum() { case $1 in ''|*[!0-9-]*) return 1 ;; esac; }
+clock() {
+	if [ -n "$ST1008F_NOW" ]; then NOW=$ST1008F_NOW; return; fi
+	read -r NOW _ < "$R/proc/uptime"; NOW=${NOW%.*}
+}
+hwscan() {	# HW_<name>=hwmon dir for every [A-Za-z0-9_] name
+	for h in "$R"/sys/class/hwmon/hwmon*; do
+		[ -d "$h" ] || continue
+		rd "$h/name" || continue
+		case $V in *[!a-zA-Z0-9_]*) continue ;; esac
+		eval "HW_$V=\$h"
+	done
+}
+hw() { eval "HWD=\${HW_$1:-}"; [ -n "$HWD" ]; }
+
+# rated <hwmon dir> <limit file> <label>: RATED (mC) and SRC. Own limit only if plausible (EEPROM DDM can be garbage).
+rated() {
+	RATED=$((DEF_RATED * 1000)) SRC=default
+	rd "$1/$2" && isnum "$V" && [ "$V" -ge $((LIM_LO * 1000)) ] && [ "$V" -le $((LIM_HI * 1000)) ] &&
+		{ RATED=$V; SRC=own-${2#temp1_}; }
+}
+
+# level <port> <sensor> <T mC> <rated mC> <src>: edge-triggered WARN/ERR, 5 % hysteresis, reminder every REMIND_N cycles
+level() {
+	lp=$1 s=$2 t=$3 r=$4 src=$5
+	sget "$lp" "lv_$s" 0; l=$V
+	h=$((r / 20)); w=$((r * 9 / 10))
+	if [ "$t" -ge "$r" ]; then ln=2
+	elif [ "$l" = 2 ] && [ "$t" -ge $((r - h)) ]; then ln=2
+	elif [ "$t" -ge "$w" ]; then ln=1
+	elif [ "$l" -ge 1 ] && [ "$t" -ge $((w - h)) ]; then ln=1
+	else ln=0; fi
+	info="$lp $s ${t}mC of rated ${r}mC ($src)"
+	if [ "$ln" -gt "$l" ]; then
+		[ "$ln" = 2 ] && say err "$info: ERR at >= 100 % of rated" || say warning "$info: WARN at >= 90 % of rated"
+		sput "$lp" "rm_$s" 0
+	elif [ "$ln" -lt "$l" ]; then
+		say notice "$info: back to level $ln (hysteresis 5 %)"
+	elif [ "$ln" -gt 0 ]; then
+		sget "$lp" "rm_$s" 0; c=$((V + 1))
+		if [ "$c" -ge $REMIND_N ]; then
+			[ "$ln" = 2 ] && say err "$info: still >= 100 % of rated" || say warning "$info: still >= 90 % of rated"
+			c=0
+		fi
+		sput "$lp" "rm_$s" $c
+	fi
+	sput "$lp" "lv_$s" $ln
+}
+
+temp_cycle() {	# per cage: DDM case temp, PHY temp (copper); hang signature = PHY frozen while the case moves
+	for d in "$R"/sys/class/net/lan*; do
+		[ -d "$d" ] || continue
+		p=${d##*/}; n=${p#lan}; ct= pt=
+		if hw "sfp_p$n" && rd "$HWD/temp1_input" && isnum "$V"; then
+			ct=$V; rated "$HWD" temp1_max; level "$p" case "$ct" "$RATED" "$SRC"
+		fi
+		if hw "smbussfpp${n}11" && rd "$HWD/temp1_input" && isnum "$V"; then
+			pt=$V; rated "$HWD" temp1_crit; level "$p" phy "$pt" "$RATED" "$SRC"
+			sput "$p" physeen 1
+			sget "$p" pt_ref x
+			if [ "$V" != "$pt" ]; then
+				sput "$p" pt_ref "$pt"; sput "$p" pt_n 0; sput "$p" hung 0; [ -n "$ct" ] && sput "$p" ct_ref "$ct"
+			else
+				sget "$p" pt_n 0; c=$((V + 1)); sput "$p" pt_n $c
+				sget "$p" ct_ref "${ct:-0}"; dc=$((${ct:-0} - V)); [ $dc -lt 0 ] && dc=$((-dc))
+				if [ $c -ge $FROZEN_N ] && [ -n "$ct" ] && [ $dc -ge $FROZEN_MC ]; then
+					sget "$p" hung 0
+					[ "$V" = 1 ] || say warning "$p: PHY temp frozen at ${pt}mC for $c cycles while case moved ${dc}mC: module PHY hung"
+					sput "$p" hung 1
+				fi
+			fi
+		fi
+	done
+}
+
+is_mgmt() {	# $1 = port: it is the default-route device, or the last carrier-up member of the bridge that is
+	di=
+	while read -r i dst _; do [ "$dst" = 00000000 ] && { di=$i; break; }; done < "$R/proc/net/route" 2>/dev/null
+	[ -n "$di" ] || return 1
+	[ "$di" = "$1" ] && return 0
+	[ -e "$R/sys/class/net/$di/brif/$1" ] || return 1
+	for m in "$R/sys/class/net/$di/brif"/*; do
+		m=${m##*/}; [ "$m" = "$1" ] && continue
+		rd "$R/sys/class/net/$m/carrier" && [ "$V" = 1 ] && return 1
+	done
+	return 0
+}
+
+reset_ok() {	# <port> <reason>: rate limit, mgmt guard, then down/up
+	p=$1 why=$2
+	sget "$p" resets ""; keep= cnt=0 last=0
+	for t in $V; do
+		[ $((NOW - t)) -lt $RWIN ] || continue
+		keep="$keep $t"; cnt=$((cnt + 1)); [ "$t" -gt "$last" ] && last=$t
+	done
+	sput "$p" resets "$keep"
+	if [ $cnt -ge $MAXR ]; then
+		sget "$p" lim 0; [ "$V" = 1 ] || say err "$p: $why: reset skipped, $cnt resets in the last $((RWIN / 60)) min (max $MAXR)"
+		sput "$p" lim 1; return
+	fi
+	sput "$p" lim 0
+	[ $cnt -gt 0 ] && [ $((NOW - last)) -lt $RGAP ] && return
+	rd "$R/sys/class/net/$p/carrier" || V=0
+	if [ "$V" = 1 ] && is_mgmt "$p"; then
+		sget "$p" mg 0; [ "$V" = 1 ] || say warning "$p: $why: reset skipped, carrier up on the management path"
+		sput "$p" mg 1; return
+	fi
+	sput "$p" mg 0
+	say warning "$p: $why: link down/up $((cnt + 1))/$MAXR (dry-run=$DRY)"
+	[ "$DRY" = 1 ] || { ip link set "$p" down; ip link set "$p" up; }
+	sput "$p" resets "$keep $NOW"
+	sput "$p" c_opt 0; sput "$p" c_phy 0; sput "$p" hung 0; sput "$p" pt_n 0
+}
+
+nic_check() {
+	for d in "$R"/sys/class/net/lan*; do
+		[ -d "$d" ] || continue
+		p=${d##*/}; n=${p#lan}
+		rd "$d/flags" || continue
+		case $V in 0x*[!0-9a-fA-Fx]*|"") continue ;; esac
+		[ $((V & 1)) -eq 1 ] || { sput "$p" c_opt 0; sput "$p" c_phy 0; continue; }	# admin down: linkcheck loop guard
+		rd "$d/carrier" || V=0; car=$V
+		why=
+		sget "$p" hung 0
+		[ "$V" = 1 ] && why="PHY temp frozen while case moved (hung module)"
+		sget "$p" physeen 0
+		if [ "$V" = 1 ] && [ "$car" = 1 ] && ! { hw "smbussfpp${n}11" && rd "$HWD/temp1_input"; }; then
+			sget "$p" c_phy 0; c=$((V + 1)); sput "$p" c_phy $c
+			[ $c -ge $STUCK ] && why="carrier up but PHY unreadable for $c checks"
+		else sput "$p" c_phy 0; fi
+		rx=0; hw "sfp_p$n" && rd "$HWD/power2_input" && rx=$V
+		if [ "$car" = 0 ] && isnum "$rx" && [ "$rx" -ge $RX_LIVE ] && [ ! -e "$d/phydev" ]; then
+			sget "$p" c_opt 0; c=$((V + 1)); sput "$p" c_opt $c
+			[ $c -ge $STUCK ] && why="RX ${rx} uW but no carrier for $c checks"
+		else sput "$p" c_opt 0; fi
+		[ -n "$why" ] || continue
+		sget "$p" lv_case 0; l1=$V; sget "$p" lv_phy 0
+		[ "$l1" = 2 ] || [ "$V" = 2 ] && why="$why, temp at ERR level"
+		reset_ok "$p" "$why"
+	done
+}
+
+sget all last_temp -1000000; LT=$V
+while :; do
+	clock; hwscan
+	if [ $((NOW - LT)) -ge $TEMP_S ]; then temp_cycle; LT=$NOW; sput all last_temp "$NOW"; fi
+	nic_check
+	[ "$ONCE" = 1 ] && exit 0
+	sleep $NIC_S
+done

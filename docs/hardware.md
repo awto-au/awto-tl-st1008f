@@ -56,6 +56,22 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
   - TX power -40 dBm (off); status byte 110 = `0x80` (TX_DISABLE asserted); alarm byte 112 = `0x05` (bias low + TX power low).
   - SR modules: FS `SFP-10GSR-85`, 850 nm, 10.3 GBd, date code 211223, internal calibration.
 
+### Runtime SFP watch
+
+- `st1008f-sfpwatch` (procd, START 19, every local image): per cage `lanN`, temperature limits + reset of a hung link. `st1008f-linkwatch` stays (boot-window race, #116).
+- Sensors: DDM case `sfp_pN` (`temp1_input`, `power2_input`), copper PHY `smbussfpp<N>11` (`temp1_input`, `temp1_crit`). EEPROM DDM limits can be garbage (cage 3 high warning -52.5 °C): an own limit counts only inside 40-110 °C.
+
+| Sensor | Rated used | Source | WARN | ERR |
+|---|---|---|---|---|
+| PHY (AQR113C) | `temp1_crit` (70 °C) | own, else 70 | 90 % | 100 % |
+| DDM case (10G-T, 0-70 °C case) | `temp1_max`, else 70 | own, else default | 90 % | 100 % |
+| DDM case (fibre) | `temp1_max`, else 70 | own, else default | 90 % | 100 % |
+
+- Edge-triggered, clears 5 % of rated below the level; reminder every 10 cycles (10 min) while above.
+- Hang (SW1-PANICS 2026-11-28): PHY temp unchanged 5 cycles while the case moved >= 5 °C; or carrier up with a PHY (seen before) unreadable 3 checks; or RX >= 5 µW, no carrier, 3 checks (any time, not only the boot window). Reset = `ip link set down; up`, which restarts the link only (no module power cycle).
+- Reset limits: 3 per port per hour, 60 s apart; admin-down ports and the management path (default-route port, or last carrier-up member of its bridge) are skipped while carrier is up. ERR temperature does not block a reset.
+- GLC-T `0xffff` / `0x9088` config loss stays with 300-53 (#188). Ops: [MAINLINE-NET-OPS.md](MAINLINE-NET-OPS.md#sfp-watch-st1008f-sfpwatch).
+
 ## Network identity
 
 - **No factory MAC.** Stock `printsys` → `Invalid system information`; stock env `ethaddr` was a Realtek-OUI placeholder (#36).
