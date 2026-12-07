@@ -3,7 +3,7 @@
 
 - Cases: v4 on-link, v4 default, v6 on-link, v6 default. Each: params 0 (baseline) vs offload on.
 - Per state: iperf3 TCP -P 4, fwd and reverse, n runs each; Mbit/s, CPU0/CPU1 busy, eth0 pps, ASIC rows.
-- Then checks a b c d e f i (g optional, h not scripted). Bench unit sw2 only (refuses sw1 and any other IP).
+- Then checks a b c d e f j k i (g optional, h = scripts/l3_offload_h.py). j = two /0 rows (default + catch-all) and a backup default; k = 0.0.0.0/8 trap row (#195). Bench unit sw2 only (refuses sw1 and any other IP).
 - Outputs: tmp/logs/l3_offload_ab.log, tmp/logs/l3_offload_ab-<ts>.csv / .txt.  `--dry-run` prints every step.
 """
 
@@ -122,7 +122,7 @@ def link_ready() -> bool:
 
 # ---- ASIC table ---------------------------------------------------------------
 def get_routes() -> str:
-    return sw(f"grep -E 'TABLE|10\\.99|198\\.51|fd99|2001:db8|/0 ' {nb.L3_DBG}/routes; true")
+    return sw(f"grep -E 'TABLE|10\\.99|198\\.51|fd99|2001:db8|/0 |0\\.0\\.0\\.0/8 ' {nb.L3_DBG}/routes; true")
 
 
 def parse_rows(text: str) -> list[dict]:
@@ -349,21 +349,68 @@ def chk_g():
     return (not bad and nov == "0"), f"states {sorted(set(states))}, 'no valid neighbour' dmesg={nov}"
 
 
+def dflt_rows(fam: str = "0.0.0.0/0") -> list[dict]:
+    return sorted((r for r in parse_rows(get_routes()) if r["kind"] == "prefix" and r["dest"] == fam), key=lambda r: r["idx"])
+
+
+def chk_j():
+    """Two /0 rows (default above, catch-all last), a worse-metric backup default changes nothing, the primary's
+    delete moves the default row to the backup's next hop; the catch-all stays NH 0 trap throughout (#195)."""
+    wan, lan = svi(nb.WAN_VID), svi(nb.LAN_VID)
+    d0 = dflt_rows()
+    if DRY:
+        log("j: ip route add default via LAN gw metric 100; del primary; restore; expect 2 /0 rows throughout")
+        return True, "dry"
+    if len(d0) != 2 or d0[0]["action"] != "fwd" or d0[1]["action"] != "trap" or d0[1]["nh"] != 0:
+        return False, f"precondition: /0 rows {[(r['idx'], r['action'], r['nh']) for r in d0]}"
+    nh0 = d0[0]["nh"]
+    try:
+        sw(f"ip route add default via {nb.H_LAN} dev {lan} metric 100")
+        ping_ns(nb.NS_LAN, nb.H_WAN)
+        wait_state([("dflt", "4")], True, "j backup added")
+        d1 = dflt_rows()
+        same = len(d1) == 2 and d1[0]["nh"] == nh0 and d1[0]["action"] == "fwd"
+        sw(f"ip route del default via {nb.H_WAN} dev {wan}")
+        ok_wait = wait_state([("dflt", "4")], True, "j default on backup")
+        d2 = dflt_rows()
+        moved = len(d2) == 2 and d2[0]["action"] == "fwd" and d2[0]["nh"] != nh0 and d2[1]["nh"] == 0 and d2[1]["action"] == "trap"
+    finally:
+        sw(f"ip route replace default via {nb.H_WAN} dev {wan}; ip route del default via {nb.H_LAN} dev {lan} metric 100 2>/dev/null; true")
+        ping_ns(nb.NS_LAN, nb.FAR4)
+        back = wait_state([("dflt", "4")], True, "j primary restored")
+    d3 = dflt_rows()
+    fl = [r["flags"] for r in d3]
+    return (same and ok_wait and moved and back and len(d3) == 2), \
+        f"backup kept row NH{nh0}={same}; after primary del NH {[r['nh'] for r in d2]} moved={moved}; restored={back}; rows {len(d3)} flags {fl}"
+
+
+def chk_k():
+    """0.0.0.0/8 trap row sits above the v4 default row while l3_default_v4=1 (#195, check h)."""
+    if DRY:
+        log("k: expect 'prefix ... 0.0.0.0/8 trap' with a lower IDX than the /0 fwd row")
+        return True, "dry"
+    m = [r for r in parse_rows(get_routes()) if r["kind"] == "prefix" and r["dest"] == "0.0.0.0/8"]
+    d = dflt_rows()
+    ok = len(m) == 1 and m[0]["action"] == "trap" and bool(d) and m[0]["idx"] < d[0]["idx"]
+    return ok, f"/8 rows {[(r['idx'], r['action'], r['nh']) for r in m]}, default idx {[r['idx'] for r in d]}"
+
+
 def chk_i():
     ts = [("host", f"{nb.H_LAN}/32"), ("host", f"{nb.H_WAN}/32"), ("dflt", "4"), ("dflt", "6")]
     set_params(ALL_OFF)
     ok = wait_state(ts, False, "i all rows non-fwd")
-    return ok, f"neighbour rows gone and default rows trap={ok}"
+    gone = DRY or not any(r["dest"] == "0.0.0.0/8" for r in parse_rows(get_routes()))
+    return ok and gone, f"neighbour rows gone and default rows trap={ok}, 0.0.0.0/8 row gone={gone}"
 
 
 def run_checks(with_g: bool) -> list[tuple[str, str, str]]:
     res = []
-    log("=== checks (ROUTING-OFFLOAD.md a..i), all three params on")
+    log("=== checks (ROUTING-OFFLOAD.md a..k), all three params on")
     set_params(ALL_ON)
     ping_ns(nb.NS_LAN, nb.H_WAN)
     ping_ns(nb.NS_LAN, nb.FAR6)
     wait_state([("host", f"{nb.H_LAN}/32"), ("host", f"{nb.H_WAN}/32"), ("dflt", "4"), ("dflt", "6")], True, "checks precondition")
-    plan = [("a", chk_a), ("b", chk_b), ("c", chk_c), ("d", chk_d), ("e", chk_e), ("f", chk_f)]
+    plan = [("a", chk_a), ("b", chk_b), ("c", chk_c), ("d", chk_d), ("e", chk_e), ("f", chk_f), ("j", chk_j), ("k", chk_k)]
     if with_g:
         plan.append(("g", chk_g))
     for cid, fn in plan:
@@ -377,7 +424,8 @@ def run_checks(with_g: bool) -> list[tuple[str, str, str]]:
         res.append((cid, v, why))
         if v == "FAIL":  # leave no stray state for the next check
             sw(f"ip route del 10.99.2.0/25 2>/dev/null; ip addr del {nb.H_WAN}/32 dev {svi(nb.WAN_VID)} 2>/dev/null; "
-               f"ip rule del from {nb.H_LAN} table 100 2>/dev/null; true")
+               f"ip rule del from {nb.H_LAN} table 100 2>/dev/null; "
+               f"ip route del default via {nb.H_LAN} metric 100 2>/dev/null; ip route replace default via {nb.H_WAN} dev {svi(nb.WAN_VID)}; true")
             ping_ns(nb.NS_LAN, nb.H_WAN)
             wait_state([("host", f"{nb.H_WAN}/32")], True, "post-fail re-arm")
     if not with_g:

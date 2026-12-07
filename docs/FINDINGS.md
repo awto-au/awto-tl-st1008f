@@ -85,7 +85,7 @@ Controlled table (TCP, 4 connections, LAN to WAN, mean of 3 x 15 s, Mbit/s; B an
 - #186 sw1 kernel panics under the L3 offload hairpin test.
 - #185 OpenWrt main bump to `dee2ff6a77`.
 - #66 ASIC-routed traffic and nftables policy.
-- #59 L3 offload: IPv4 offload remainder.
+- #195 L3 offload residuals: martian 0/8 trap row (fix written, untested on hardware), two-default check j (written), notifier-driven updates (design only), sampling/mirror, re-run on the dee2ff6a77 / v7.4-rc4 pin.
 - #50 SPI above 25.5 MHz under Linux.
 - #48 DDR above 650 MHz (MRS / CWL).
 - #85 upstream strategy for switchdev L3.

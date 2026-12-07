@@ -77,7 +77,7 @@ Each measurement: TCP `-P 4`, 15 s, both directions (`--reverse`); record goodpu
 | e | `ip rule add from 10.99.1.2 table 100` | log `IPv4 forwarding offload suspended`; every v4 row incl. neighbour and default -> `trap`; `ip rule del` -> back to `fwd` |
 | f | `ip -6 route add ::/0 from fd99:11::/64 via fd99:2::2 dev lan1.992` | v6 default row `trap` (source-specific default); `del` -> back after the next replace or `offload --default-v6 0` then `1` |
 | g | run 120 s HW-forwarded (`run --secs 120`); `ip neigh show dev lan1.992` every 10 s | `10.99.2.2` cycles `STALE -> DELAY -> REACHABLE` (refresh poll), never `FAILED`; no `no valid neighbour` in dmesg |
-| h | optional (host `scapy`): from natlan, frames to the switch MAC with DIP 127.0.0.2, 0.0.0.1, ::1 while `l3_default_v4=1` and `l3_default_v6=1`; `tcpdump -n -i enp7s0.992` in natwan | nothing arrives at natwan (`BAD_DIP_ACT` drop); if it does, file it: martian trap rows are needed |
+| h | optional (host `scapy`): from natlan, frames to the switch MAC with DIP 127.0.0.2, 0.0.0.1, ::1 while `l3_default_v4=1` and `l3_default_v6=1`; `tcpdump -n -i enp7s0.992` in natwan | nothing arrives at natwan (`BAD_DIP_ACT` drop for 127/8 and ::1; the `0.0.0.0/8` trap row of `300-17` for 0.0.0.1, #195); `scripts/l3_offload_h.py` runs it (raw frames, no scapy). Check k (`l3_offload_ab.py`): the 0/8 row is present while `l3_default_v4=1`, gone after all params 0 |
 | i | `offload --onlink 0 --default-v4 0 --default-v6 0` | neighbour rows gone, default rows `trap`, rates back to the CPU path |
 
 ### 5. Close

@@ -18,9 +18,11 @@ e5ec5e199f: upstream PR draft, docs/ROUTING-OFFLOAD.md. Both opt-in: HW routing 
 - A default row demoted to trap by l3_default_v4 1 -> 0 clears rt_offload; the last source-specific
   route of a destination drops its trap row and requests a FIB replay (the plain route behind it is
   never re-notified).
+- l3_default_v4 also keeps a trap row for 0.0.0.0/8 (the kernel's martian destination, dropped
+  there) above the default row; the default row traps until it is in. Removed with the parameter.
 ---
 diff --git a/drivers/net/dsa/rtl83xx/l3.c b/drivers/net/dsa/rtl83xx/l3.c
-index 57ed44b9baaa..6c372937571c 100644
+index 57ed44b9baaa..52eca8dc1d6a 100644
 --- a/drivers/net/dsa/rtl83xx/l3.c
 +++ b/drivers/net/dsa/rtl83xx/l3.c
 @@ -53,6 +53,20 @@
@@ -76,7 +78,7 @@ index 57ed44b9baaa..6c372937571c 100644
  #include <net/ndisc.h>
  #include <net/netevent.h>
  #include <net/nexthop.h>
-@@ -158,6 +175,28 @@ static bool otto_l3_fasttrack(struct otto_dsa_priv *priv)
+@@ -158,6 +175,28 @@
  	return priv->l3_ctrl && READ_ONCE(priv->l3_ctrl->fasttrack);
  }
  
@@ -105,7 +107,7 @@ index 57ed44b9baaa..6c372937571c 100644
  struct otto_l3_net_event_work {
  	struct work_struct work;
  	struct otto_l3_ctrl *ctrl;
-@@ -914,6 +953,20 @@ static int otto_l3_930x_route_matches(struct otto_l3_ctrl *ctrl, int row,
+@@ -914,6 +953,20 @@
  	return entry.dst_ip == rt->dst_ip;
  }
  
@@ -126,7 +128,7 @@ index 57ed44b9baaa..6c372937571c 100644
  static void otto_l3_930x_net6_mask(int prefix_len, struct in6_addr *ip6_m)
  {
  	int o = prefix_len >> 3;
-@@ -1632,6 +1685,24 @@ static int otto_l3_prefix_rows(struct otto_l3_ctrl *ctrl, u8 type, int min_len)
+@@ -1632,6 +1685,24 @@
  	return n;
  }
  
@@ -151,7 +153,7 @@ index 57ed44b9baaa..6c372937571c 100644
  /* A row move that fails partway leaves the block half shifted: some rows have
   * moved, and the list still names the rows they were at. Every placement and
   * every compaction after that is computed from those names, so the next route
-@@ -1674,6 +1745,10 @@ static int otto_l3_route_place(struct otto_l3_ctrl *ctrl, struct otto_l3_route *
+@@ -1674,6 +1745,10 @@
  				    r->prefix_len + (r->tb_id == RT_TABLE_LOCAL));
  	rows = otto_l3_prefix_rows(ctrl, r->attr.type, 0);
  
@@ -162,13 +164,41 @@ index 57ed44b9baaa..6c372937571c 100644
  	if (r->attr.type == ROUTE_TYPE_IP6UC) {
  		int v4_rows = otto_l3_prefix_rows(ctrl, ROUTE_TYPE_IP4UC, 0);
  
-@@ -1898,6 +1973,34 @@ static bool otto_l3_fwd_off(struct otto_l3_ctrl *ctrl, u8 type)
+@@ -1898,6 +1973,66 @@
  	return type == ROUTE_TYPE_IP6UC ? ctrl->v6_fwd_off : ctrl->v4_fwd_off;
  }
  
 +static bool otto_l3_is_default(const struct otto_l3_route *r)
 +{
 +	return !r->is_host_route && !r->prefix_len && r->tb_id == RT_TABLE_MAIN;
++}
++
++/* The kernel drops 0.0.0.0/8 (ip_route_input_slow(): martian destination),
++ * which a forwarding IPv4 default row would send to the gateway. Loopback
++ * is dropped by the hardware, 240.0.0.0/4 is routable in the kernel.
++ */
++static struct otto_l3_route *otto_l3_martian_find(struct otto_l3_ctrl *ctrl)
++{
++	struct otto_l3_route *q;
++
++	list_for_each_entry(q, &ctrl->routes_list, list)
++		if (q->martian)
++			return q;
++
++	return NULL;
++}
++
++/* A row for 0.0.0.0/8, ours or a route's own, is in the table */
++static bool otto_l3_martian_ready(struct otto_l3_ctrl *ctrl)
++{
++	struct otto_l3_route *q;
++
++	list_for_each_entry(q, &ctrl->routes_list, list)
++		if (!q->is_host_route && q->attr.type == ROUTE_TYPE_IP4UC && !q->dst_ip &&
++		    q->prefix_len == 8 && q->row >= FIRST_PREFIX_ROW && !q->hw_missing)
++			return true;
++
++	return false;
 +}
 +
 +/* A forwarding default row takes every destination no other row holds, so it
@@ -187,6 +217,10 @@ index 57ed44b9baaa..6c372937571c 100644
 +	if (!ctrl->cfg->use_l3_tables || !otto_l3_default_on(v6) || ctrl->lost[v6])
 +		return true;
 +
++	/* Until the 0.0.0.0/8 trap row is in, the row would forward it */
++	if (!v6 && !otto_l3_martian_ready(ctrl))
++		return true;
++
 +	list_for_each_entry(q, &ctrl->routes_list, list)
 +		if (q->hw_missing && !q->neigh && q->tb_id && q->attr.type == r->attr.type)
 +			return true;
@@ -197,7 +231,7 @@ index 57ed44b9baaa..6c372937571c 100644
  /* The kernel looks the local table up whole before main, so a local prefix
   * shorter than a host address (AnyIP: ip route add local ... table local)
   * takes the destinations of a longer main route inside it, which the switch,
-@@ -1958,6 +2061,8 @@ static int otto_l3_route_install(struct otto_l3_ctrl *ctrl, struct otto_l3_route
+@@ -1958,6 +2093,8 @@
  	char dst[INET6_ADDRSTRLEN + sizeof("/128")];
  	int slot, err;
  
@@ -206,7 +240,7 @@ index 57ed44b9baaa..6c372937571c 100644
  	if (otto_l3_host_shadowed(ctrl, r)) {
  		dev_dbg(ctrl->dev, "%pI4 is an address of the switch, its entry stays\n",
  			&r->dst_ip);
-@@ -1968,8 +2073,16 @@ static int otto_l3_route_install(struct otto_l3_ctrl *ctrl, struct otto_l3_route
+@@ -1968,8 +2105,16 @@
  		slot = ctrl->cfg->find_slot(ctrl, r, true);
  		if (slot == -ENOENT)
  			slot = ctrl->cfg->find_slot(ctrl, r, false);
@@ -225,7 +259,7 @@ index 57ed44b9baaa..6c372937571c 100644
  		if (slot < 0)
  			return slot;
  
-@@ -1984,6 +2097,7 @@ static int otto_l3_route_install(struct otto_l3_ctrl *ctrl, struct otto_l3_route
+@@ -1984,6 +2129,7 @@
  	if (r->row < 0) {
  		dev_err(ctrl->dev, "no row for prefix route %s\n",
  			otto_l3_route_dst(r, dst, sizeof(dst)));
@@ -233,7 +267,7 @@ index 57ed44b9baaa..6c372937571c 100644
  		return -ENOSPC;
  	}
  
-@@ -2277,7 +2391,7 @@ static void otto_l3_route_update_hw(struct otto_l3_ctrl *ctrl, struct otto_l3_ro
+@@ -2277,7 +2423,7 @@
  	}
  
  	trap = no_port || no_l2 || otto_l3_fwd_off(ctrl, r->attr.type) ||
@@ -242,7 +276,7 @@ index 57ed44b9baaa..6c372937571c 100644
  
  	r->attr.valid = true;
  	r->attr.action = trap ? ROUTE_ACT_TRAP2CPU : ROUTE_ACT_FORWARD;
-@@ -2937,14 +3051,14 @@ static void otto_l3_route_remove(struct otto_l3_ctrl *ctrl, struct otto_l3_route
+@@ -2937,14 +3083,14 @@
  	if (otto_l3_host_shadowed(ctrl, r)) {
  		/* The entry for the address is the local route's */
  	} else if (r->is_host_route) {
@@ -261,7 +295,7 @@ index 57ed44b9baaa..6c372937571c 100644
  		}
  
  		if (r->tb_id == RT_TABLE_LOCAL && !r->replaced)
-@@ -3103,6 +3217,22 @@ static struct otto_l3_route *otto_l3_route_alloc(struct otto_l3_ctrl *ctrl,
+@@ -3103,6 +3249,22 @@
  	return r;
  }
  
@@ -284,7 +318,7 @@ index 57ed44b9baaa..6c372937571c 100644
  static int otto_l3_fib_check_v4(struct otto_l3_ctrl *ctrl,
  				struct fib_entry_notifier_info *info,
  				enum fib_event_type event)
-@@ -3119,8 +3249,16 @@ static int otto_l3_fib_check_v4(struct otto_l3_ctrl *ctrl,
+@@ -3119,8 +3281,16 @@
  		event == FIB_EVENT_ENTRY_ADD ? "add" : "delete",
  		&info->dst, info->dst_len, gw_message, vlan, ndev->dev_addr);
  
@@ -303,7 +337,7 @@ index 57ed44b9baaa..6c372937571c 100644
  		return -EINVAL;
  	}
  
-@@ -3149,6 +3287,7 @@ static void otto_l3_fib_trap_v4(struct otto_l3_ctrl *ctrl, struct fib_entry_noti
+@@ -3149,6 +3319,7 @@
  	if (!route) {
  		dev_err(ctrl->dev, "no row to trap %pI4/%d\n", &info->dst, info->dst_len);
  		otto_l3_fib4_info_failed(info);
@@ -311,7 +345,7 @@ index 57ed44b9baaa..6c372937571c 100644
  		return;
  	}
  
-@@ -3170,6 +3309,7 @@ static void otto_l3_fib_trap_v4(struct otto_l3_ctrl *ctrl, struct fib_entry_noti
+@@ -3170,6 +3341,7 @@
  		if (route->row < FIRST_PREFIX_ROW)
  			otto_l3_route_free(ctrl, route);
  		otto_l3_fib4_info_failed(info);
@@ -319,7 +353,7 @@ index 57ed44b9baaa..6c372937571c 100644
  		return;
  	}
  
-@@ -3271,6 +3411,7 @@ static int otto_l3_fib_add_v4(struct otto_l3_ctrl *ctrl, struct fib_entry_notifi
+@@ -3271,6 +3443,7 @@
  		dev_err(ctrl->dev, "could not allocate a route for gw %pI4\n",
  			&nh->fib_nh_gw4);
  		otto_l3_fib4_info_failed(info);
@@ -327,7 +361,7 @@ index 57ed44b9baaa..6c372937571c 100644
  		return -ENOSPC;
  	}
  
-@@ -3340,6 +3481,7 @@ static int otto_l3_fib_add_v4(struct otto_l3_ctrl *ctrl, struct fib_entry_notifi
+@@ -3340,6 +3513,7 @@
  	otto_l3_switch_mac_put(ctrl, route->switch_mac_id);
  	otto_l3_route_free(ctrl, route);
  	otto_l3_fib4_info_failed(info);
@@ -335,7 +369,7 @@ index 57ed44b9baaa..6c372937571c 100644
  	return 0;
  }
  
-@@ -3423,14 +3565,11 @@ static int otto_l3_fib_check_v6(struct otto_l3_ctrl *ctrl, struct fib6_info *rt,
+@@ -3423,14 +3597,11 @@
  	if (rt->fib6_flags & RTF_ADDRCONF)
  		return -EOPNOTSUPP;
  
@@ -354,7 +388,7 @@ index 57ed44b9baaa..6c372937571c 100644
  		return -EOPNOTSUPP;
  
  	if (rt->fib6_nh->fib_nh_gw_family != AF_INET6)
-@@ -3484,6 +3623,7 @@ static int otto_l3_fib_trap_v6(struct otto_l3_ctrl *ctrl, struct fib6_info *rt,
+@@ -3484,6 +3655,7 @@
  	if (!route) {
  		dev_err(ctrl->dev, "no row to trap %pI6c/%d\n",
  			&rt->fib6_dst.addr, rt->fib6_dst.plen);
@@ -362,7 +396,7 @@ index 57ed44b9baaa..6c372937571c 100644
  		return -ENOSPC;
  	}
  
-@@ -3516,6 +3656,7 @@ static int otto_l3_fib_trap_v6(struct otto_l3_ctrl *ctrl, struct fib6_info *rt,
+@@ -3516,6 +3688,7 @@
  	err = otto_l3_route_install(ctrl, route);
  	if (err) {
  		otto_l3_route_teardown(ctrl, route);
@@ -370,7 +404,7 @@ index 57ed44b9baaa..6c372937571c 100644
  		return err;
  	}
  	dev_dbg(ctrl->dev, "%pI6c/%d trapped at row %d\n",
-@@ -3604,7 +3745,10 @@ static int otto_l3_fib_add_v6_src(struct otto_l3_ctrl *ctrl, struct fib6_info *r
+@@ -3604,7 +3777,10 @@
  	unsigned int plain = 0;
  	int err;
  
@@ -382,7 +416,7 @@ index 57ed44b9baaa..6c372937571c 100644
  		return 0;
  
  	/* A row that forwards here is the route without a source, which the
-@@ -3658,6 +3802,7 @@ static int otto_l3_fib_del_v6_src(struct otto_l3_ctrl *ctrl, struct fib6_info *r
+@@ -3658,6 +3834,7 @@
  {
  	struct otto_l3_route_src *s;
  	struct otto_l3_route *route;
@@ -390,7 +424,7 @@ index 57ed44b9baaa..6c372937571c 100644
  
  	route = otto_l3_route_find(ctrl, rt->fib6_table->tb6_id, ROUTE_TYPE_IP6UC,
  				   0, &rt->fib6_dst.addr, rt->fib6_dst.plen);
-@@ -3676,8 +3821,16 @@ static int otto_l3_fib_del_v6_src(struct otto_l3_ctrl *ctrl, struct fib6_info *r
+@@ -3676,8 +3853,16 @@
  	list_del(&s->list);
  	kfree(s);
  
@@ -409,7 +443,7 @@ index 57ed44b9baaa..6c372937571c 100644
  
  	return 0;
  }
-@@ -3825,6 +3978,7 @@ static int otto_l3_fib_add_v6(struct otto_l3_ctrl *ctrl, struct fib6_entry_notif
+@@ -3825,6 +4010,7 @@
  	route->attr.valid = true;
  	route->row = otto_l3_route_place(ctrl, route);
  	if (route->row < 0) {
@@ -417,7 +451,7 @@ index 57ed44b9baaa..6c372937571c 100644
  		fib6_info_hw_flags_set(&init_net, rt, false, false, true);
  	} else {
  		ctrl->cfg->route_write(ctrl, route->row, route);
-@@ -3858,6 +4012,7 @@ static int otto_l3_fib_add_v6(struct otto_l3_ctrl *ctrl, struct fib6_entry_notif
+@@ -3858,6 +4044,7 @@
  	if (route)
  		otto_l3_route_teardown(ctrl, route);
  	fib6_info_hw_flags_set(&init_net, rt, false, false, true);
@@ -425,7 +459,7 @@ index 57ed44b9baaa..6c372937571c 100644
  
  	return -ENOSPC;
  }
-@@ -4104,12 +4259,307 @@ static void otto_l3_local_prefix_check(struct otto_l3_ctrl *ctrl, struct fib_not
+@@ -4104,12 +4291,345 @@
  	}
  }
  
@@ -470,6 +504,42 @@ index 57ed44b9baaa..6c372937571c 100644
 +		otto_l3_nexthop_update(ctrl, r->attr.type, r->gw_ifindex, &r->gw_ip, mac, true);
 +}
 +
++/* l3_default_v4 on: a trap row for 0.0.0.0/8 above the default row; off: gone.
++ * A failed placement stays on the list as hw_missing, and the default row traps.
++ */
++static void otto_l3_martian_sync(struct otto_l3_ctrl *ctrl)
++{
++	struct otto_l3_route *r = otto_l3_martian_find(ctrl);
++	bool want = otto_l3_default_on(false);
++	struct in6_addr gw;
++
++	if (!ctrl->cfg->use_l3_tables)
++		return;
++
++	if (r && !want) {
++		otto_l3_route_teardown(ctrl, r);
++		return;
++	}
++
++	if (r || !want || otto_l3_martian_ready(ctrl))
++		return;
++
++	ipv6_addr_set_v4mapped(0, &gw);
++	r = otto_l3_route_alloc(ctrl, &gw, ROUTE_PREFIX);
++	if (!r) {
++		dev_err(ctrl->dev, "no row for 0.0.0.0/8, the default route traps\n");
++		return;
++	}
++
++	r->martian = true;
++	r->prefix_len = 8;
++	r->tb_id = RT_TABLE_MAIN;
++	r->attr.type = ROUTE_TYPE_IP4UC;
++	r->attr.action = ROUTE_ACT_TRAP2CPU;
++	r->attr.valid = true;
++	otto_l3_route_install(ctrl, r);
++}
++
 +/* A default row forwards or traps as otto_l3_default_held() says now: the
 + * module parameter or the routes left without an entry may have changed
 + * since it was written. Called under RTNL.
@@ -479,6 +549,8 @@ index 57ed44b9baaa..6c372937571c 100644
 +	char dst[INET6_ADDRSTRLEN + sizeof("/128")];
 +	struct otto_l3_route *r;
 +	bool held;
++
++	otto_l3_martian_sync(ctrl);
 +
 +	list_for_each_entry(r, &ctrl->routes_list, list) {
 +		if (!otto_l3_is_default(r) || !otto_l3_route_has_gw(r) || !r->attr.valid ||
@@ -733,7 +805,7 @@ index 57ed44b9baaa..6c372937571c 100644
  	int err;
  
  	/* Protect internal structures from changes */
-@@ -4132,7 +4582,14 @@ static void otto_l3_fib_event_work_do(struct work_struct *work)
+@@ -4132,7 +4652,14 @@
  			dev_dbg(ctrl->dev, "route left to the CPU: %d\n", err);
  
  		otto_l3_local_prefix_check(ctrl, &fib_work->fen_info.info);
@@ -749,7 +821,7 @@ index 57ed44b9baaa..6c372937571c 100644
  		break;
  	case FIB_EVENT_ENTRY_DEL:
  		err = otto_l3_fib_del_v4(ctrl, &fib_work->fen_info);
-@@ -4140,6 +4597,7 @@ static void otto_l3_fib_event_work_do(struct work_struct *work)
+@@ -4140,6 +4667,7 @@
  			dev_err(ctrl->dev, "fib_del() failed\n");
  
  		otto_l3_local_prefix_check(ctrl, &fib_work->fen_info.info);
@@ -757,7 +829,7 @@ index 57ed44b9baaa..6c372937571c 100644
  		fib_info_put(fib_work->fen_info.fi);
  		break;
  	case FIB_EVENT_RULE_ADD:
-@@ -4159,6 +4617,7 @@ static void otto_l3_fib6_event_work_do(struct work_struct *work)
+@@ -4159,6 +4687,7 @@
  	struct otto_l3_fib_event_work *fib_work =
  		container_of(work, struct otto_l3_fib_event_work, work);
  	struct otto_l3_ctrl *ctrl = fib_work->ctrl;
@@ -765,7 +837,7 @@ index 57ed44b9baaa..6c372937571c 100644
  	int err = 0;
  
  	/* Protect internal structures from changes */
-@@ -4169,10 +4628,16 @@ static void otto_l3_fib6_event_work_do(struct work_struct *work)
+@@ -4169,10 +4698,16 @@
  	case FIB_EVENT_ENTRY_APPEND:
  		err = otto_l3_fib_add_v6(ctrl, &fib_work->fen6_info, fib_work->members);
  		otto_l3_local_prefix_check(ctrl, &fib_work->fen6_info.info);
@@ -782,7 +854,7 @@ index 57ed44b9baaa..6c372937571c 100644
  		break;
  	}
  	if (err)
-@@ -4303,6 +4768,8 @@ static void otto_l3_net_event_work_do(struct work_struct *work)
+@@ -4303,6 +4838,8 @@
  	otto_l3_nexthop_update(net_work->ctrl, net_work->type, net_work->ifindex,
  			       &net_work->gw_addr, net_work->mac, net_work->valid);
  	mutex_unlock(&net_work->ctrl->resource_lock);
@@ -791,7 +863,7 @@ index 57ed44b9baaa..6c372937571c 100644
  
  	kfree(net_work);
  }
-@@ -4382,6 +4849,112 @@ static int otto_l3_netevent_notifier(struct notifier_block *this, unsigned long
+@@ -4382,6 +4919,112 @@
  	return NOTIFY_DONE;
  }
  
@@ -904,7 +976,7 @@ index 57ed44b9baaa..6c372937571c 100644
  /* debugfs dump of the RTL930x L3 route tables (realtek_otto_l3/routes,
   * realtek_otto_l3/clear_route_hits). Requested on issue #25129; RTL930x
   * only, since the other families' L3 tables have different layouts and are
-@@ -5044,6 +5617,8 @@ const struct otto_l3_config otto_l3_930x_cfg = {
+@@ -5044,6 +5687,8 @@
  	.get_dmac = otto_l3_930x_get_dmac,
  	.set_dmac = otto_l3_930x_set_dmac,
  	.set_egress_intf = otto_l3_930x_set_egress_intf,
@@ -913,7 +985,7 @@ index 57ed44b9baaa..6c372937571c 100644
  	.host_route_write = otto_l3_930x_host_route_write,
  	.get_router_mac = otto_l3_930x_get_router_mac,
  	.set_router_mac = otto_l3_930x_set_router_mac,
-@@ -5079,6 +5654,7 @@ void otto_l3_remove(struct otto_dsa_priv *priv)
+@@ -5079,6 +5724,7 @@
  
  	/* A replay would register the FIB notifier again */
  	disable_delayed_work_sync(&ctrl->resync_work);
@@ -921,7 +993,7 @@ index 57ed44b9baaa..6c372937571c 100644
  
  	if (ctrl->nd_nb.notifier_call) {
  		unregister_netdevice_notifier(&ctrl->nd_nb);
-@@ -5131,8 +5707,14 @@ static void otto_l3_fib_flush_work_do(struct work_struct *work)
+@@ -5131,8 +5777,14 @@
  	list_for_each_entry_safe(r, tmp, &fw->ctrl->routes_list, list)
  		if (r->tb_id)
  			otto_l3_route_teardown(fw->ctrl, r);
@@ -936,7 +1008,7 @@ index 57ed44b9baaa..6c372937571c 100644
  }
  
  /* A dump that raced a change to the FIB leaves programmed what it saw, and the
-@@ -5208,6 +5790,7 @@ int otto_l3_probe(struct device *dev, struct otto_dsa_priv *priv)
+@@ -5208,6 +5860,7 @@
  	/* Until the FIB notifier is in place there is nothing to replay */
  	INIT_DELAYED_WORK(&ctrl->resync_work, otto_l3_resync_work_do);
  	disable_delayed_work(&ctrl->resync_work);
@@ -944,7 +1016,7 @@ index 57ed44b9baaa..6c372937571c 100644
  
  	match = of_match_node(otto_l3_of_ids, dev->of_node);
  	if (!match)
-@@ -5279,6 +5862,7 @@ int otto_l3_probe(struct device *dev, struct otto_dsa_priv *priv)
+@@ -5279,6 +5932,7 @@
  		smp_mb(); /* pairs with the one in otto_l3_resync_request() */
  		if (READ_ONCE(ctrl->resync_wanted))
  			queue_delayed_work(system_long_wq, &ctrl->resync_work, 0);
@@ -953,19 +1025,20 @@ index 57ed44b9baaa..6c372937571c 100644
  
  	if (ctrl->cfg->dbgfs_init)
 diff --git a/drivers/net/dsa/rtl83xx/l3.h b/drivers/net/dsa/rtl83xx/l3.h
-index f0537469254c..406d8058bf16 100644
+index f0537469254c..ec4638548f0f 100644
 --- a/drivers/net/dsa/rtl83xx/l3.h
 +++ b/drivers/net/dsa/rtl83xx/l3.h
-@@ -93,6 +93,8 @@ struct otto_l3_route {
+@@ -93,6 +93,9 @@
  	struct in6_addr dst_ip6;
  	int prefix_len;			/* Network prefix len of the destination net */
  	bool is_host_route;
 +	bool neigh;			/* host route for an on-link neighbour, no FIB entry */
++	bool martian;			/* 0.0.0.0/8 trap row under the IPv4 default row, no FIB entry */
 +	bool hw_missing;		/* no entry could be taken for it */
  	bool replaced;			/* torn down for a route to the same destination */
  	int id;				/* ID number of this route */
  	int row;			/* Row it occupies in the prefix route table */
-@@ -146,6 +148,8 @@ struct otto_l3_config {
+@@ -146,6 +149,8 @@
  	int (*set_smac)(struct otto_l3_ctrl *ctrl, u32 idx, u64 mac);
  	int (*get_dmac)(struct otto_l3_ctrl *ctrl, u32 idx, struct otto_l3_dmac *dmac);
  	int (*set_dmac)(struct otto_l3_ctrl *ctrl, u32 idx, const struct otto_l3_dmac *dmac);
@@ -974,7 +1047,7 @@ index f0537469254c..406d8058bf16 100644
  	int (*host_route_write)(struct otto_l3_ctrl *ctrl, int idx, struct otto_l3_route *rt);
  	void (*get_router_mac)(struct otto_l3_ctrl *ctrl, u32 idx, struct otto_l3_router_mac *m);
  	void (*set_router_mac)(struct otto_l3_ctrl *ctrl, u32 idx, struct otto_l3_router_mac *m);
-@@ -181,6 +185,9 @@ struct otto_l3_ctrl {
+@@ -181,6 +186,9 @@
  	struct delayed_work resync_work;
  	unsigned int resync_delay;
  	bool resync_wanted;
