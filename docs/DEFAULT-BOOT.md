@@ -329,3 +329,26 @@ Image: `./dev.py build-openwrt --kernel 7.3 --default-boot` (OpenWrt main e5ec5e
 - Reload-trigger saves run detached, with rc.common's lock fd 1000 closed (3d1b9cd, #191). A save inside the lock deadlocked `sysupgrade -b`, which waits on the same lock through `init.d enabled`: 11 queued saves on sw2 on 2026-12-05.
 - Verified 2026-12-05 with image `7.4cfgfix` on sw2: b→a and a→b flashes came back on .56 with the config kept (51-57 s, 0 slot restores).
 - Tested on sw2 (2026-11-21, real jffs2-cfg after flashing the image with the writable partition): save alternates slots, unchanged content skipped, `uci commit system` triggers a save within seconds (procd reload trigger on an idle instance), restore to `/` with no marker works, file-backed cut-mid-write and both-corrupt cases (CFGSLOT_FILE). Not tested: a real power cut (relay offline, #184), `sysupgrade -n` boot restore.
+
+## Saved switch state at power-on: guard design (#168, not implemented)
+
+State today (read from code 2026-12-07): no saved-state record exists and U-Boot never lets a cage forward to another cage.
+- M1/M3: U-Boot does not start the network; ports forward when Linux (DSA + STP) says so.
+- M2 / one-shot window: `network_on()` (`rtk_net.c`) ends with `rtk_iso_guard()` (every cage forwards to the CPU port only, PORT_ISO table type 6) + `rtk_storm_defaults()`; the same guard runs in `rtl930x_eth.c` start and `rtk_linkcheck.c`. This is the guard the restore keeps as its base.
+
+Guard design for the restore (the restore itself is the missing feature):
+
+| Step | Rule |
+|---|---|
+| 1 | Always run `rtk_iso_guard()` + `rtk_storm_defaults()` first (as now). Restore never runs before them. |
+| 2 | Restore only in M1 with no one-shot window. M2, M3, fallback and invalid slider: guard only, so the M2 window (cage 1, 192.168.1.1, ESC on UDP :6666) is unchanged. |
+| 3 | Record = magic + CRC + cage-presence bitmap (from the presence pins) + per-cage role (forwarding / blocked) + isolation masks. Bad CRC or a different presence bitmap (cabling changed) = no restore, guard stays. |
+| 4 | Apply only forwarding roles: widen `iso_set()` masks for forwarding cages among themselves; blocked cages keep the CPU-only mask. Done after link-up of the forwarding cages, not before. |
+| 5 | Loop fuse: a REC word (as `REC_NETWIN`) is set before the restore and cleared when Linux marks the boot good; found set at the next boot = skip restore once (wdt reset or hang during it). The boot watchdog stays armed. |
+| 6 | Linux twin (same change, [UBOOT-LINUX-SHARED.md](UBOOT-LINUX-SHARED.md)): record layout in `shared/`, save side on every network `uci commit` and STP change, DSA probe skips the reset when the cmdline says `st1008f.restored=1`. |
+
+Open items needing an owner decision:
+- Storage: U-Boot has no JFFS2 reader, so the record is a raw block outside `jffs2-cfg` (new mtd partition or a sector next to bootstate at 0x2F0000, which Linux owns); flash-layout change.
+- STP roles can be stale after a topology change while off: bounded by storm control (CPU-independent) until Linux STP runs (~20 s).
+- Hitless handover needs DSA changes (rtl83xx probe resets the switch); until then one short drop.
+- Hardware tests (after the sw2 session): M1 boot with a cage loop cabled and a saved "blocked" role: no storm in `storm_watch`; M2 window still answers ESC; restore skipped with one cage moved.

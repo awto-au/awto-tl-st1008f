@@ -88,11 +88,11 @@ Notes:
 - C01/C02/C03: 9300 board dir lacks `dram_test`, `flash_test`, `concur_test`, `gdma_driver.c`, `concur_pattern.c` (Makefile:12-13 names the objects; `find` over DMS/XGS/TPL: none). Reference implementations: rtl838x `memctl_dram.c:1401` (4-6 passes: uncached, cached, +data/ins prefetch), rtl838x `memctl_flash.c:832` (backs up the range, destructive patterns, restores), PLR `rtk_mem_test/memctl_dram.c:1265`, old-gen `rtk_soc/test/concur/concur_test.c` (CPU + GDMA + IDMEM concurrent).
 - C08: infinite write/read hammer on one address for scope probing; `loop` + `mw` do the same.
 - C12: write pattern, wait 2 880 000 x 10 ms, read back; symbol in `u-boot.map` (DMS line 340), no `U_BOOT_CMD`.
-- C14: hidden in stock ([RTK-COMMANDS.md](RTK-COMMANDS.md#stock-verbs) `send`); transmits a fixed `pkt_content` via `NetSendPacket`, then polls RX 80 times. Ours prints `not yet` (UP cmd_rtk.c `rtk_not_yet("send")`) although `rtl930x_eth.c` now exists.
+- C14: hidden in stock ([RTK-COMMANDS.md](RTK-COMMANDS.md#stock-verbs) `send`); transmits a fixed `pkt_content` via `NetSendPacket`, then polls RX 80 times. Ours: `rtk_send.c` (batch 2).
 - C19-C23: Zyxel "HTP" (hardware test program). `burn-in time N` (N <= 10 h) loops DRAM, flash, port-loopback and PHY-register tests (`sys_htp_run_case`, uboot_func.c:4100); result log written to flash `0xb4ff0000` (uboot_func.c:62-64) - collides with our firmware slot B on ST1008F, never port the log as is. Error codes: DRAM_VAL, FLSH_DDR_VAL, FLSH_SPI_PRB, FLSH_FLS_VAL, PORT_LOP_SET, PORT_PKT_VAL, BREAK, FAN_FAIL, PHY_REG_FAIL (uboot_func.c:3539-3557).
 - C26: `boota` failure on both slots calls `rtk_network_on()` + `NetLoopHttpd()` (cmd_bootm.c:1736-1745, 1796-1806); uIP server in `XGS httpd/`; upload then "Upgrading..." (net.c:2220-2228). Kconfig `CONFIG_CMD_HTTPD` XGS config.in:83.
 - C32: ours defconfig has `CONFIG_CMD_LOADB=y`, `CONFIG_CMD_LOADS=y` (2026-11-21); stock HELP lists `loadb`, `loads`, `loady`.
-- C36: neither command is in HELP; ours has the MD5/SHA1 libs (`CONFIG_MD5=y`, `CONFIG_SHA1=y`) but no command.
+- C36: neither command is in HELP; ours: `CMD_HASH`, `CMD_MD5SUM`, `CMD_SHA1SUM` in the defconfig (batch 2).
 - C39: TP-Link addition (copyright header "TP-LINK Co., Ltd R&D SMB", dt_mtest.c:1-6), objects linked unconditionally but no `U_BOOT_CMD` in any `dt_*.c`; STR has no `xtalk`/bus-test strings. Functions: data-bus walk, address-bus walk, pattern, stable, fade (retention), read-write-mix, crosstalk helpers. Ported 2026-11-07 (owner decision, DECISIONS.md) as `uboot-port/board/tplink/tl-st1008f/cmd_dt.c` + `dt_patterns.h` (original copyright text kept, SPDX GPL-2.0+ added): databus, addrbus, fade, xtalk, mtest; not ported: stable/all drivers, read/write/rmw, patfil (see [DRAM.md](DRAM.md#dt-tests)).
 - C40/C41: parity and command list in the linked docs; HELP shows `reset_all`, `printsys`, `savesys`, `setsys`, `upgrade`, `flerase`, `flshow`, `boota`, `rtk`.
 - Ours-only commands (not SDK): `memtest dt bench busscan highmem clocks bootsel turbo ethstat`, `rtk laser sfp mode temp spg storm loopdetect sdsdump sds led crypto linkcheck`, plus mainline `dhcp wget tftpput fastboot netconsole i2c gpio button`.
@@ -211,7 +211,7 @@ Notes:
 | D12 OCP/LX bus-timeout monitors (off at boot) | PLR ab_util.c (`RMOD_OBTCR` ...) | Y (off) | N | low |
 | D13 UART (`otto_uart.c`), baud table | DMS arch/otto40/lib/otto_uart.c | Y | Y (ns16550) | covered |
 | D14 Timers (LX timer, TC0-5) | DMS arch/otto40/lib/otto_time.c | Y | N (CP0 count) | none |
-| D15 SoC watchdog | SDK driver off in U-Boot (RTK-D config.in:169,180); HW `WDT_CTRL` 0xb8003260 | N | N | medium |
+| D15 SoC watchdog | SDK driver off in U-Boot (RTK-D config.in:169,180); HW `WDT_CTRL` 0xb8003260 | N | **Y (`bootsel wdt`, armed through `bootm`)** | covered |
 | D16 Thermal meter | no U-Boot code (grep arch/otto40, rtl9300, system/uboot: 0) | N | Y (`rtk temp`) | covered |
 | D17 eFuse / OTP | register header only (DMS board/Realtek/rtl9300/rtl9300.h) | N | part (probe script) | none |
 | D18 Secure boot / image signature | none in SDK U-Boot; IH magic only (config.in:138); TP-Link DES decode TPL common/Makefile:178-179 | ? | N | none |
@@ -294,7 +294,7 @@ Details:
 - 1: DRAM.md leads 1-3 (do not duplicate); measured read failure DQ4 late at 675 MHz is the target. Needs the SRAM routine + 8 KiB scratch (DRAM.md:154).
 - 2: GDMA facts (burst field [7:6], checksum, LX0 unusable) are in HIDDEN-FEATURES.md; DMA only inside a reserved window; BTG read-check mode data-gen gives a hardware pattern check.
 - 3: ring-osc counts relate to die speed for the overclock limit (#38); formula count-to-MHz unverified.
-- 4: ours defconfig has `CMD_LOADXY_TIMEOUT=90` but no `CMD_LOADB` (build `.config`); in newer trees `loady` may be a separate symbol (unverified).
+- 4: done: `CMD_LOADB=y` (provides `loadx`/`loady`), `CMD_LOADS=y`.
 - 5: reachable only by writing a `U_BOOT_CMD` wrapper; no hardware dependency; license check first (Q5).
 - 6: not an SDK feature (SDK keeps WDT off in U-Boot); listed because it closes the hang window between `bootm` and the Linux watchdog probe that the A/B trial counter (`bootsel`) cannot cover.
 - 7: HTP uses `rtk_port_*` APIs; re-implement on our register code (`rtk_linkcheck.c`, `rtl930x_eth.c`).
@@ -337,6 +337,24 @@ Skipped (medium/low, not in ours):
 
 Bench tests (sw2): see [UBOOT-MAINLINE.md](UBOOT-MAINLINE.md#batch-2-commands-154-built-2026-11-07-not-yet-run-on-the-board).
 
+## 8c. Status of the top-10 (#154, read from the code 2026-12-07)
+
+| Feature | In our U-Boot? | Where | Size | Status |
+|---|---|---|---|---|
+| 6 watchdog before `bootm` | Y | `bootsel.c` `wdt_on()`, `BOOT_WDT_MS` 30 s; Linux keeps it via 300-15/300-24; GPIO21 never driven | in `bootsel.o` | done, hang test passed ([DEFAULT-BOOT.md](DEFAULT-BOOT.md#watchdog)) |
+| 4 `loadb` `loadx` `loady` `loads` | Y | defconfig `CMD_LOADB` `CMD_LOADS` | stock libs | built; `loady` not run on hardware |
+| 8 `hash` `md5sum` `sha1sum` | Y | defconfig; sha256 off (+11 KiB) | stock libs | built; not run on hardware |
+| 5 `dt` DRAM bus tests | Y | `cmd_dt.c`, `dt_patterns.h` | 8.0 KiB | ported (databus, addrbus, fade, xtalk, mtest); not run on hardware |
+| 3 `rtk dss` | Y | `rtk_dss.c` | 0.6 KiB | built; not run on hardware |
+| 10 `rtk send` | Y | `rtk_send.c` | 1.3 KiB | built; not run on hardware |
+| 1 DDR DQ retrain | part | host loop `scripts/ddr_retrain.py` drives `clocks set mem .. rtaps <64 hex>` (`clocks.c`); no autonomous in-U-Boot sweep | n/a | in-U-Boot retrain needs the SRAM routine ([CLOCKS-OPS.md](CLOCKS-OPS.md#ddr-above-650-lead-order-48-49-56) lead 4) |
+| 2 bus stress (GDMA + BTG + CPU) | N | design below | est. 3-5 KiB | not started |
+| 7 `rtk looptest` | N | needs per-port MAC loopback + counters | est. 2 KiB | not started |
+| 9 `httpd` | N | uIP server from XGS | est. 15 KiB | not started |
+
+- Image 2026-12-07 (`-batch3`, no new code): 531865 B, 451111 B below the 0xeffc0 chain-slot limit (slot 0xf0000).
+- Bus stress design (not built): CPU `memtest` on cached KSEG0 window while a BTG read block runs on LX1/LX2 over a reserved window (registers: [HIDDEN-FEATURES.md](HIDDEN-FEATURES.md#gdma--bus-traffic-generator-62)); LX0 excluded (unreliable). Pass = 0 `memtest` errors and BTG checksum mode clean for 5 s at stock, then at the failing MEM clock. New `stress` command, one file; GDMA memcpy added only if BTG alone is not enough.
+
 ## 9. Open questions
 
 - Q1 Stock LPLR (first 16 KiB) init-table contents: not in any tree; `strings`/disassembly of the stock loader's first 16 KiB would answer. Affects whether a level-0 function (e.g. UART baud set, `uart_baud_rate` = 0 in parameters.c:49) exists before P01.
@@ -345,7 +363,6 @@ Bench tests (sw2): see [UBOOT-MAINLINE.md](UBOOT-MAINLINE.md#batch-2-commands-15
 - Q4 9300 `dram_test` / `flash_test` / `concur_test` / `gdma_driver` sources are missing from every public tree; behaviour on RTL9300 inferred from RTL838x/839x and old-gen code only.
 - Q5 License of the TP-Link-authored `dt_*` files (copyright header, no GPL notice in the files read, `dt_mtest.c:1-6`): needs a decision before porting.
 - Q6 HTP log region `0xb4ff0000` (uboot_func.c:62-64) vs ST1008F flash layout: confirm it lies inside firmware slot B before any HTP port.
-- Q7 `docs/UBOOT-MAINLINE.md` lines 31 and 126 say `reset` is not implemented; `uboot-port/arch/mips/mach-otto/cpu.c:36-52` implements it (RST_GLB_CTRL write). Doc is stale.
 - Q8 `CONFIG_POSTWORD` (config.in:116) and `CONFIG_SHELL_LOGIN_AUTH` (XGS config.in:122): no code reference found by grep; confirm they are inert.
 - Q9 Which boot0412 ifdefs (O52) are defined in the ST1008F stock preloader: only `AK:`/`II:` strings (STR) are confirmed.
 - Q10 Findings above are not yet filed as issues (task was read-only on repo state); the caller should file Q1-Q10 per the issue rule.

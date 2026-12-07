@@ -144,6 +144,41 @@ Notifiers:
   - Not tested: UDP, ICMPv6 allow rules, PIE capacity with many per-host permits, rule interaction with `300-17` host rows.
 - `300-17` parameters are off by default for this reason.
 
+## Firewall policy for ASIC-routed traffic (proposal)
+
+Proposal for #66; nothing here is implemented beyond the TCP SYN drop above. Decisions are the owner's.
+
+Inputs:
+- PIE: 2048 entries (16 blocks x 128), 2048 log counters (DS §7.13; [SDK-FEATURE-MAP.md](SDK-FEATURE-MAP.md)). Entries used per rule (template width: v6 128-bit address + `TCP_INFO`) and per-rule hit cost: not measured.
+- Match keys available through `tc flower` + `300-37`: eth, vlan, ipv4/ipv6 addrs, ports, `tcp_flags`. No ranges, no conntrack, no ICMP type/code key (not in `tc.c`; ICMPv6 type match unverified).
+- Rules attach per ingress port (clsact on `lanN`); a WAN side spread over several cages needs one rule set per port.
+- A matching `drop` is counted in hardware only; nftables never sees it.
+
+| Traffic (WAN -> LAN, ASIC-routed) | Proposed PIE action | Cost / limit |
+|---|---|---|
+| TCP, SYN=1 ACK=0 (`tcp_flags 0x2/0x12`) to LAN prefixes | drop (done, `300-37`) | 1 rule per prefix per family per WAN port |
+| TCP, other flags | permit (cannot start a connection; non-SYN to a closed port gets RST from the host) | stateless: a crafted ACK/RST reaches the host stack |
+| UDP | open: see decision U | no connection state in the ASIC |
+| ICMPv6 | permit (RFC 4890 minimum: PMTUD type 2, time exceeded 3, parameter problem 4, ND 135/136 on-link, echo 128/129 optional) | needs a type match: unverified in PIE/`tc` |
+| ICMPv4 | permit (PMTUD, echo) | same |
+| Per-host inbound permit (e.g. TCP 22 to one v6 host) | permit rule placed above the SYN drop (rule order = priority) | 1 rule per host x port; capacity not measured |
+| LAN -> WAN, any | permit (no rule) | return TCP is non-SYN, unaffected (measured) |
+
+Open decisions:
+- **U (UDP)**: (a) drop all inbound UDP on the ASIC path except permitted ports/hosts; (b) leave `trap` for inbound UDP so nftables applies (costs offload for UDP downstream, e.g. QUIC); (c) permit all (no UDP protection on v6).
+- **I (ICMPv6)**: which types to permit, and whether echo is allowed from WAN.
+- **H (per-host permits)**: source of the list: uci file, or derived from the nftables `forward` allow rules (a translator), or none (operator edits `tc`).
+- **P (PIE budget)**: how many entries the firewall may use (e.g. a block of 128 = 6 % of PIE) so ACL/other features keep room; needs the measured entries-per-rule first.
+- **R (host rows)**: rule order against `300-17` on-link host rows; a host row matches after PIE, so drops take priority (expected, not tested).
+- **S (scope)**: stateless drop as the only protection, or keep WAN->LAN v6 as `trap` (firewall applies, downstream cost).
+
+Missing measurements (need hardware):
+- UDP drop/permit rule offloads (`in_hw`) and counters.
+- ICMPv6 type match: does `tc flower` + PIE accept `icmpv6` type/code?
+- Entries per rule (v4, v6, with `tcp_flags`) and the failure at the capacity limit (error path in `tc`).
+- Rule priority/order for permit-above-drop.
+- Behaviour with the `300-17` host rows active.
+
 ## Kernel visibility of offloaded traffic (switchdev model)
 
 Upstream model (mlxsw, prestera, OpenWrt `l3.c`): the kernel's FIB, neighbour table and netfilter stay the source of truth; the driver mirrors them into the ASIC through FIB/netevent notifiers and must fall back to `trap` whenever the ASIC cannot honour kernel state.
