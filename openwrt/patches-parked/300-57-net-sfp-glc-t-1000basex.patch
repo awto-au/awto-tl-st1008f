@@ -1,0 +1,50 @@
+From: Dan <dan@awto.au>
+Subject: [PATCH] net: sfp: quirk to run the Cisco GLC-T in 1000BASE-X instead of SGMII (#188)
+
+- GLC-T (88E1111) powers up in 1000BASE-X (HWCFG 0x9088, copper autoneg off) and can revert to it after
+  Linux's SGMII init; host SGMII then has no link while copper is up.
+- sfp_select_interface() returned SGMII for any 1000baseT advertisement, so no module could be steered to
+  1000BASE-X. Now: 1000BASE-X when the module caps list 1000BASE-X but not SGMII.
+- Quirk CISCO-FINISAR/GLC-T clears SGMII from the module caps. Cost: 1000 full only on the host side
+  (docs/GLCT-1000BASEX.md). The clone (GLC-T-TX, vendor CISCO-EQUIV) is not matched: part string not recorded.
+- 300-53 self-heal only runs for phydev->interface == SGMII, so it stays inert for these modules.
+- Parked: not run on hardware. U-Boot twin: shared/sfp-core (GLC-T media 0x04).
+---
+--- a/drivers/net/phy/sfp-bus.c
++++ b/drivers/net/phy/sfp-bus.c
+@@ -361,8 +361,13 @@
+ 		return PHY_INTERFACE_MODE_2500BASEX;
+ 
+ 	if (phylink_test(link_modes, 1000baseT_Half) ||
+-	    phylink_test(link_modes, 1000baseT_Full))
++	    phylink_test(link_modes, 1000baseT_Full)) {
++		/* a module that cannot do SGMII (quirk) runs 1000BASE-X */
++		if (!test_bit(PHY_INTERFACE_MODE_SGMII, bus->caps.interfaces) &&
++		    test_bit(PHY_INTERFACE_MODE_1000BASEX, bus->caps.interfaces))
++			return PHY_INTERFACE_MODE_1000BASEX;
+ 		return PHY_INTERFACE_MODE_SGMII;
++	}
+ 
+ 	if (phylink_test(link_modes, 1000baseX_Full))
+ 		return PHY_INTERFACE_MODE_1000BASEX;
+--- a/drivers/net/phy/sfp.c
++++ b/drivers/net/phy/sfp.c
+@@ -554,8 +554,18 @@
+ 	raw[36] = 0;
+ }
+ 
++/* Copper module whose PHY powers up in 1000BASE-X with copper autoneg (88E1111 GBIC mode) and
++ * loses its SGMII setup on a PHY reset: drop SGMII so the host runs 1000BASE-X (1000 full only).
++ */
++static void sfp_quirk_1000basex_only(const struct sfp_eeprom_id *id,
++				     struct sfp_module_caps *caps)
++{
++	__clear_bit(PHY_INTERFACE_MODE_SGMII, caps->interfaces);
++}
++
+ static const struct sfp_quirk sfp_quirks[] = {
+ 	SFP_QUIRK_F("CISCO-FINISAR", "GLC-SX-MM", sfp_fixup_space_padded),
++	SFP_QUIRK_S("CISCO-FINISAR", "GLC-T", sfp_quirk_1000basex_only),
+ 
+ 	// Alcatel Lucent G-010S-P can operate at 2500base-X, but incorrectly
+ 	// report 2500MBd NRZ in their EEPROM

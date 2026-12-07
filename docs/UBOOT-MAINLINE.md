@@ -174,7 +174,7 @@ Implementation: [RTK-COMMANDS.md](RTK-COMMANDS.md#stage-4-network-on-10g-macsds-
 - `rtk network on` from flash, no stock: 7.1 s; all 8 SerDes 10GBASE-R (`0x1a`).
 - MAC link needed `SMI_MAC_TYPE_CTRL 0xca04` cleared for the SerDes ports (stock `_rtl9300_smiMacType_init`), plus CPU port force `0xca8c = 0x217`. Before that fix: cage 1 PCS up, MAC down.
 - Construct list: stock `rtk sdsreg get 0 2 46 20` = `0x1311` → list `a` (production chip `0x93030001`), not `bT` (`0x1179`).
-- Default media from the Linux SFP logic: GLC-T → SGMII (`0x02`); GLC-SX-MM, PTB3370553 → 1000BASE-X (`0x04`); SFP-10GSR-85 → 10GBASE-R (`0x1a`).
+- Default media from the Linux SFP logic: GLC-T → SGMII (`0x02`), except `CISCO-FINISAR`/`GLC-T` → 1000BASE-X (`0x04`, #188; env `rtk_glct_mode=sgmii` restores SGMII); GLC-SX-MM, PTB3370553 → 1000BASE-X (`0x04`); SFP-10GSR-85 → 10GBASE-R (`0x1a`).
 - Not run at autoboot (opt-in `rtk_boot_net`); the power-up chain with this build PASS (stock → ours → flash OpenWrt, STP on).
 - Register diff, stock after `rtk network on` vs ours from flash without it (`./dev.py reg-diff`, 2026-10-11T21:34+11:00):
   - pinmux `SPI_CTRL1` `0xbb0003a0`: stock `0035e000`, ours `00340000` (stock also sets `0x1e000`; bit 13 muxes GPIO3-5 to SPI = false presence on cages 4-6, cleared by ours, [hardware.md](hardware.md)).

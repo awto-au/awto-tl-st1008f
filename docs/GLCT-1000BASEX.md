@@ -1,7 +1,12 @@
 # GLC-T: 1000BASE-X host mode instead of SGMII (#188)
 
 Question: run the cage SerDes in 1000BASE-X toward the GLC-T (88E1111 at I2C 0x56) so the module's power-on config matches and a PHY revert cannot kill the host link.
-Status: desk research 2026-12-07, nothing run on hardware. Experiment list: `tmp/c188-1000basex-run.md`.
+Status (2026-12-07): owner decision: losing SGMII speed signalling, half duplex, 10/100 and PHY-signalled carrier (about 1 s PHY poll) is acceptable. Implemented, not run on hardware.
+- Linux: parked `openwrt/patches-parked/300-57-net-sfp-glc-t-1000basex.patch` (`sfp_select_interface()` returns 1000BASE-X when caps list it without SGMII; quirk `CISCO-FINISAR`/`GLC-T` clears SGMII). Applies after 300-46/47/53 on v7.4-rc6; `scripts/sfp_objcheck.py` (sfp.c, sfp-bus.c, marvell.c, phylink.c) 0 warnings.
+- Not matched: the clone GLC-T-TX (vendor `CISCO-EQUIV`): its EEPROM part string is not recorded; add a quirk line once `ethtool -m` gives it.
+- U-Boot twin: `rtk_sfpmode.c` picks 1000BASE-X (media 0x04) for `CISCO-FINISAR`/`GLC-T`, so `rtk_sfp_copper_phy_init`/`_check` are skipped (they run only for SGMII). Opt-out: env `rtk_glct_mode=sgmii`. Side build `-glct` compiles clean, 532265 B vs 983007 B chain limit (450711 B slack). Shared `shared/sfp-core` unchanged (vendored, never edited here).
+- 300-53 stays: inert for 1000BASE-X (checks HWCFG only when SGMII) and still serves the opt-out/other GLC-T-like modules.
+- Experiment list: `tmp/c188-1000basex-run.md`.
 Kernel refs: Linux v7.4-rc6 tree `/mnt/1tnvme/git-mirrors/linux`; PCS ref: OpenWrt `target/linux/realtek/files-6.18/drivers/net/pcs/pcs-rtl-otto.c` (`/mnt/1tnvme/git-mirrors/openwrt/openwrt`).
 
 ## Answer
