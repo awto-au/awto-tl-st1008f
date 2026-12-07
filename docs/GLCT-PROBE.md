@@ -44,7 +44,7 @@ Page 1 differs: reg 0 `.SHSSSHSSHHHHHHH`, 16 bit 0 read-only, 18 `HSSSSSSSSHHSHH
 
 ### Reg 27 HWCFG mode sweep (nibble 3:0, soft reset after each, port down)
 - Writes stick and survive soft reset for nibbles 0-8, a, e, f (readback = written; bit 13 flickers = status). Power-on is `0x9088`.
-- Nibbles 9, b, c, d: after soft reset the PHY is back in the power-on state (reg 27 `0x9088`, reg 0 `0x0140`, reg 20 `0x0c68`, link not up within 4.4 s). I.e. an unsupported mode makes the reset reload the strap config.
+- Nibbles 9, b, c, d: after soft reset the PHY is back in the power-on state (NOT reproduced 2026-12-07 for nibble 9 from U-Boot: reg 27 stayed `0x9089`, reg 0 `0x1140`, reg 4 `0x0de1`; see GLCT-1000BASEX.md section 7) (reg 27 `0x9088`, reg 0 `0x0140`, reg 20 `0x0c68`, link not up within 4.4 s). I.e. an unsupported mode makes the reset reload the strap config.
 - Copper link time after reset (reg 17 bit 10): nibble 0 2.4 s, 4 (SGMII no clock) 2.6 s, 8 1.9 s, a 3.3 s, f 2.6 s. Nibbles 1, 3, 5, 7 report link at once (fibre-page/serial link bit, not a measured copper link). 2, 6, e: no link in 4.4 s.
 - Link up for the copper side is independent of the host SerDes; a mode that matches an SGMII host without being written each boot does not exist: the strap is fixed.
 

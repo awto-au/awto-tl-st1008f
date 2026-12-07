@@ -1,7 +1,7 @@
 # GLC-T: 1000BASE-X host mode instead of SGMII (#188)
 
 Question: run the cage SerDes in 1000BASE-X toward the GLC-T (88E1111 at I2C 0x56) so the module's power-on config matches and a PHY revert cannot kill the host link.
-Status (2026-12-07): owner decision: losing SGMII speed signalling, half duplex, 10/100 and PHY-signalled carrier (about 1 s PHY poll) is acceptable. Implemented, not run on hardware.
+Status (2026-12-07): owner decision: losing SGMII speed signalling, half duplex, 10/100 and PHY-signalled carrier (about 1 s PHY poll) is acceptable. Implemented; first hardware run 2026-12-07 (section 7).
 - Linux: parked `openwrt/patches-parked/300-57-net-sfp-glc-t-1000basex.patch` (`sfp_select_interface()` returns 1000BASE-X when caps list it without SGMII; quirk `CISCO-FINISAR`/`GLC-T` clears SGMII). Applies after 300-46/47/53 on v7.4-rc6; `scripts/sfp_objcheck.py` (sfp.c, sfp-bus.c, marvell.c, phylink.c) 0 warnings.
 - Not matched: the clone GLC-T-TX (vendor `CISCO-EQUIV`): its EEPROM part string is not recorded; add a quirk line once `ethtool -m` gives it.
 - U-Boot twin: `rtk_sfpmode.c` picks 1000BASE-X (media 0x04) for `CISCO-FINISAR`/`GLC-T`, so `rtk_sfp_copper_phy_init`/`_check` are skipped (they run only for SGMII). Opt-out: env `rtk_glct_mode=sgmii`. Side build `-glct` compiles clean, 532265 B vs 983007 B chain limit (450711 B slack). Shared `shared/sfp-core` unchanged (vendored, never edited here).
@@ -68,3 +68,17 @@ Kernel refs: Linux v7.4-rc6 tree `/mnt/1tnvme/git-mirrors/linux`; PCS ref: OpenW
 - Whether Linux's config_aneg (copper page write of advertisement + AN restart, `marvell.c:760-790`) on a 1000BASE-X host fully replaces the strap copper state, and whether a later revert (reg 0 back to `0x0140`) still links copper. Experiment steps 2 and 4.
 - Cause of the module's PHY reset itself (#188): unaffected by this change; only its effect is removed.
 - Datasheet section on CONFIG/ANEG strap table (p.68-72) not read in detail; power-on copper AN-off is as read from the module, not derived.
+
+## 7. Hardware run, sw2 lan2 (MTC106627), 2026-12-07T17:08-17:26+11:00
+Conditions: one module, one boot per stack, PHY state EMULATED (not a true power-on: no module power cycle possible). Not a statistic.
+- Start state of the module: HWCFG `0x8084`, reg 0 `0x1940`, reg 4 `0x0de1` (SGMII config left by the previous Linux boot; a warm reboot does not reset the module).
+- Emulation: reg 27 = `0x9088`, soft reset, reg 4 = `0x0c01`, reg 0 = `0x0140` (reg 9 `0x0e00` already). Writes via `rtk sfp 2 phy REG VAL`, guarded by sn MTC106627 in `scripts/glct_1000basex_uboot.py`.
+- Nibble-9 "strap reload" (GLCT-PROBE.md) did NOT revert on this module: reg 27 stayed `0x9089`, reg 0 `0x1140`, reg 4 `0x0de1`, no serial signal.
+- U-Boot (`uboot-mainline-glct.bin`, `rtk network on` without PHY init, `rtk 10g 8 fiber1g`, no `phy init`): copper link in about 2-3 s (reg 0x11 `0xbc40`/`0xac40`, 1000 full), `rtk sds status 2` 1000BASE-X rx signal link `0x111`, `rtk port` pcs up, mac up 1G. No ping in U-Boot.
+- Linux (rc6 series + 300-57, image `openwrt-ours-glct-rc6`, RAM boot): `lan2: configuring for inband/1000base-x link mode`, Marvell 88E1111 attached, `Link is Up - 1Gbps/Full` 3.7 s after attach, no `lost SGMII`. lan1 (clean GLC-T) also 1000base-x (quirk matches vendor/PN).
+- 60 s `ping6 -I lan2 ff02::1` with lan2 out of the bridge: 60 sent, 60 answered, 0 % loss (957 duplicate replies from several house hosts through the SG2008P).
+- PHY after the Linux attach (lan2 down): reg 0 `0x1940`, reg 4 `0x0c01`, reg 9 `0x0e00`, reg 20 `0x0468`, reg 25 `0x1234` (marker kept: no hard reset), reg 27 `0x8088`. The driver itself rewrites reg 0/20/27 bit 12: not "no PHY reconfiguration".
+- Not done: warm-reboot count under 1000BASE-X, fault window test, unplug test (not requested).
+- Side event: the following flash-image (SGMII) boot lost the config: `lost SGMII` at 32 s, reg 25 = 0 (module hard reset). One boot.
+- Open: true power-on state untested; whether the fault disappears needs several boots from a true power-on.
+- Side effect found: `rtk network on` in U-Boot left the host NIC on lan8 without carrier (switch showed lan8 10G up); `ip link set lan8 down; up` on sw2 restored it. sw2 restored 17:25 via `uboot-chain-env boot`; matrix equals the start except lan2 now 1000M (was 100M).

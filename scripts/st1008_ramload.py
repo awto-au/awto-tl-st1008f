@@ -75,6 +75,7 @@ IMAGES = {
     "openwrt-ours-l3fix2": ("openwrt-ours-l3fix2-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # same, with st1008f-stx (#163)
     "openwrt-ours-l3fix3": ("openwrt-ours-l3fix3-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # l3fix2 + 0.0.0.0/8 trap row (#195)
     "openwrt-ours-zcdef": ("openwrt-ours-zcdef-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # l3fix3 + tx_by_cpu reclaim fix + zc/offload boot defaults (#158)
+    "openwrt-ours-glct": ("openwrt-ours-glct-rc6-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6 series + parked 300-57 (GLC-T 1000BASE-X, #188)
     "openwrt-7.4-sw": ("openwrt-7.4-sw-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # 7.4 without the 300-17 fixes? (#59)
     "openwrt-ours-clean": ("openwrt-ours-clean-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # l3fix2 tree, no PERF/PROFILING/DYNAMIC_DEBUG (NAT-STACK-TESTS.md)
     "openwrt-upstream": ("openwrt-upstream-r38178-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # A: upstream r38178, no local patches (NAT-STACK-TESTS.md)
@@ -607,7 +608,7 @@ def main() -> int:
                     help="uboot-mainline: keep stock CPU 800 MHz + SPI 25.5 MHz (default: 1 GHz + SPI 122.5 MHz)")
     ap.add_argument("--spi", metavar="D:CODE",
                     help="with --then: SPI before bootm, SFCR D (0 = /2) and NOR code e220[16:13] (6 = stock)")
-    ap.add_argument("--then", choices=["openwrt", "openwrt-ours", "openwrt-ours-6.18", "openwrt-ours-6.18-debug", "openwrt-ours-l3fix", "openwrt-ours-l3fix2", "openwrt-ours-l3fix3", "openwrt-ours-zcdef", "openwrt-ours-clean", "openwrt-7.4-sw", "openwrt-upstream", "openwrt-upstream-snapshot", "mainline-kernel"],
+    ap.add_argument("--then", choices=["openwrt", "openwrt-ours", "openwrt-ours-6.18", "openwrt-ours-6.18-debug", "openwrt-ours-l3fix", "openwrt-ours-l3fix2", "openwrt-ours-l3fix3", "openwrt-ours-zcdef", "openwrt-ours-glct", "openwrt-ours-clean", "openwrt-7.4-sw", "openwrt-upstream", "openwrt-upstream-snapshot", "mainline-kernel"],
                     help="uboot-mainline: also TFTP that image (std magic) to 0x84f00000, bootm it from ours "
                          "(after `clocks fast`)")
     ap.add_argument("--linux-console-baud", type=int,
