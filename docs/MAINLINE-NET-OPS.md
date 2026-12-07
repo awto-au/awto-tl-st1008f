@@ -102,6 +102,13 @@ cat /sys/kernel/debug/sfp-p1/state   # tx_disable: 0 now
 - Does not: power-cycle a module (board has no per-cage power switch; pull it), fix GLC-T config loss, touch admin-down ports.
 - Shipping: `openwrt/linkcheck/files` is copied whole by `build_openwrt.py` (`default_boot_files`); init scripts get rc.d links at image build. Next image build carries it; no script change.
 
+## SNMP helper (`st1008f-snmp-pass`)
+
+- snmpd `pass_persist` helper (sh + awk): ENTITY-MIB, ENTITY-SENSOR-MIB, IF-MIB HC/err columns, BRIDGE/Q-BRIDGE FDB. OIDs, config lines and hardware checks: [SNMP-MIB-COMPARE.md](SNMP-MIB-COMPARE.md#helper-st1008f-snmp-pass).
+- Run by hand (one root, stdin protocol): `printf 'PING\ngetnext\n.1.3.6.1.2.1.99\n' | /usr/libexec/st1008f-snmp-pass .1.3.6.1.2.1.99`.
+- Host test: `python3 scripts/test_snmp_pass.py` (mock sysfs/ethtool/bridge, 33 checks). Not run on hardware.
+- Shipping: file rides `openwrt/linkcheck/files`; the `pass_persist` lines are not shipped yet (snmpd is `apk add`ed by `./dev.py openwrt-snmp`).
+
 ## Recover
 
 - Power-cycle via the relay: `./dev.py power off`, `./dev.py power on` (flash chain boots OpenWrt with STP). `./dev.py stock` to stop at the stock prompt.

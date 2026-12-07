@@ -1,0 +1,160 @@
+#!/bin/sh
+# st1008f-snmp-pass BASE-OID: snmpd pass_persist helper (POSIX sh + awk, no python on the image). Docs: docs/SNMP-MIB-COMPARE.md
+# Serves only the rows under BASE: ENTITY-SENSOR (.99), ENTITY (.47.1.1.1), IF-MIB columns (.31.1.1.1.6/.10, .2.2.1.14/.19), BRIDGE/Q-BRIDGE (.17).
+# Table rebuilt at most every TTL s of uptime (a walk sees one snapshot). Test overrides: ST1008F_SYSFS_ROOT, ST1008F_STATE; ethtool/bridge via PATH.
+BASE=${1:-.1.3.6.1.2.1}; BASE=${BASE#.}
+R=${ST1008F_SYSFS_ROOT:-}
+ST=${ST1008F_STATE:-/tmp/st1008f-snmp-pass}
+BR=${ST1008F_BRIDGE:-br-lan}
+TTL=${ST1008F_TTL:-5}		# poll-period cache: Omada/NMS walks take <1 s; 5 s keeps ethtool/I2C forks at ~0.2/s
+IDTTL=600			# SFP identity (ethtool -m, slow I2C read): modules do not change identity without a re-insert
+mkdir -p "$ST"
+TBL=$ST/tbl.$$; LAST=-1000000
+trap 'rm -f "$TBL" "$TBL.new"' EXIT
+
+rd() { V=; [ -r "$1" ] && read -r V < "$1" && [ -n "$V" ]; }
+emit() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$TBL.new"; }
+# oid fragment of a MAC (aa:bb:..) as decimal octets
+macoid() { IFS=: ; set -- $1; unset IFS; echo "$((0x$1)).$((0x$2)).$((0x$3)).$((0x$4)).$((0x$5)).$((0x$6))"; }
+machex() { echo "$1" | tr 'a-f:' 'A-F '; }
+want() { case "$BASE" in "$1"*) return 0;; esac; case "$1" in "$BASE"*) return 0;; esac; return 1; }
+
+ifindex() { rd "$R/sys/class/net/$1/ifindex" && IDX=$V; }
+
+# ENTITY-MIB row: index descr containedIn class relpos name serial mfg model
+ent() {
+	b=1.3.6.1.2.1.47.1.1.1.1
+	emit "$b.2.$1" string "$2"; emit "$b.4.$1" integer "$3"; emit "$b.5.$1" integer "$4"
+	emit "$b.6.$1" integer "$5"; emit "$b.7.$1" string "$6"; emit "$b.11.$1" string "$7"
+	emit "$b.12.$1" string "$8"; emit "$b.13.$1" string "$9"
+}
+# entPhySensor row: index type scale precision value units
+sens() {
+	b=1.3.6.1.2.1.99.1.1.1
+	emit "$b.1.$1" integer "$2"; emit "$b.2.$1" integer "$3"; emit "$b.3.$1" integer "$4"
+	emit "$b.4.$1" integer "$5"; emit "$b.5.$1" integer 1; emit "$b.6.$1" string "$6"
+	emit "$b.7.$1" timeticks 0; emit "$b.8.$1" gauge 1000
+}
+# uW -> dBm x100 (entPhySensorPrecision 2); <= 0 uW floors at -40 dBm
+dbm() { awk -v u="$1" 'BEGIN{ if (u+0 <= 0) print -4000; else printf "%d\n", 1000*log(u/1000)/log(10)+(u>=1000?0.5:-0.5) }'; }
+
+ident() {	# ident N -> SFPV SFPP SFPS (cached IDTTL)
+	f=$ST/ident.lan$1
+	if [ -r "$f" ] && [ $((UP - $(cat "$f.t" 2>/dev/null || echo -1000000))) -lt $IDTTL ]; then
+		{ IFS='|' read -r SFPV SFPP SFPS; } < "$f"; return
+	fi
+	ethtool -m "lan$1" 2>/dev/null | awk -F' *: *' '
+		/^[ \t]*Vendor name/{v=$2} /^[ \t]*Vendor PN/{p=$2} /^[ \t]*Vendor SN/{s=$2}
+		END{printf "%s|%s|%s\n", v, p, s}' > "$f"
+	echo "$UP" > "$f.t"
+	{ IFS='|' read -r SFPV SFPP SFPS; } < "$f"
+}
+
+build_entity() {
+	read -r M < "$R/proc/device-tree/model" 2>/dev/null
+	ent 1 "${M:-ST1008F switch}" 0 3 0 chassis "" "TP-Link" "TL-ST1008F"
+	for h in "$R"/sys/class/hwmon/hwmon*; do
+		rd "$h/name" || continue
+		case $V in
+		cpu_thermal)
+			if rd "$h/temp1_input"; then
+				ent 2 "SoC temperature" 1 8 1 "SoC temp" "" "" ""
+				$WANT_SENS && sens 2 8 8 0 "$V" celsius
+			fi;;
+		sfp_p[0-9]*)
+			n=${V#sfp_p}; p=$((100 + n)); ident "$n"
+			ent "$p" "${SFPV:+$SFPV }$SFPP" 1 9 "$n" "lan$n SFP" "$SFPS" "$SFPV" "$SFPP"
+			k=$((1000 + n * 10))
+			for s in "1 temp1_input temp" "2 in0_input vcc" "3 curr1_input bias" "4 power1_input tx" "5 power2_input rx"; do
+				set -- $s
+				rd "$h/$2" || continue
+				ent "$((k + $1))" "lan$n SFP $3" "$p" 8 "$1" "lan$n SFP $3" "" "" ""
+				$WANT_SENS || continue
+				case $3 in
+				temp) sens "$((k + $1))" 8 8 0 "$V" celsius;;
+				vcc) sens "$((k + $1))" 4 8 0 "$V" volts;;
+				bias) sens "$((k + $1))" 5 8 0 "$V" amperes;;
+				tx|rx) sens "$((k + $1))" 14 9 2 "$(dbm "$V")" dBm;;
+				esac
+			done;;
+		esac
+	done
+}
+
+build_ifc() {
+	for d in "$R"/sys/class/net/lan[0-9]*; do
+		[ -d "$d" ] || continue
+		n=${d##*/}; ifindex "$n" || continue
+		set -- $(ethtool -S "$n" 2>/dev/null | awk -F: '
+			{ k=$1; gsub(/^[ \t]+|[ \t]+$/, "", k); v=$2+0; a[k]=v; seen=1
+			  if (k ~ /CRCAlignErrors$/) crc+=v }
+			END{ if (!seen) { print "x x x x"; exit }
+			     print (("ifInOctets" in a) ? a["ifInOctets"] : "x"), (("ifOutOctets" in a) ? a["ifOutOctets"] : "x"),
+			           (("ifInErrors" in a) ? a["ifInErrors"] : (crc ? crc : "x")), (("ifOutDiscards" in a) ? a["ifOutDiscards"] : "x") }')
+		# fallback per counter: kernel statistics (DSA get_stats64 = ASIC MIB, hardware.md #94)
+		[ "$1" = x ] && { rd "$d/statistics/rx_bytes" && set -- "$V" "$2" "$3" "$4"; }
+		[ "$2" = x ] && { rd "$d/statistics/tx_bytes" && set -- "$1" "$V" "$3" "$4"; }
+		[ "$3" = x ] && { rd "$d/statistics/rx_errors" && set -- "$1" "$2" "$V" "$4"; }
+		[ "$4" = x ] && { rd "$d/statistics/tx_dropped" && set -- "$1" "$2" "$3" "$V"; }
+		[ "$1" = x ] || emit "1.3.6.1.2.1.31.1.1.1.6.$IDX" counter64 "$1"
+		[ "$2" = x ] || emit "1.3.6.1.2.1.31.1.1.1.10.$IDX" counter64 "$2"
+		[ "$3" = x ] || emit "1.3.6.1.2.1.2.2.1.14.$IDX" counter "$(awk -v v="$3" 'BEGIN{printf "%d\n", v % 4294967296}')"
+		[ "$4" = x ] || emit "1.3.6.1.2.1.2.2.1.19.$IDX" counter "$(awk -v v="$4" 'BEGIN{printf "%d\n", v % 4294967296}')"
+	done
+}
+
+build_bridge() {
+	np=0
+	for d in "$R/sys/class/net/$BR"/brif/lan[0-9]*; do
+		[ -e "$d" ] || continue
+		n=${d##*/}; N=${n#lan}; ifindex "$n" || continue
+		np=$((np + 1))
+		b=1.3.6.1.2.1.17.1.4.1
+		emit "$b.1.$N" integer "$N"; emit "$b.2.$N" integer "$IDX"
+		emit "$b.3.$N" objectid 0.0; emit "$b.4.$N" counter 0; emit "$b.5.$N" counter 0
+	done
+	rd "$R/sys/class/net/$BR/address" && emit 1.3.6.1.2.1.17.1.1.0 octet "$(machex "$V")"
+	emit 1.3.6.1.2.1.17.1.2.0 integer "$np"; emit 1.3.6.1.2.1.17.1.3.0 integer 2
+	bridge fdb show br "$BR" 2>/dev/null | while read -r mac _ dev rest; do
+		case $dev in lan[0-9]*) ;; *) continue;; esac
+		[ -d "$R/sys/class/net/$BR/brif/$dev" ] || continue
+		[ $((0x${mac%%:*} & 1)) -eq 1 ] && continue	# group addresses are not stations
+		vlan=1; case "$rest" in *"vlan "*) v=${rest#*vlan }; vlan=${v%% *};; esac
+		st=3; case "$rest" in *permanent*|*" self"*) st=4;; esac
+		mo=$(macoid "$mac"); N=${dev#lan}
+		emit "1.3.6.1.2.1.17.4.3.1.1.$mo" octet "$(machex "$mac")"
+		emit "1.3.6.1.2.1.17.4.3.1.2.$mo" integer "$N"; emit "1.3.6.1.2.1.17.4.3.1.3.$mo" integer "$st"
+		emit "1.3.6.1.2.1.17.7.1.2.2.1.2.$vlan.$mo" integer "$N"; emit "1.3.6.1.2.1.17.7.1.2.2.1.3.$vlan.$mo" integer "$st"
+	done
+}
+
+refresh() {
+	read -r UP _ < "$R/proc/uptime" 2>/dev/null; UP=${UP%.*}; UP=${UP:-0}
+	[ $((UP - LAST)) -lt "$TTL" ] && [ -f "$TBL" ] && return
+	LAST=$UP; : > "$TBL.new"
+	WANT_SENS=false; want 1.3.6.1.2.1.99 && WANT_SENS=true
+	{ $WANT_SENS || want 1.3.6.1.2.1.47.1.1.1; } && build_entity
+	{ want 1.3.6.1.2.1.31.1.1.1 || want 1.3.6.1.2.1.2.2.1; } && build_ifc
+	want 1.3.6.1.2.1.17 && build_bridge
+	mv "$TBL.new" "$TBL"
+}
+
+# lookup get|getnext OID: 3 lines (oid, type, value) or NONE; rows limited to BASE
+lookup() {
+	awk -F'\t' -v mode="$1" -v req="${2#.}" -v base="$BASE" '
+	function key(o,  n, a, i, s) { n = split(o, a, "."); s = ""; for (i = 1; i <= n; i++) s = s sprintf("%010d.", a[i]); return s }
+	BEGIN { rk = key(req); bk = key(base); best = "" }
+	{ k = key($1); if (substr(k, 1, length(bk)) != bk) next
+	  if (mode == "get") { if (k == rk) { best = k; bo = $1; bt = $2; bv = $3 } }
+	  else if (k > rk && (best == "" || k < best)) { best = k; bo = $1; bt = $2; bv = $3 } }
+	END { if (best == "") print "NONE"; else { print "." bo; print bt; print bv } }' "$TBL"
+}
+
+while read -r cmd; do
+	case $cmd in
+	PING) echo PONG;;
+	get|getnext) read -r oid; refresh; lookup "$cmd" "$oid";;
+	set) read -r oid; read -r _; echo not-writable;;
+	*) echo NONE;;
+	esac
+done
