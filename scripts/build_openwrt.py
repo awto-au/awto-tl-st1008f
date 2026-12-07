@@ -226,6 +226,7 @@ CONFIG_PACKAGE_tc-full=y
 CONFIG_PACKAGE_kmod-netconsole=y
 CONFIG_PACKAGE_ethtool-full=y
 CONFIG_PACKAGE_lldpd=y
+# CONFIG_PACKAGE_ustp is not set
 CONFIG_KERNEL_DYNAMIC_DEBUG=y
 CONFIG_KERNEL_PERF_EVENTS=y
 CONFIG_KERNEL_KALLSYMS=y
@@ -495,6 +496,15 @@ def flash_dts(dts: str) -> str:
     return out
 
 
+def mdio_netlink_version() -> None:
+    """Out-of-tree kmod version = kernel version + PKG_VERSION = "7.4_rc3.1.3.2": invalid for apk (as perf).
+    Runs after feeds(): a fresh tree has no feed Makefile before."""
+    mn = TREE / "feeds/packages/kernel/mdio-netlink/Makefile"
+    if mn.exists() and "VERSION:=$(PKG_VERSION)" not in mn.read_text():
+        mn.write_text(mn.read_text().replace("  DEPENDS:=+kmod-libphy\n",
+                                             "  DEPENDS:=+kmod-libphy\n  VERSION:=$(PKG_VERSION)-r$(PKG_RELEASE)\n"))
+
+
 def overlay_73() -> None:
     pin = git("rev-parse", "HEAD", cwd=OWRT_PIN)
     if pin != OWRT_COMMIT:
@@ -548,11 +558,6 @@ def overlay_73() -> None:
         "FILES:=$(LINUX_DIR)/drivers/net/phy/libphy.ko \\\n    $(LINUX_DIR)/drivers/net/phy/mdio-bus.ko\n"
         "  AUTOLOAD:=$(call AutoLoad,15,libphy mdio-bus,1)",
         "FILES:=$(LINUX_DIR)/drivers/net/phy/libphy.ko\n  AUTOLOAD:=$(call AutoLoad,15,libphy,1)"))
-    # out-of-tree kmod version = kernel version + PKG_VERSION = "7.4_rc3.1.3.2": invalid for apk (as perf, see above)
-    mn = TREE / "feeds/packages/kernel/mdio-netlink/Makefile"
-    if mn.exists() and "VERSION:=$(PKG_VERSION)" not in mn.read_text():
-        mn.write_text(mn.read_text().replace("  DEPENDS:=+kmod-libphy\n",
-                                             "  DEPENDS:=+kmod-libphy\n  VERSION:=$(PKG_VERSION)-r$(PKG_RELEASE)\n"))
     # mainline DTS: 1-cell interrupts + mainline rtl930x.dtsi (OpenWrt's dtsi in the same dir would shadow it)
     dts = (ROOT / "mainline/tplink-tl-st1008f-v2.dts").read_text()
     dts = dts.replace('#include "rtl930x.dtsi"', '#include "realtek/rtl930x.dtsi"')
@@ -916,6 +921,8 @@ def main() -> int:
     overlay(a.kernel, a.no_overlay, a.parked)
     if feeds():
         return 1
+    if a.kernel == "mainline":
+        mdio_netlink_version()
     disk_check("config", comment)
     if config(a.kernel, default_boot_files(a.default_boot)):
         return 1

@@ -247,15 +247,18 @@ Boards:
 - `rtl930x.dtsi` unchanged in range; our tree patch applies except one `platform.sh` context line (`zyxel,xgs1930-28` added upstream).
 
 Base files (new in range, bear on the image):
-- `5e8616ee62`: `ustp` joins the router default packages; `config_generate` sets `stp=1`, `priority=61440` on the generated bridge when `/sbin/ustpd` exists. Our image: `st1008f-linkcheck` and `default-boot` set `stp=1`, `forward_delay=2` (kernel STP). Decision needed: keep ustpd (RSTP, ~3 s edge) or `CONFIG_PACKAGE_ustp=n`.
+- `5e8616ee62`: `ustp` joins the router default packages; `config_generate` sets `stp=1`, `priority=61440` on the generated bridge when `/sbin/ustpd` exists. Our image: `st1008f-linkcheck` and `default-boot` set `stp=1`, `forward_delay=2` (kernel STP). Owner 2026-12-07: `ustp` dropped from our image (see rc6 move).
 - `81e046aeb2`, `11d449b51e`, `87b6393560`: `/etc/profile` no longer preserved on upgrade; profile snippets in `/usr/lib/profile.d`. `sysupgrade` / `80_mount_root` gained `profile_migrate`. Our A/B upgrade script (`st1008f-ab.sh`) is unaffected by the diff; re-test one A/B sysupgrade.
 - Generic: pending `700`/`701`, hack `911`/`940` refreshed only; 6.18.66.
 
-### Kernel base trial (patch_survey.py, same OpenWrt pin, no build)
+### Kernel base move v7.4-rc4 -> v7.4-rc6 (2026-12-07, owner)
 
-- v7.4-rc5 and v7.4-rc6 (`KERNEL_BASE=...`, own worktrees): no reject. Fuzz only in verbatim 300-01, 712, 722 and 300-46 (as on rc4).
-- rc6: 300-55 no longer applies, the i2c sda_num fix is in the tag: drop 300-55 with the move.
-- rc4 -> rc6 move itself (PIN in `kernel_base.py`, `config-7.4` regen, plain build) not done.
+- `kernel_base.PIN` = `v7.4-rc6`. Series on rc6 (same OpenWrt pin): no reject; fuzz only in verbatim 300-01, 712, 722 and in 300-46 (refreshed).
+- 300-55 (i2c sda_num) dropped: the fix is in the rc6 tag. `openwrt/patches-bump35f/` = 52 patches + `openwrt-tree.patch`.
+- `config-7.4` unchanged: `--regen-config` on rc6 drops symbols the built image keeps (`TPLINK_ST1008F_LEDS`, `PSTORE`, `ARCH_FORCE_MAX_ORDER` 11, `DEBUG_STACKOVERFLOW`); new rc6 symbols take their defaults in the OpenWrt kernel `.config` (checked in the built tree).
+- Plain kernel build rc6: 0 warnings. Apk kernel version `7.4_rc6`.
+- `ustp` removed from the image: `# CONFIG_PACKAGE_ustp is not set` in `SEED` (kernel STP + `forward_delay 2` stay; manifest has no `ustp`).
+- `build_openwrt.py`: the `mdio-netlink` kmod version edit moved into `mdio_netlink_version()`, called after `feeds()` (a fresh tree failed before).
 
 ### Build result (host)
 
@@ -266,3 +269,26 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 - First build failed on `kmod-mdio-netlink` ("package version is invalid", `7.4_rc4.1.3.2`): the `mdio-netlink` version edit in `overlay_73` runs before `feeds update` on a fresh tree and finds no file. Edited by hand, rerun passed. Fix in the script: apply that edit after `feeds()`.
 - Rebased series kept in `openwrt/patches-bump35f/` (tree patch included); `openwrt/patches/` untouched.
 
+
+### sw2 verification list (after the hardware session; images on rc6, `ustp` absent)
+
+- Boot `tmp/tftp/openwrt-ours-bump35f-rc6-initramfs.bin`: kernel `7.4-rc6`, both VPEs, `uname -r`; `./dev.py check-log` against the allowlist (every new line reviewed + tied to an issue).
+- SerDes bring-up with the PCS refactor (`ba0838f739`, `6796c9d4d4`, `b71c6e6c90`); 300-36 retry path; no `could not sync clock`; lan1 10G.
+- `./dev.py selftest` all PASS.
+- NAT: stack nat-ft P4 and zc forward P4, fwd + rev, bench settings of the last NAT-STACK-RESULTS set; 300-45 GRO diagnostics quiet; #149 / #160 retest.
+- L3 checks a-k (`l3_offload_ab.py`, 300-17).
+- Unknown unicast no longer reaches eth0 (`10658eef27`); L3/NAT unaffected.
+- SFP: `st1008f-sfpwatch` (temperature, dead-port reset), DOM, module hotplug and mode switch M1/M3 after idle-SerDes power-down (`9d18a2a1b6`); #171 watch.
+- Cage loops: `st1008f-linkcheck` + kernel STP, forward_delay 2 s (no `ustp`).
+- Cage 1 (SDA 0) EEPROM read at boot (fix is in the rc6 tag).
+- EEE unchanged after phylink config (`311e9d64ce`).
+- `--flash` image: A/B sysupgrade to the idle slot, trial boot, `st1008f-slot`.
+- 6.18 step-1 image still builds (`build-openwrt` without `--kernel`).
+- sw1 not touched, no sw1 flash.
+
+### Build result rc6 (host, 2026-12-07)
+
+- Plain kernel on rc6: 0 warnings.
+- `--tag=-bump35f-rc6`: rc 0 (576 s, incl. toolchain reuse) -> `tmp/tftp/openwrt-ours-bump35f-rc6-initramfs.bin` 10,570,694 B (+ `-std`), `tmp/openwrt-ours-bump35f-rc6-sysupgrade.bin`.
+- `--flash --tag=-bump35f-rc6-flash`: rc 0 (537 s) -> `tmp/tftp/openwrt-7.4-bump35f-rc6-flash-initramfs.bin` 10,577,990 B, `tmp/openwrt-7.4-bump35f-rc6-flash-sysupgrade.bin` 11,272,880 B (not flashed).
+- The rc4 images (`-bump35f`) stay in `tmp/tftp`.
