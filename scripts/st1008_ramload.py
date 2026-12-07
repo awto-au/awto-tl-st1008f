@@ -46,6 +46,12 @@ def ensure_server_ip() -> None:
         subprocess.run(["sudo", "-n", "ip", "addr", "add", f"{SERVER_IP}/24", "dev", SERVER_NIC],
                        check=True, timeout=5)  # local netlink; 5 s names a sudo prompt hang
         log(f"host {SERVER_NIC}: added {SERVER_IP}/24")
+    elif "192.168.25.0/24" not in subprocess.run(["ip", "-4", "route", "show", "dev", SERVER_NIC], capture_output=True,
+                                                 text=True, timeout=2).stdout:
+        # a carrier loss drops the connected route; TFTP replies then leave by another NIC (2026-12-07)
+        for op in ("del", "add"):
+            subprocess.run(["sudo", "-n", "ip", "addr", op, f"{SERVER_IP}/24", "dev", SERVER_NIC], check=True, timeout=5)
+        log(f"host {SERVER_NIC}: connected route restored (address re-added)")
 
 # OpenWrt console-ready line; a kernel printk can land anywhere inside it ("Please press Ent[ 12.6] procd: ...\n")
 OW_READY = r"(?:\[[^\n]*\n)?".join(re.escape(c) for c in "Please press Enter to activate")
@@ -79,6 +85,8 @@ IMAGES = {
 }
 import kernel_base  # noqa: E402  build-kernel writes mainline-<base>.bin, never mainline.bin
 IMAGES["mainline-kernel"] = (f"mainline-{kernel_base.selected()[1:]}.bin",) + IMAGES["mainline-kernel"][1:]
+if os.environ.get("ST1008F_UBOOT_BIN"):  # side build with a larger SYS_BOOTM_LEN (2026-12-07)
+    IMAGES["uboot-mainline"] = (os.environ["ST1008F_UBOOT_BIN"],) + IMAGES["uboot-mainline"][1:]
 FAIL_MARKERS = r"U-Boot 2011\.12|Kernel panic - not syncing|Oops|Unhandled exception|\$ra  "
 
 # exit codes: 0 ok; 1/2 = boot_log_check UNKNOWN/ERRORS (its own codes); 10+ = flow stages (docs/MAINLINE-NET-OPS.md)
@@ -301,6 +309,8 @@ def restart_board(con: Console, policy: str = "hold") -> int:
     for rate in dict.fromkeys((host, 115200)):
         _daemon_baud(rate)
         mark = con.size()
+        con.send("\x03", cr=False)  # aborts a U-Boot TFTP retry loop ("T T T") left by a failed ramload; harmless at a shell
+        time.sleep(0.2)  # abort echo ~ms at 115200; 0.2 s covers the daemon's 50 ms send pause
         con.send("", cr=True)
         t0 = time.monotonic()
         while cmd is None and time.monotonic() - t0 < PROBE_S:

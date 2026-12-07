@@ -353,6 +353,15 @@ def dflt_rows(fam: str = "0.0.0.0/0") -> list[dict]:
     return sorted((r for r in parse_rows(get_routes()) if r["kind"] == "prefix" and r["dest"] == fam), key=lambda r: r["idx"])
 
 
+def nh_mac(nh: int) -> str:
+    """MAC of next hop `nh` in debugfs nexthops (the driver may rewrite an NH entry in place, same index)."""
+    for ln in sw(f"cat {nb.L3_DBG}/nexthops").splitlines():
+        f = ln.split()
+        if f and f[0] == str(nh) and len(f) > 11:
+            return f[11]
+    return "?"
+
+
 def chk_j():
     """Two /0 rows (default above, catch-all last), a worse-metric backup default changes nothing, the primary's
     delete moves the default row to the backup's next hop; the catch-all stays NH 0 trap throughout (#195)."""
@@ -364,6 +373,7 @@ def chk_j():
     if len(d0) != 2 or d0[0]["action"] != "fwd" or d0[1]["action"] != "trap" or d0[1]["nh"] != 0:
         return False, f"precondition: /0 rows {[(r['idx'], r['action'], r['nh']) for r in d0]}"
     nh0 = d0[0]["nh"]
+    mac0 = nh_mac(nh0)
     try:
         sw(f"ip route add default via {nb.H_LAN} dev {lan} metric 100")
         ping_ns(nb.NS_LAN, nb.H_WAN)
@@ -372,8 +382,14 @@ def chk_j():
         same = len(d1) == 2 and d1[0]["nh"] == nh0 and d1[0]["action"] == "fwd"
         sw(f"ip route del default via {nb.H_WAN} dev {wan}")
         ok_wait = wait_state([("dflt", "4")], True, "j default on backup")
+        t_j = time.time()
+        while time.time() - t_j < SETTLE_S:  # row is still fwd on the old NH until the next l3.c poll; wait for the NH to change
+            d2 = dflt_rows()
+            if d2 and (d2[0]["nh"] != nh0 or nh_mac(nh0) != mac0):
+                break
+            time.sleep(1)  # same 1 s sampling as wait_state
         d2 = dflt_rows()
-        moved = len(d2) == 2 and d2[0]["action"] == "fwd" and d2[0]["nh"] != nh0 and d2[1]["nh"] == 0 and d2[1]["action"] == "trap"
+        moved = len(d2) == 2 and d2[0]["action"] == "fwd" and (d2[0]["nh"] != nh0 or nh_mac(d2[0]["nh"]) != mac0) and d2[1]["nh"] == 0 and d2[1]["action"] == "trap"
     finally:
         sw(f"ip route replace default via {nb.H_WAN} dev {wan}; ip route del default via {nb.H_LAN} dev {lan} metric 100 2>/dev/null; true")
         ping_ns(nb.NS_LAN, nb.FAR4)

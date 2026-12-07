@@ -99,11 +99,11 @@ def collect(ip: str) -> int:
     rows.sort()
     out = ROOT / f"tmp/logs/glct_boot_trace-{time.strftime('%Y%m%d-%H%M%S')}.log"
     out.write_text("".join(f"{t:10.3f} {s}\n" for t, s in rows))
-    lost = [t for t, s in rows if s.startswith("poll") and re.search(r"lan1 0x(9088|ffff)", s)]
+    lost = [t for t, s in rows if s.startswith("poll") and re.search(r"lan[12] 0x(9088|ffff)", s)]
     lost_kern = [t for t, s in rows if "lost SGMII" in s]
     verdict = "FAULT" if lost or lost_kern else ("clean" if rows else "no trace")
     log(f"collect {ip}: {len(rows)} rows -> {out.relative_to(ROOT)}; {verdict}"
-        + (f" (lan1 lost at {min(lost + lost_kern):.3f} s)" if verdict == "FAULT" else ""))
+        + (f" ({'/'.join(sorted({m[0] for _, s in rows if 'lost' in s or '0x9088' in s or '0xffff' in s for m in [re.search(r'lan[12]|sfp-p[12]', s)] if m}))} lost at {min(lost + lost_kern):.3f} s)" if verdict == "FAULT" else ""))
     return 0
 
 

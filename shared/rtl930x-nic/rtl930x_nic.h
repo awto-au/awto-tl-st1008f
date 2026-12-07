@@ -15,6 +15,9 @@
 #define RTL930X_NIC_L2_PORT_CTRL	(0x3268 + RTL930X_NIC_CPU_PORT * 64)	/* [1:0] TX/RX, [4] CRC */
 #define RTL930X_NIC_L2_PORT_MAX_LEN	(0x326c + RTL930X_NIC_CPU_PORT * 64)	/* frames from the CPU */
 #define RTL930X_NIC_L2_UNKN_UC_FLD_PMSK	0x9064
+#ifndef RTL930X_NIC_UNKN_UC_TO_CPU
+#define RTL930X_NIC_UNKN_UC_TO_CPU	1	/* Linux DSA owns the mask (OpenWrt 10658eef27): 0 */
+#endif
 #define RTL930X_NIC_L2_CPU_MAX_LEN	0xa3a0	/* [13:0] largest frame the switch hands to the CPU */
 #define RTL930X_NIC_QM_RSN2CPUQID	0xa344	/* 5-bit reason/flag -> RX ring fields, 6 per reg */
 #define RTL930X_NIC_QM_RSN2CPUQID_N	11
@@ -81,7 +84,9 @@ static inline void rtl930x_nic_rx_tag(const u16 *tag, struct rtl930x_nic_rx_tag 
 	t->queue = (tag[2] >> 11) & 0x1f;
 	t->reason = tag[7] & 0x3f;
 	t->crc_error = tag[1] & BIT(6);
-	t->l2_offloaded = !((t->reason >= 19 && t->reason <= 28) || t->reason == 55);
+	/* NEW_SA without a reason = trapped unknown source (locked port), OpenWrt a1aaea30d8 */
+	t->l2_offloaded = !((t->reason >= 19 && t->reason <= 28) || t->reason == 55 ||
+			    (!t->reason && (tag[6] & BIT(7))));
 }
 
 static inline void rtl930x_nic_rmw(void *ctx, u32 off, u32 clr, u32 set)
@@ -175,7 +180,7 @@ static inline void rtl930x_nic_max_len(void *ctx, u32 len)
 	rtl930x_nic_rmw(ctx, RTL930X_NIC_DMA_IF_CTRL, RTL930X_NIC_DMA_TRUNC_EN, 0);
 }
 
-/* DMA on, CPU port MAC on + CRC check, unknown unicast floods to the CPU, CPU link forced.
+/* DMA on, CPU port MAC on + CRC check, unknown unicast floods to the CPU (U-Boot), CPU link forced.
  * Returns DMA_IF_CTRL without the fetch/busy bits, the base for rtl930x_nic_tx_kick_val(). */
 static inline u32 rtl930x_nic_enable(void *ctx)
 {
@@ -184,7 +189,8 @@ static inline u32 rtl930x_nic_enable(void *ctx)
 	rtl930x_nic_rmw(ctx, RTL930X_NIC_DMA_IF_CTRL, 0, RTL930X_NIC_DMA_RXTX_EN);
 	v = rtl930x_nic_rd(ctx, RTL930X_NIC_DMA_IF_CTRL) & ~RTL930X_NIC_DMA_FETCH_BUSY;
 	rtl930x_nic_rmw(ctx, RTL930X_NIC_L2_PORT_CTRL, 0, 3 | BIT(4));
-	rtl930x_nic_rmw(ctx, RTL930X_NIC_L2_UNKN_UC_FLD_PMSK, 0, BIT(RTL930X_NIC_CPU_PORT));
+	if (RTL930X_NIC_UNKN_UC_TO_CPU)
+		rtl930x_nic_rmw(ctx, RTL930X_NIC_L2_UNKN_UC_FLD_PMSK, 0, BIT(RTL930X_NIC_CPU_PORT));
 	rtl930x_nic_wr(ctx, RTL930X_NIC_MAC_FORCE, RTL930X_NIC_CPU_FORCE);
 	return v;
 }

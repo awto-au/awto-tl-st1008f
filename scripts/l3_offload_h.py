@@ -3,7 +3,7 @@
 
 - Needs the bench set up as by l3_offload_ab.py (netns natlan/natwan, offload params applied here: all 1).
 - natlan sends raw UDP frames to the switch SVI MAC with DIP 127.0.0.2, 0.0.0.1, ::1; natwan sniffs. Control: DIP 10.99.2.2.
-- PASS = control seen, no martian seen. Raw AF_PACKET (no scapy). sw2 only. Log tmp/logs/l3_offload_h.log.
+- PASS = control seen and the DIPs seen with offload on equal those seen on the CPU path (offload off); the Linux CPU path forwards 0.0.0.0/8 (measured 2026-12-07). Raw AF_PACKET (no scapy). sw2 only. Log tmp/logs/l3_offload_h.log.
 """
 from __future__ import annotations
 
@@ -100,6 +100,7 @@ def inner_rx(nic: str) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--ip", default=BENCH_IP)
+    ap.add_argument("--params", default="1,1,1", help="onlink,default_v4,default_v6 (0,0,0 = CPU path control run)")
     ap.add_argument("--inner", choices=["tx", "rx"], help=argparse.SUPPRESS)
     ap.add_argument("--nic", help=argparse.SUPPRESS)
     ap.add_argument("--dmac", help=argparse.SUPPRESS)
@@ -114,30 +115,39 @@ def main() -> int:
         print(f"refused: {a.ip} is not the bench unit sw2", file=sys.stderr)
         return 2
     nic_l, nic_w = f"{nb.HOST_NIC}.{nb.LAN_VID}", f"{nb.HOST_NIC}.{nb.WAN_VID}"
-    nb.offload(1, 1, 1)
     me = [sys.executable, str(Path(__file__).resolve())]
     ns = lambda n, *c: ["sudo", "-n", "ip", "netns", "exec", n, *c]  # noqa: E731
-    subprocess.run(ns(nb.NS_LAN, "ping", "-c", "1", "-W", "1", nb.H_WAN), capture_output=True, timeout=10)
-    nei = subprocess.run(ns(nb.NS_LAN, "ip", "neigh", "show", nb.SW_LAN), capture_output=True, text=True, timeout=10).stdout.split()
-    if "lladdr" not in nei:
-        log(f"FAIL: no neighbour MAC for {nb.SW_LAN} in {nb.NS_LAN}: {nei}")
-        return 1
-    dmac = nei[nei.index("lladdr") + 1]
-    log(f"h: switch SVI MAC {dmac}; DIPs {V4_DIPS + V6_DIPS} (last v4 is the control); offload params all 1")
-    rx = subprocess.Popen(ns(nb.NS_WAN, *me, "--inner", "rx", "--nic", nic_w), stdout=subprocess.PIPE, text=True)
-    if rx.stdout.readline().strip() != "ready":
-        log("FAIL: sniffer did not start")
-        return 1
-    tx = subprocess.run(ns(nb.NS_LAN, *me, "--inner", "tx", "--nic", nic_l, "--dmac", dmac), capture_output=True, text=True, timeout=10)
-    log(f"tx rc {tx.returncode} {tx.stdout.strip()} {tx.stderr.strip()[-200:]}")
-    out, _ = rx.communicate(timeout=RX_WAIT_S + 3)
-    seen = [ln.split()[1] for ln in out.splitlines() if ln.startswith("seen")]
-    martians = [d for d in seen if d != nb.H_WAN]
-    ok = nb.H_WAN in seen and not martians
-    log(f"check h: {'PASS' if ok else 'FAIL'} (seen at natwan: {seen}; control seen={nb.H_WAN in seen}, martians seen={martians})")
-    nb.offload(0, 0, 0)
-    return 0 if ok else 1
 
+    def frames(params):
+        """Offload set to params, frames sent from natlan, DIPs seen at natwan."""
+        nb.offload(*params)
+        subprocess.run(ns(nb.NS_LAN, "ping", "-c", "1", "-W", "1", nb.H_WAN), capture_output=True, timeout=10)
+        nei = subprocess.run(ns(nb.NS_LAN, "ip", "neigh", "show", nb.SW_LAN), capture_output=True, text=True, timeout=10).stdout.split()
+        if "lladdr" not in nei:
+            log(f"FAIL: no neighbour MAC for {nb.SW_LAN} in {nb.NS_LAN}: {nei}")
+            return None
+        dmac = nei[nei.index("lladdr") + 1]
+        log(f"h: offload {params}: switch SVI MAC {dmac}; DIPs {V4_DIPS + V6_DIPS} (last v4 is the control)")
+        rx = subprocess.Popen(ns(nb.NS_WAN, *me, "--inner", "rx", "--nic", nic_w), stdout=subprocess.PIPE, text=True)
+        if rx.stdout.readline().strip() != "ready":
+            log("FAIL: sniffer did not start")
+            return None
+        tx = subprocess.run(ns(nb.NS_LAN, *me, "--inner", "tx", "--nic", nic_l, "--dmac", dmac), capture_output=True, text=True, timeout=10)
+        log(f"tx rc {tx.returncode} {tx.stdout.strip()} {tx.stderr.strip()[-200:]}")
+        out, _ = rx.communicate(timeout=RX_WAIT_S + 3)
+        seen = sorted(ln.split()[1] for ln in out.splitlines() if ln.startswith("seen"))
+        log("rows after the frames: " + " | ".join(nb.sw("grep -E '0\\.0\\.0\\.0/(0|8) ' /sys/kernel/debug/realtek_otto_l3/routes").split("\n")))
+        return seen
+
+    # the Linux CPU path forwards 0.0.0.1 (measured), so the check is differential: offload on must match offload off
+    base = frames((0, 0, 0))
+    seen = frames(tuple(int(x) for x in a.params.split(","))) if base is not None else None
+    nb.offload(0, 0, 0)
+    if seen is None:
+        return 1
+    ok = nb.H_WAN in seen and seen == base
+    log(f"check h: {'PASS' if ok else 'FAIL'} (seen at natwan offload on: {seen}; offload off (CPU path): {base}; control {nb.H_WAN} seen={nb.H_WAN in seen})")
+    return 0 if ok else 1
 
 if __name__ == "__main__":
     sys.exit(main())

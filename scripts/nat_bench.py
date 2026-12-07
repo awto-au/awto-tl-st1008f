@@ -529,7 +529,8 @@ def summarize(label: str, res: dict, a: dict, b: dict, udp: int | None) -> dict:
         extra = {"loss_pct": round(s.get("lost_percent", 0), 2), "pkts": s.get("packets")}
     else:
         mbps = end.get("sum_received", {}).get("bits_per_second", 0) / 1e6
-        extra = {"retrans": end.get("sum_sent", {}).get("retransmits")}
+        extra = {"retrans": end.get("sum_sent", {}).get("retransmits"),
+                 "bytes_tx": end.get("sum_sent", {}).get("bytes"), "bytes_rx": end.get("sum_received", {}).get("bytes")}  # integrity: both ends
     dt = b["t"] - a["t"]
     e = {k: (b["eth0"][k] - a["eth0"][k]) % 2**32 for k in a["eth0"]}  # 32-bit counters on MIPS32
     cpu = cpu_report(a, b)

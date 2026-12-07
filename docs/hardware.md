@@ -41,6 +41,13 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
 - All 8 pass both EEPROM checksums and declare power level 1 (≤ 1 W).
 - GLC-T: no DDM, no TX-disable (laser bit has no effect), connector byte `0x07` (LC) is wrong for RJ45, made 2007-08-17, Marvell 88E1111 PHY at 0x56; EEPROM emulated by an MCU that stretches the clock → reads need 50 kHz and a few seconds after power-on.
   - Boot-time config loss (#188): the module PHY can revert to power-on HWCFG `0x9088` ~2.5-3 s after Linux's SGMII init, boot only, only seen on sn MTC106627 (4 of 10, then 3 of 8 boots, then 0 of 8 since 2026-12-05 18:12). A warm reboot (SoC reset) keeps the module's SGMII config; EEPROM reads (held or live) change nothing; cage-2 bring-up and bouncing six cages at once change nothing. Runtime TX-disable holds of 22-90 s reset it once in six (2026-12-07). Resets come in bursts (two within 3 s of each other at boot, the second ~2.6 s after a re-init). Healed by 300-53 / `sfp_phy_check`; per-boot data: `scripts/glct_boot_stats.py`, `scripts/glct_boot_trace.py`.
+  - Module swap (#197, 2026-12-07): MTC106627 moved to lan2, MTC106630 to lan1. 10 flash-OpenWrt boots after the swap (7 Linux `reboot` via `scripts/glct_reboot_loop.py` and manual, 3 U-Boot/chain boots; trace per boot): lost SGMII / `0x9088` on lan2 in 5 boots (two `lost SGMII` lines in 2 of them), clean in 5; lan1 never. The fault follows module MTC106627 to lan2 (before the swap: lan1 with MTC106627, 4 of 10 then 3 of 8 boots; MTC106630 never faulted).
+
+| Boot (13:46-15:10) | lan1 MTC106630 | lan2 MTC106627 |
+|---|---|---|
+| 1, 5, 6, 8, 9 | clean | `0x9088` at 30.4-31.9 s, self-healed |
+| 2, 3, 4, 7, 10 | clean | clean |
+
   - PHY registers from the box without phylib: the cage I2C controller does SMBus only (no `i2ctransfer`). Reg 27 of cage 1 = `i2cget -f -y 0 0x56 0x1b w`, bytes swapped (`scripts/glct_reset_probe.py --hold-watch`).
 - GLC-T-TX (sn ZZ170727123; module positions move, check with `ethtool -m`, dc 2017-07-26; sold as "TurboX GLC-T-TX", 1 Gbps, no datasheet found): vendor `CISCO-EQUIV` OUI 0, rev 2.0, connector `0x00`, 1000BASE-T 100 m, TX_DISABLE implemented, no DDM/A2 page, power level 1; `0x80` holds a Cisco CLEI + PN `30-1410-04 V04` copy, `0xC0` the string `GLC-T`. Marvell 88E1111 `0x01410cc2` at 0x56 (power-on reg0 `0x0140`, reg `0x1b` `0x9088`); answers I2C only with TX-disable released; a TX-disable cycle resets it (#178).
 - GLC-SX-MM: binary fields space-padded (bytes 3-19, 36-39, 64-65); `rtk sfp` zeroes them. Connector byte says "Fibre Channel Style 2 copper" (vendor error, reported as-is).

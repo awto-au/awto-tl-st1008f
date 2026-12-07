@@ -23,9 +23,8 @@ from st1008_ramload import ROOT, Console  # noqa: E402
 LOG = ROOT / "tmp/logs/linkcheck.log"
 PROMPT = r"\r?\nst1008f-mainline # "
 VERDICT = r"linkcheck verdict: live (\d+), loops (\d+), probe \w+ => (OK|MULTI|LOOP)"
-# `rtk network on` if not yet on (~8 s) + 8 scans of 8 cages x (A0 96 B + A2 128 B at 100 kHz,
-# ~25 ms) + 7 x 125 ms settle + probes 10 ms each: ~11 s worst; x1.25
-CAP_S = 14
+# `rtk linkcheck` with 5 live cages took 21 s (console ts log, 2026-12-07; 14 s cap expired); x1.25
+CAP_S = 27
 EXIT = {"OK": 0, "MULTI": 3, "LOOP": 4}
 
 

@@ -97,6 +97,30 @@ Not part of the A/B/C comparison: different generator, different path, no NAT. S
 - 10G `-R` retransmits (6311-7559 per 3 runs) are loss in the Selwyn-to-woomera direction (sender: Selwyn's ConnectX-3); not investigated, not attributed to sw2 or woomera. 10G UDP forward is sender-bound on one woomera core.
 - Not measured: 1G TCP -P2 -R, -P4, -P4 -R (woomera panicked at 13:29:25, awto-unvr#394; resumes after woomera's disk erase, about 01:35 on 2026-12-08).
 
+## Separate set: openwrt-ours-zcdef, boot defaults as shipped (#158 slice 1, sw2, 2026-12-07)
+
+Not part of the A/B/C comparison and not gated CONTROLLED: one stack (B image `openwrt-ours-zcdef`, 7.4-rc4, kernel with 300-54 and the boot defaults of [NAT.md](NAT.md#defaults)), no A/C snapshots, no `stack_compare` result file.
+
+- Conditions: RAM boot via `ramload uboot-mainline --then openwrt-ours-zcdef --cage 8`, profile cpu 1325 / DDR 662 / LX 306 / SRAM 500, switch core 608; generator = Selwyn Mellanox NIC behind sw2 lan8 (`NAT_SW_PORT=lan8`); Selwyn load1 5-8 on 16 CPUs during the run (the harness flags it uncontrolled); `check-log` CLEAN; 15 s per run, 3 repeats, `stack_compare.py --stacks B --clocks final --run --no-boot`.
+- Defaults read on the booted image: `zc` 1, `zc_ring` 1, `tx_by_cpu` 0, `l3_net_route` 1, `flow_offloading` 1, `flow_offloading_hw` 1, `packet_steering` 0, `rx-gro-list` on, `rps_cpus` 0, `/var/run/st1008f-zc` present, no `st1008f-zc` log error.
+
+| Cell | Median | Min-max | Unit |
+|---|---:|---:|---|
+| nat P1 fwd / rev | 159 / 156 | 154-162 | Mbit/s |
+| nat P4 fwd / rev | 138 / 140 | 136-141 | Mbit/s |
+| nat-ft P1 fwd / rev | 656 / 642 | 641-658 | Mbit/s |
+| nat-ft P4 fwd / rev | 607 / 618 | 605-619 | Mbit/s |
+| zcnat P4 fwd / rev | 1839 / 1828 | 1825-1846 | Mbit/s |
+| stack UDP 1400 / 500 / 64 | 13.2 / 49.6 / 56.2 | 13.0-56.4 | kpps |
+| zcnat UDP 1400 / 500 / 64 | 177.9 / 363.8 / 441.5 | 177.7-441.8 | kpps |
+| on-link offload UDP 1400 | 800 | 793-805 | kpps |
+| TCP P4 fwd, offload on / off | 9247 / 146 | 9242-9265 / 146-147 | Mbit/s |
+
+- Against the controlled B column above: nat-ft P4 607 / 618 (was 524 / 665), zcnat P4 1839 / 1828 (was 1674 / 1670). The zcnat cells set the static rule pair (`stack_compare` zc cell); a flowtable-fed-only cell (`zc_dmac_n=0`) was not run.
+- Soak (`scripts/c158_soak.py --secs 60`, nat-ft + zc 1, `-P 4`): fwd 1829 Mbit/s, rev 1819 Mbit/s; iperf bytes tx / rx fwd 13716888340 / 13716259080, rev 13640966880 / 13640096720 (within 0.005 %); zc_fwd +14.6 M / +14.5 M, zc_miss +181 / +182, zc_busy +26435 / +23848; `tx0_pending` 1, `tx1_pending` 0 at idle; dmesg: no oops, no `ring busy`.
+- Checksums: `tcpdump -vv -Q in` 20 frames at natwan: fwd 19 correct / 1 incorrect, rev 20 / 0 (10 s runs; the incorrect frame not examined).
+- tx_by_cpu reclaim (300-54, `scripts/txbycpu_repro.py`, zc 0, threaded NAPI split, `taskset 2 iperf3` sw2 -> Selwyn 20 s): `tx_by_cpu=1` 144 Mbit/s, 3 retransmits, `tx1_pending` max 5, `foreign_reclaims` 467 / 13 (ring 0 / 1) at the end, pending back to 0-1; control `tx_by_cpu=0` 148 Mbit/s, 0 retransmits. No `ring busy` lines. The "before" run on `openwrt-ours-l3fix3` (no counters) was not made.
+
 ## History
 
 - Shared-host run (VOID) and local-generator run: [history/NAT-STACK-RESULTS-shared-host-2026-11.md](history/NAT-STACK-RESULTS-shared-host-2026-11.md).

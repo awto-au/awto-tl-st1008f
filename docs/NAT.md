@@ -61,6 +61,7 @@
 | `zc`, `zc_ring`, rxq `l3_net_route` | 1, 1, ring 1 | hotplug `55-st1008f-zc`, once per boot after the first ifup | zc rows of [NAT-STACK-RESULTS.md](NAT-STACK-RESULTS.md) (config of those rows: `stack_compare.py zc_params`) |
 | NIC IRQ affinity | both CPUs | kernel | no effect (matrix 2026-11-23) |
 
+- Checked on hardware 2026-12-07 (`openwrt-ours-zcdef`, sw2): every Default row reads as listed after a RAM boot; `tx_by_cpu` reclaim and the zc + flowtable cells: [NAT-STACK-RESULTS.md](NAT-STACK-RESULTS.md#separate-set-openwrt-ours-zcdef-boot-defaults-as-shipped-158-slice-1-sw2-2026-12-07).
 - Left off (tie or loss in [FINDINGS.md](FINDINGS.md)): `tx_by_cpu`, eth0 `noqueue`, threaded NAPI / pinning, RPS, UDP GRO forwarding, ring split (`300-43`), `cpuq_drop_pages` change (driver default 1024 stays), IRQ pin.
 - Controlled rows measured the zc path with the static rule pair; flows fed from the flowtable (`flags offload`) have only single-run history numbers ([history/NAT-HISTORY.md](history/NAT-HISTORY.md#in-place-forward-prototype-no-skb-2026-11-06-300-39-148-140)). A controlled flowtable-fed row (`nat-hw` + zc) is still to be measured (#158).
 - Rollback:

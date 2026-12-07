@@ -89,6 +89,23 @@ Each measurement: TCP `-P 4`, 15 s, both directions (`--reverse`); record goodpu
 
 - Results: comment on #59 (rates, eth0 pps, CPU, the `routes` excerpts) and the measured section of [ROUTING-OFFLOAD.md](ROUTING-OFFLOAD.md) with date, commit and conditions.
 
+## Run 2026-12-07 (#195, image `openwrt-ours-l3fix3`, sw2)
+
+- Boot: `ST1008F_UBOOT_BIN=uboot-mainline-big.bin ./dev.py ramload uboot-mainline --then openwrt-ours-l3fix3 --cage 8 --pre "turbo cpu=1350,ddr=662,lx=306,sram=500"` (the image unpacks to 32.96 MiB; the stock-sized U-Boot limit is 32 MiB, see [MAINLINE-NET-OPS.md](MAINLINE-NET-OPS.md#ramload-exit-codes-and-readiness-162)). Kernel 7.4-rc4. Generator = Selwyn Mellanox NIC behind sw2 lan8 (`NAT_SW_PORT=lan8`). `check-log` showed one UNKNOWN line (`bootm 0x84f00000`, console echo), no kernel line; no oops, no reset.
+- `l3_offload_ab.py -n 3 --secs 10` (TCP -P 4), median [min-max] Mbit/s, params 0 vs on:
+
+| Path | Dir | Base | Offload | eth0 pps base/off |
+|---|---|---|---|---|
+| v4 on-link | fwd / rev | 117 / 118 | 9209 / 9262 | 29063 / 24 |
+| v4 default | fwd / rev | 116 / 119 | 9223 / 9207 | 29023 / 24 |
+| v6 on-link | fwd / rev | 109 / 112 | 9056 / 9059 | 27632 / 23 |
+| v6 default | fwd / rev | 266 / 2485 | 9078 / 9069 | 44260 / 21 |
+
+- Checks: a b c d e f i k PASS. j failed in the script, not in the driver: after the primary default is deleted the driver rewrites the default row's next-hop entry in place (NH 18 changes MAC `02:99:00:00:09:92` to `...:91`, same index), and the row flag reads `rt_offload`; `chk_j` waited for the index to change. `chk_j` now compares the next-hop MAC and waits up to the settle limit: j PASS.
+- Check h: the `0.0.0.0/8` trap row (IDX 5, below the `/0` rows at 6 and 7) takes the hit (HIT 1) and 0.0.0.1 is still seen at natwan with offload on. With offload off (CPU path) 0.0.0.1 is seen at natwan too: the Linux CPU path forwards 0.0.0.1. Check h is now differential (offload on must equal offload off): PASS, seen `0.0.0.1` and control `10.99.2.2` in both. So the trap row gives CPU-path behaviour, and 0.0.0.1 is not dropped by this image.
+- `dmesg | grep -i 'default route'`: only `default route ... traps to the CPU` lines, at times the parameters were switched; `nat_bench offload` printed "NOT seen after 7.1-7.2 s (limit 6.25 s)" on the on-switches while the row read `fwd` within 15 s.
+- Not run: check g (`--with-g`).
+
 ## Recover
 
 - `./dev.py nat-bench teardown`; parameters reset to 0 there.

@@ -50,8 +50,8 @@ def boots(path: Path):
                 cur["lan2cfg"] = t
             elif b"lan1: Link is Up" in line and cur["up"] is None:
                 cur["up"] = t
-            elif b"sfp-p1:16: host mode" in line and t is not None:
-                cur["lost"].append(t)
+            elif re.search(rb"sfp-p[12]:16: host mode", line) and t is not None:
+                cur["lost"].append((re.search(rb"sfp-p([12])", line)[1].decode(), t))
             elif b"phy_check_link_status" in line and b"returned" in line:
                 cur["halt"] = True
     if cur:
@@ -69,7 +69,7 @@ def main() -> int:
     rows = [b for b in boots(CONSOLE) if b["p1"] != "-" and b["attach"] is not None]
     out = [f"{'boot':28} {'p1':11} {'p2':11} lan1cfg attach lan2cfg lan1up    end  lost"]
     for b in rows[-a.last:]:
-        lost = ",".join(f"{t:.1f}" for t in b["lost"]) + (" HALT" if b["halt"] else "")
+        lost = ",".join(f"p{p}@{t:.1f}" for p, t in b["lost"]) + (" HALT" if b["halt"] else "")
         out.append(f"{b['build']:28} {b['p1']:11} {b['p2']:11} {fmt(b['lan1cfg'])} {fmt(b['attach'])} {fmt(b['lan2cfg'])}"
                    f" {fmt(b['up'])} {b['end']:6.0f}  {lost}")
     gl = [b for b in rows if b["p1"].startswith("MTC")]

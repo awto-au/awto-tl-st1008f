@@ -89,7 +89,7 @@ cat /sys/kernel/debug/sfp-p1/state   # tx_disable: 0 now
 - 2 of 15 failures (plain 7.4-rc1, LX 304, 2026-11-07/08) = console TIMEOUT at the `bootm` wait (cap 10 s; boot done 4.0 s in every PASS): boot 3 of `plain_final_boots` log shows the last ramload line 00:11:55, relay check 00:12:05 = 10 s cap. Kernel booted; the one-shot `st1008f-linux # ` line was lost to the garbled console (#159).
 - Fix: on a `bootm` wait timeout the stage/limit/elapsed/tail are logged, one Enter is sent, a prompt within 3 s (re-printed at once; 3 s names a dead console) continues the flow with a WARN. No prompt: rc 11.
 - Plain kernel `--mgmt`: after ping, `ssh root@BENCH_IP true` (2 x ConnectTimeout 2 s); fail = rc 13. The address is still set over the console (`port-up`), so the console cannot be skipped.
-- Host check: `python3 scripts/test_ramload_rc.py`. Hardware check pending: `./dev.py ramload uboot-mainline --stock-clocks --then mainline-kernel --cage 1 --mgmt --pre <turbo>` x N, count `WARN ... missed on the console`.
+- Host check: `python3 scripts/test_ramload_rc.py`. Hardware check: `scripts/ramload_loop162.py` (results below).
 
 ## SFP watch (`st1008f-sfpwatch`)
 
@@ -108,6 +108,24 @@ cat /sys/kernel/debug/sfp-p1/state   # tx_disable: 0 now
 - Run by hand (one root, stdin protocol): `printf 'PING\ngetnext\n.1.3.6.1.2.1.99\n' | /usr/libexec/st1008f-snmp-pass .1.3.6.1.2.1.99`.
 - Host test: `python3 scripts/test_snmp_pass.py` (mock sysfs/ethtool/bridge, 52 checks). Not run on hardware.
 - Shipping: files ride `openwrt/linkcheck/files`. Registration is off: `python3 scripts/openwrt_snmp.py --pass-helper dry-run|on`, or on the box `st1008f-snmp-pass-config dry-run|on|off|status`. Enable only after the sw2 walk (docs/SNMP-MIB-COMPARE.md).
+
+### Hardware run (#162, sw2, 2026-12-07T13:36-15:10+11:00)
+
+- `python3 scripts/ramload_loop162.py -n 10`: `ramload uboot-mainline --stock-clocks --then mainline-kernel --mgmt --pre <turbo cpu=1325,ddr=662,lx=306,sram=500 + core 608 writes>` (the `retest_options boot --core 608` pre lines), plain `mainline-7.4-rc3-clean.bin` (no rc4 plain image exists), cage 8 (cage 1 has no cable).
+- Result: 11 of 11 boots rc 0 (10 loop + 1 trial), 31-34 s each, 0 `WARN ... missed on the console`; rc 10/11/12/13 not seen, so the Enter nudge was not exercised.
+- Tooling faults found by the run (each fixed, `git log` for the diff):
+
+| Fault | Effect | Fix |
+|---|---|---|
+| default kernel `mainline-7.4-rc4.bin` missing | 10 of 10 rc 1 in 11 s | loop passes `--kernel` |
+| `--cage 1` has no cable | TFTP `T T T`, rc 11 | loop passes `--cage 8` |
+| board left in a U-Boot TFTP retry loop | next ramload sees no prompt, goes to the (offline) relay | `restart_board` sends Ctrl-C first |
+| host connected route lost after a NIC carrier loss | TFTP replies leave by another NIC | `ensure_server_ip` re-adds the address |
+| `rtk linkcheck` 21 s with 5 live cages | 14 s cap expired, rc 11 | `linkcheck.py` cap 27 s |
+| OpenWrt-ours images unpack to 32.96 MiB | `Image too large: increase CONFIG_SYS_BOOTM_LEN` | defconfig 0x3000000; side build `uboot-mainline-big.bin`, `ST1008F_UBOOT_BIN` selects it |
+
+- Selftest `sfp` (limit 0.4 s x cages + 2 s = 5 s on 8 cages). The flash image of 2026-12-05 still has `L_SFP=2` (`sfp FAIL timeout after 2 s` at its boot selftest). The repo script run on the same box: PASS 1340 ms total, per cage lan1..lan8 50 / 40 / 80 / 420 / 90 / 110 / 90 / 80 ms (lan4 = FS SFP-10G-T). RAM image `openwrt-ours-zcdef` (limit 5 s), boot-time run at uptime 28 s: PASS 4160 ms, lan1 2230 ms (GLC-T), other cages 100-220 ms.
+- A Linux `reboot` left the host NIC (Selwyn enp8s0) without link in 2 of 7 flash reboots while sw2 showed lan8 up with `tx_disable 0`; `ip link set lan8 down; up` on the console restored it.
 
 ## Recover
 
