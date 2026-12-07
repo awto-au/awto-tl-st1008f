@@ -97,6 +97,30 @@ Not part of the A/B/C comparison: different generator, different path, no NAT. S
 - 10G `-R` retransmits (6311-7559 per 3 runs) are loss in the Selwyn-to-woomera direction (sender: Selwyn's ConnectX-3); not investigated, not attributed to sw2 or woomera. 10G UDP forward is sender-bound on one woomera core.
 - Not measured: 1G TCP -P2 -R, -P4, -P4 -R (woomera panicked at 13:29:25, awto-unvr#394; resumes after woomera's disk erase, about 01:35 on 2026-12-08).
 
+### Follow-up: where the 10G `-R` retransmits come from (#199, 2026-12-07 16:28-16:33 +10:00)
+
+- Tool: `scripts/retr_capture.py --var <name> --run` (counters of woomera, Selwyn, sw2 lan6/lan8 before/after every run; raw `tmp/logs/retr_capture-*.json`).
+- Conditions: same path and pinning as above, iperf3 -P2 -R, 15 s (omit 2 s) x 3, private server on Selwyn :5712. Selwyn mlx4_en (16 TX / 16 RX queues, TSO/GSO/GRO on, mq + fq_codel, pause RX/TX on), woomera al_eth_10g (4+4 queues, rings 1024, pause on), sw2 7.4-rc4 running image untouched.
+- Baseline (3 runs): 9359-9393 Mbit/s, retransmits 1303 / 2588 / 651 (all on Selwyn, the sender).
+- Not lost on the wire:
+  - run 2: Selwyn `tx_packets_phy` 13799258, woomera `ec_rxf_in_rx_pkt` 13799867 (woomera received more than was sent; the surplus is other hosts' broadcast/multicast).
+  - woomera MAC-level drops 0-5 per run (`ec_rfw_in_mac_drop`), against 651-2588 retransmits.
+  - sw2 lan6/lan8: `ifOutDiscards` 0, `DropEvents` 0, `dot1dTpPortInDiscards` 0 on both ports. lan6 `rx_MacDiscards` 0-360 per run, on woomera's ACK direction (woomera to switch), not data.
+  - Selwyn qdisc drops 0 (requeues 1688-7404 per run).
+- Reordering signs: receiver `TCPOFOQueue` 608-780 per run; Selwyn `TCPSACKReorder` 506-577, `TCPSpuriousRtxHostQueues` 146-446, `TCPFastRetrans` ~ `TcpRetransSegs`, DSACK received 80-171.
+- Selwyn spreads one flow over many TX queues: per-run packet counts show `tx0`..`tx15` all in use with no stable queue per stream (iperf3 migrates between CPUs, XPS follows the CPU). Packets of one flow leave through different hardware queues and arrive out of order; the sender reads it as loss.
+- One variable changed: `ethtool -L enp8s0 tx 1` on Selwyn (restored to `tx 16`):
+
+| Setting | Mbit/s | Retransmits (3 runs) |
+|---|---:|---:|
+| baseline, TX queues 16 | 9359-9393 | 4542 |
+| TX queues 1 | 9349-9383 | 3 |
+
+- Not tried: TSO off, fq pacing, pause off, woomera RX queues/rings, sw2 pause (counters excluded them as the loss point; not needed to explain it).
+- Not checked: a second baseline run (run 1 gave 4003 retransmits, 9182 Mbit/s) was cut short when woomera dropped off the network (both NICs, no ping) at about 16:33, probably awto-unvr#394 again. Single baseline set, single tx1 set. 1 TX queue also removes TX parallelism; a per-flow fix that keeps 16 queues (pin the sending thread, or XPS map) is not tested.
+- A direct Selwyn-woomera cable: none known; nothing recabled.
+- Restored after the runs: Selwyn TX queues 16 (verified by `ethtool -l`), pause, TSO, qdisc unchanged throughout; woomera and sw2 settings never changed.
+
 ## Separate set: openwrt-ours-zcdef, boot defaults as shipped (#158 slice 1, sw2, 2026-12-07)
 
 Not part of the A/B/C comparison and not gated CONTROLLED: one stack (B image `openwrt-ours-zcdef`, 7.4-rc4, kernel with 300-54 and the boot defaults of [NAT.md](NAT.md#defaults)), no A/C snapshots, no `stack_compare` result file.
