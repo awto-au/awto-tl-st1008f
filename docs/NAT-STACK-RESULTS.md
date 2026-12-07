@@ -108,7 +108,7 @@ Not part of the A/B/C comparison: different generator, different path, no NAT. S
   - sw2 lan6/lan8: `ifOutDiscards` 0, `DropEvents` 0, `dot1dTpPortInDiscards` 0 on both ports. lan6 `rx_MacDiscards` 0-360 per run, on woomera's ACK direction (woomera to switch), not data.
   - Selwyn qdisc drops 0 (requeues 1688-7404 per run).
 - Reordering signs: receiver `TCPOFOQueue` 608-780 per run; Selwyn `TCPSACKReorder` 506-577, `TCPSpuriousRtxHostQueues` 146-446, `TCPFastRetrans` ~ `TcpRetransSegs`, DSACK received 80-171.
-- Selwyn spreads one flow over many TX queues: per-run packet counts show `tx0`..`tx15` all in use with no stable queue per stream (iperf3 migrates between CPUs, XPS follows the CPU). Packets of one flow leave through different hardware queues and arrive out of order; the sender reads it as loss.
+- Selwyn spreads one flow over many TX queues (measured, see "One flow, per-queue" below). Packets of one flow leave through different hardware queues and arrive out of order; the sender reads it as loss.
 - One variable changed: `ethtool -L enp8s0 tx 1` on Selwyn (restored to `tx 16`):
 
 | Setting | Mbit/s | Retransmits (3 runs) |
@@ -120,6 +120,24 @@ Not part of the A/B/C comparison: different generator, different path, no NAT. S
 - Not checked: a second baseline run (run 1 gave 4003 retransmits, 9182 Mbit/s) was cut short when woomera dropped off the network (both NICs, no ping) at about 16:33, probably awto-unvr#394 again. Single baseline set, single tx1 set. 1 TX queue also removes TX parallelism; a per-flow fix that keeps 16 queues (pin the sending thread, or XPS map) is not tested.
 - A direct Selwyn-woomera cable: none known; nothing recabled.
 - Restored after the runs: Selwyn TX queues 16 (verified by `ethtool -l`), pause, TSO, qdisc unchanged throughout; woomera and sw2 settings never changed.
+
+#### One flow, per-queue (#199, 2026-12-07 16:49-16:52 +10:00)
+
+- Tool: `scripts/retr_queues.py --run [--pin CPU]`: iperf3 -P1 -R 15 s (omit 2 s) woomera <- Selwyn, `ethtool -S` tx<N>_packets every 0.25 s plus busiest iperf3 thread CPU. No setting changed (`--pin` = `taskset` on the iperf3 process only). Raw `tmp/logs/retr_queues-*.json`.
+- Selwyn: kernel 7.3.6-300.fc45 (source read at tag v7.3), mlx4_en 16 TX / 16 RX, `mq` + fq_codel, `net.core.txq_reselection_ms` 1000, `tcp_limit_output_bytes` 4194304, irqbalance active.
+
+| Run | Mbit/s | Retransmits | TX queues >1 % of packets | Queue changes |
+|---|---:|---:|---:|---:|
+| unpinned #1 | 9396 | 945 | 6 | 6 |
+| unpinned #2 | 9393 | 4086 | 8 | 12 |
+| iperf3 pinned to CPU 4 | 9394 | 1930 | 5 | 13 |
+
+- One flow used 5-8 queues (13-15 non-zero) in a single run: the "spread over queues" inference holds.
+- Dwell time on one queue is 1.0 s (4 samples) in nearly every stretch: matches `net.core.txq_reselection_ms` = 1000, not iperf3 CPU migration. Pinning iperf3 to one CPU left the queue changes and the retransmits (other TX contexts: ACK softirq on the RX IRQ's CPU, TSQ/completion softirq).
+- Mechanism (`net/core/dev.c` `netdev_pick_tx`, v7.3): `sk_tx_queue_get()` returns -1 once `sk_tx_queue_mapping_jiffies` is older than `txq_reselection_ms`; the flow is then re-picked by XPS from `skb->sender_cpu`, without the `ooo_okay` check. Added by net: allow busy connected flows to switch tx queues (Eric Dumazet, 2025-10-13); its documentation says switching "can introduce reorders".
+- mlx4_en: `mlx4_en_select_queue()` is `netdev_pick_tx()` (num_tc 0: `% num_tx_rings_p_up`); `mlx4_en_activate_tx_ring()` installs XPS cpu i -> queue i (`/sys/class/net/enp8s0/queues/tx-*/xps_cpus` = one CPU each, read). The driver has no own hashing; the behaviour is core policy plus the driver's default XPS map.
+- IRQ affinity is not the XPS map: irqbalance keeps moving the `mlx4-N` IRQs (effective CPUs differed before/after every run, many on CPUs 1, 2, 9, 11), so TX completion and ACK processing do not run on the CPU whose queue XPS picked.
+- Not verified: that `txq_reselection_ms=0` removes the retransmits (a sysctl change, not made); that the queue changes cause the reordering rather than coincide with it (needs the sysctl or no-XPS A/B); 1-queue result (4542 -> 3) already supports it. Draft drivers-side alternative (no default XPS map): `tmp/mlx4_en-fix/0001-net-mlx4_en-no-default-XPS-map.diff`, compiles against the 7.3.6 headers (`tmp/logs/mlx4_en_build.log`), not loaded, not run.
 
 ## Separate set: openwrt-ours-zcdef, boot defaults as shipped (#158 slice 1, sw2, 2026-12-07)
 
