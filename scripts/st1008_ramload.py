@@ -75,6 +75,7 @@ IMAGES = {
     "openwrt-ours-l3fix2": ("openwrt-ours-l3fix2-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # same, with st1008f-stx (#163)
     "openwrt-ours-l3fix3": ("openwrt-ours-l3fix3-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # l3fix2 + 0.0.0.0/8 trap row (#195)
     "openwrt-ours-zcdef": ("openwrt-ours-zcdef-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # l3fix3 + tx_by_cpu reclaim fix + zc/offload boot defaults (#158)
+    "openwrt-ours-rc6": ("openwrt-ours-bump35f-rc6-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # OpenWrt pin 35f268a4d4 + kernel v7.4-rc6, no ustp (#204); unpacks 32.96 MiB: needs ST1008F_UBOOT_BIN=uboot-mainline-big.bin
     "openwrt-ours-glct": ("openwrt-ours-glct-rc6-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6 series + parked 300-57 (GLC-T 1000BASE-X, #188)
     "openwrt-7.4-sw": ("openwrt-7.4-sw-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # 7.4 without the 300-17 fixes? (#59)
     "openwrt-ours-clean": ("openwrt-ours-clean-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # l3fix2 tree, no PERF/PROFILING/DYNAMIC_DEBUG (NAT-STACK-TESTS.md)
@@ -478,7 +479,7 @@ def set_mgmt_ip(con: Console, ip: str) -> None:
     con.run("uci commit network", OW_PROMPT, 2, "uci commit lan", checked=True)  # RAM overlay: ms
     con.run(f"ip addr replace {ip}/24 dev switch.1", OW_PROMPT, 1, f"mgmt {ip}", checked=True)
     # OpenWrt's dropbear is bound to the old lan address (refuses on the bench IP): restart it open, blank root
-    con.run("/etc/init.d/dropbear stop && dropbear -R -B && echo DROPBEAR_OK",
+    con.run("/etc/init.d/dropbear stop; dropbear -R -B; echo DROPBEAR_OK",  # < 80 cols with the prompt: wrapped echo failed the line-echo check (#204)
             r"\r?\nDROPBEAR_OK\r?\n" + OW_PROMPT, 60, "dropbear up")  # -R keygen is slow on debug kernels
     (ROOT / "tmp/nat_bench.ssh").unlink(missing_ok=True)  # stale ssh mux from the previous boot hangs scripts 20 s
     # STP forwards ~4 s after it is on (forward_delay 2 s); unreachable replies return at once, so pace with -i 1:
@@ -608,7 +609,7 @@ def main() -> int:
                     help="uboot-mainline: keep stock CPU 800 MHz + SPI 25.5 MHz (default: 1 GHz + SPI 122.5 MHz)")
     ap.add_argument("--spi", metavar="D:CODE",
                     help="with --then: SPI before bootm, SFCR D (0 = /2) and NOR code e220[16:13] (6 = stock)")
-    ap.add_argument("--then", choices=["openwrt", "openwrt-ours", "openwrt-ours-6.18", "openwrt-ours-6.18-debug", "openwrt-ours-l3fix", "openwrt-ours-l3fix2", "openwrt-ours-l3fix3", "openwrt-ours-zcdef", "openwrt-ours-glct", "openwrt-ours-clean", "openwrt-7.4-sw", "openwrt-upstream", "openwrt-upstream-snapshot", "mainline-kernel"],
+    ap.add_argument("--then", choices=["openwrt", "openwrt-ours", "openwrt-ours-6.18", "openwrt-ours-6.18-debug", "openwrt-ours-l3fix", "openwrt-ours-l3fix2", "openwrt-ours-l3fix3", "openwrt-ours-zcdef", "openwrt-ours-glct", "openwrt-ours-rc6", "openwrt-ours-clean", "openwrt-7.4-sw", "openwrt-upstream", "openwrt-upstream-snapshot", "mainline-kernel"],
                     help="uboot-mainline: also TFTP that image (std magic) to 0x84f00000, bootm it from ours "
                          "(after `clocks fast`)")
     ap.add_argument("--linux-console-baud", type=int,

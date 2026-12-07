@@ -292,3 +292,22 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 - `--tag=-bump35f-rc6`: rc 0 (576 s, incl. toolchain reuse) -> `tmp/tftp/openwrt-ours-bump35f-rc6-initramfs.bin` 10,570,694 B (+ `-std`), `tmp/openwrt-ours-bump35f-rc6-sysupgrade.bin`.
 - `--flash --tag=-bump35f-rc6-flash`: rc 0 (537 s) -> `tmp/tftp/openwrt-7.4-bump35f-rc6-flash-initramfs.bin` 10,577,990 B, `tmp/openwrt-7.4-bump35f-rc6-flash-sysupgrade.bin` 11,272,880 B (not flashed).
 - The rc4 images (`-bump35f`) stay in `tmp/tftp`.
+
+### sw2 session 2026-12-07 (#204; RAM boot of rc6, then flash)
+
+- Unpacked kernel (LZMA header, `bootm` limit 32 MiB): flash sysupgrade kernel 11.53 MiB (rootfs separate squashfs), RAM initramfs rc6 32.96 MiB (> shipped 32 MiB limit: RAM boots need `ST1008F_UBOOT_BIN=uboot-mainline-big.bin`, #202). The flashed image boots through the shipped chain.
+- RAM boot: `ST1008F_UBOOT_BIN=uboot-mainline-big.bin ./dev.py ramload uboot-mainline --then openwrt-ours-rc6 --cage 8 --pre "turbo cpu=1325,ddr=662,lx=306,sram=500,swcore=608"` (new ramload key `openwrt-ours-rc6`). Raw `mw.l 0xbb00e220` as a separate `--pre` drops the U-Boot console to 76800 baud (host `switch_console.py baud 76800`); use `swcore=608`.
+- Passed on rc6 RAM (CPU 1325 / DDR 662 / LX 306 / SRAM 500 / core 608):
+  - `uname` 7.4-rc6, 2 CPUs, no `could not sync clock`; SerDes 2-9 configure (1000base-x/sgmii/10gbase-r), lan5-8 10G up, lan2-4 1G, lan1 no module link (as baseline).
+  - `./dev.py selftest`: PASS (22 s, `tmp/logs/rc6-selftest.log`).
+  - Cage 1 EEPROM read at boot (sfp-p1 GLC-T MTC106630); DOM on lan5 reads; `st1008f-sfpwatch once dry-run` silent; EEE: `ethtool --show-eee` "Not supported" on lan2-5/8.
+  - STP: kernel STP on, forward_delay 2 s, no `ustpd`; lan2 and lan7 blocking.
+  - Unknown unicast: `scripts/uuc_check.py` 500 frames, sw2 eth0 rx +26 vs idle window +30: PASS.
+  - L3: `l3_offload_ab.py --only v4-onlink -n 1 --secs 5`: checks a-f, i, j, k PASS (g, h not run); on-link TCP -P4 9233 / 9237 Mbit/s offload vs 110 / 112 base.
+  - NAT, `scripts/zc_cell.py` (15 s, one run per cell, Selwyn generator via lan8): rc6 nat-ft -P4 fwd/rev 500 / 491, zc forward 1754 / 1771 Mbit/s. Same procedure on `openwrt-ours-zcdef` (rc4, same settings): nat-ft 428 / 472, zc 1762 / 1780. No regression.
+- Not a regression, found on the way: `c158_soak.py` alone does not engage zc (static rule pair missing, `zc_flows` 0): nat-ft 457-470 Mbit/s on both images. fw4 `flags offload` fails with EBUSY for a flowtable with more than one lan device (driver `flow_block_cb_setup_simple`, one cb ident), fw4 falls back to software on both images.
+- `check-log` after ramload: only console banner/motd lines and the `bootm` echo (also on zcdef); `=== WARNING! ===` motd line counts as ERROR when ramload ends with the mgmt ping wait (both images).
+- Flash: `openwrt-sysupgrade-ssh` from the flash-booted unit (slot b, r38513) -> slot a r38814-35f268a4d4, config kept, backup `private/sysupgrade-backup/192.168.25.56-20261207-190223.tar.gz`, `st1008f-slot` booted a / `good a`, boot selftest PASS (38 s), STP on, `cabling_matrix --scan --stp` equal to the earlier baseline (lan2 blocking toward house-switch port 6, lan7 blocking; GLC-T MTC106627 still in lan2).
+- Flashed boot `check-log`: ERROR x7 `received packet on lan5 with own address as source` (the #203 finding, unchanged) + UNKNOWN `zc miss` hexdump lines and `config restore -`: not clean, needs allowlist review.
+- lan8 bounce on the console: Selwyn enp8s0 carrier stays up, ping/ssh via 192.168.25.56 fine. enp8s0 had no carrier after two RAM boots (reset by `ip link set lan8 down; up`, #203).
+- Not verified: M1/M3 mode switch + module hotplug after idle-SerDes power-down, #171 rx-cal watch, #149/#160 retest, GRO diagnostics (300-45) under load, 6.18 step-1 build, g/h L3 checks, sw1 untouched.
