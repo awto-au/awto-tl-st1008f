@@ -527,6 +527,7 @@ rtl83xx-switch 1b000000\.ethernet-switch: lower interface lan1 not found  # l3.c
 rtl83xx-switch 1b000000\.ethernet-switch: fib_add\(\) failed  # follows 'lower interface not found'; known #124 (300-29/300-31 remove it)
 jffs2: notice: \(\d+\) jffs2_build_xattr_subsystem: complete building xattr subsystem, .*  # JFFS2 overlay mount
 mount_root: switching to jffs2 overlay|overlayfs: upper fs does not support tmpfile\.|urandom-seed: Seeding with /etc/urandom\.seed  # OpenWrt preinit
+\s*(- )?config restore -  # base-files 80_mount_root: /sysupgrade.tgz present = first boot after a keep-config sysupgrade; expected, reviewed benign #204
 pktgen: Packet Generator for packet performance testing\. Version: 2\.75  # kmod-pktgen (nat-bench)
 rtl83xx-switch 1b000000\.ethernet-switch lan[1-8]: (entered|left) (promiscuous|allmulticast) mode  # bridge membership
 rtl83xx-switch 1b000000\.ethernet-switch lan[1-8]: PHY \[smbus:sfp-p[1-8]:\d+\] driver \[(Marvell 88E1111|Aquantia AQR113C)\] \(irq=POLL\)  # SFP copper module PHY
