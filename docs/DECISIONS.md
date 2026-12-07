@@ -4,7 +4,7 @@ Index of owner decisions, newest first. One line each: date (AEDT), decision, li
 
 ## 2026-11-17
 
-- **All NAT testing against selwyn** (owner 2026-11-17): the load generator is selwyn's 10G NIC (netns `natlan`/`natwan`), not the TrueNAS app; `NAT_GENERATOR=truenas` keeps the old path. selwyn is shared, so each result row records its load (#165). [NAT-OPS.md](NAT-OPS.md).
+- **All NAT testing against selwyn** (owner 2026-11-17): the load generator is selwyn's 10G NIC (netns `natlan`/`natwan`), not the TrueNAS app; the TrueNAS path was removed 2026-12-07 (TrueNAS decommissioned). selwyn is shared, so each result row records its load (#165). [NAT-OPS.md](NAT-OPS.md).
 
 ## 2026-11-07
 

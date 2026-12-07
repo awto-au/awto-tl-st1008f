@@ -40,7 +40,7 @@ Addresses, MACs and relay: registry boxes `st1008f-1`, `st1008f-2` (`awto-termin
 
 ## Hazards
 - **Cage loop:** two cages to same switch, both lasers on = broadcast storm. Light one cage only (`rtk i2c write 8 1 0xfe`); unplug other fibres before `bootm` OpenWrt.
-  - **Real incident 2026-10-10:** house LAN intermittently down from 15:16+11:00, SG2008P Gi1/0/6 `OSW_DET_LOOP`+`OSW_PB` ~20x over 20 h, dropping TrueNAS/HASS/OC200/selwyn each time. First alert 9 min after the 1000 MHz overclock commit; flash held OpenWrt 25.12.4 so every reboot re-bridged. awto-terminal#56. Flash OpenWrt has bridge STP saved, verified loop-safe at boot + steady state (#43); the 20 h traces to a RAM-loaded OpenWrt without STP.
+  - **Real incident 2026-10-10:** house LAN intermittently down from 15:16+11:00, SG2008P Gi1/0/6 `OSW_DET_LOOP`+`OSW_PB` ~20x over 20 h, dropping TrueNAS (since decommissioned)/HASS/OC200/selwyn each time. First alert 9 min after the 1000 MHz overclock commit; flash held OpenWrt 25.12.4 so every reboot re-bridged. awto-terminal#56. Flash OpenWrt has bridge STP saved, verified loop-safe at boot + steady state (#43); the 20 h traces to a RAM-loaded OpenWrt without STP.
 - **Bench-position cage loops (owner 2026-10-13, #110):** 3↔4 (DAC) and 7↔8 (fibre); `st1008f-linkcheck` keeps looped cages out of the bridge at every OpenWrt boot, STP is the second layer (docs/MAINLINE-NET-OPS.md).
 - Cages 3↔7 not cabled (owner 2026-10-11) (superseded at the bench by loops above). Re-cabling with GLC-T modules (ignore TX-disable) = in-switch loop under OpenWrt; needs bridge STP (#19).
 - Bridge STP stays on (fibre cage loops), forward_delay 2 s: ports forward ~4 s after STP on, not 16 s.

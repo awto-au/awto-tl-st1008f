@@ -1,0 +1,10 @@
+#!/bin/sh
+# Zero-copy NAT fast path on at boot (#158, docs/NAT.md#defaults): zc=1 on RX ring 1, routed frames steered there.
+# Off: `uci set system.@system[0].st1008f_zc=0; uci commit system`; live: `echo 0 > .../zc; echo rr > .../rxq`.
+[ "$ACTION" = ifup ] || exit 0
+[ "$(uci -q get system.@system[0].st1008f_zc)" = 0 ] && exit 0
+P=/sys/module/rtl838x_eth/parameters
+Q=/sys/kernel/debug/rteth/rxq
+[ -w $P/zc ] && [ -w $Q ] || exit 0
+mkdir /var/run/st1008f-zc 2>/dev/null || exit 0	# once per boot: a later manual change stays
+echo 'l3_net_route 1' > $Q && echo 1 > $P/zc_ring && echo 1 > $P/zc || logger -p daemon.err -t st1008f-zc "zc defaults not applied"

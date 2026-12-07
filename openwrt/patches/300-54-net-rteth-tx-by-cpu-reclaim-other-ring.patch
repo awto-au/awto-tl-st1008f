@@ -1,0 +1,76 @@
+From: Dan <dan@awto.au>
+Subject: [PATCH] net: rteth: tx_by_cpu: reclaim the other CPU's TX ring when its owner stalls, TX pending counters in rxq (#158)
+
+- Bug: with `tx_by_cpu=1` a poll reclaimed only the TX ring `cpu & 1`. A ring whose CPU runs no NAPI poll (idle VPE,
+  RX of the flow on the other ring, NAPI thread on the other VPE) was never reclaimed: its skbs (local sockets: TCP
+  small queues, sndbuf, BQL stop) waited until the ring filled. Own-ring reclaim is unchanged.
+- Fix: a poll also reclaims the other ring (trylock) when that ring's `clean_count` did not move since this
+  poll's last look, or its queue is stopped. Both polls running = no lock traffic.
+- `rxq` debugfs: `txN_pending` (send - clean) and `foreign_reclaims` per ring.
+---
+--- a/drivers/net/ethernet/realtek/rtl838x_eth.c
++++ b/drivers/net/ethernet/realtek/rtl838x_eth.c
+@@ -862,25 +862,33 @@
+ 
+ /* True while a TX queue is stopped with frames still owned by the hardware: there is no
+  * TX-done interrupt, so the RX NAPI poll keeps polling until they drain.
++ * tx_by_cpu: a poll reclaims its own CPU's ring; the other ring only when its owner made no
++ * progress since this poll's last look or its queue is stopped (owner idle / NAPI on the other VPE).
+  */
+ static bool rteth_reclaim_tx_rings(struct rteth_ctrl *ctrl, int budget)
+ {
++	struct rteth_rx_info *me = &ctrl->rx_info[raw_smp_processor_id() & 1];
+ 	bool pending = false;
+ 
+ 	for (int r = 0; r < RTETH_TX_RINGS; r++) {
+-		struct netdev_queue *txq;
+-
+-		if (READ_ONCE(tx_by_cpu) && r != (raw_smp_processor_id() & 1))
+-			continue;
++		struct netdev_queue *txq = netdev_get_tx_queue(ctrl->dev, r);
++		bool foreign = READ_ONCE(tx_by_cpu) && r != (raw_smp_processor_id() & 1);
++		unsigned int clean = READ_ONCE(ctrl->tx_info[r].clean_count);
+ 
+ 		/* Cached-memory fast path, made stable by the lock below */
+-		if (READ_ONCE(ctrl->tx_info[r].send_count) ==
+-		    READ_ONCE(ctrl->tx_info[r].clean_count))
++		if (READ_ONCE(ctrl->tx_info[r].send_count) == clean)
+ 			continue;
+ 
+-		txq = netdev_get_tx_queue(ctrl->dev, r);
++		if (foreign) {
++			bool stuck = clean == READ_ONCE(me->tx_seen) || netif_xmit_stopped(txq);
+ 
+-		__netif_tx_lock(txq, smp_processor_id());
++			WRITE_ONCE(me->tx_seen, clean);
++			if (!stuck || !__netif_tx_trylock(txq))
++				continue;
++			me->tx_foreign++;
++		} else {
++			__netif_tx_lock(txq, smp_processor_id());
++		}
+ 		rteth_reclaim_tx_ring(ctrl, r, budget);
+ 		pending |= netif_xmit_stopped(txq) &&
+ 			   ctrl->tx_info[r].send_count != ctrl->tx_info[r].clean_count;
+@@ -2180,6 +2188,10 @@
+ 
+ 	for (int r = 0; r < RTETH_RX_RINGS; r++)
+ 		seq_printf(m, "ring%d_frames %lu\n", r, READ_ONCE(ctrl->rx_info[r].pkts));
++	for (int r = 0; r < RTETH_TX_RINGS; r++)
++		seq_printf(m, "tx%d_pending %u foreign_reclaims %lu\n", r,
++			   READ_ONCE(ctrl->tx_info[r].send_count) - READ_ONCE(ctrl->tx_info[r].clean_count),
++			   READ_ONCE(ctrl->rx_info[r].tx_foreign));
+ 	{
+ 		unsigned long t[4] = {};
+ 
+--- a/drivers/net/ethernet/realtek/rtl838x_eth.h
++++ b/drivers/net/ethernet/realtek/rtl838x_eth.h
+@@ -278,6 +278,8 @@
+ 	unsigned long		diag_polls[2], diag_zero_budget;
+ #endif
+ 	unsigned long		pkts; /* frames received on this ring (debugfs rxq) */
++	unsigned int		tx_seen;    /* other TX ring's clean_count at this poll's last look (tx_by_cpu) */
++	unsigned long		tx_foreign; /* reclaims of the other CPU's TX ring (tx_by_cpu) */
+ 	unsigned long		zc_fwd, zc_miss, zc_busy, zc_hw; /* in-place forward, written by this ring's NAPI only (#146) */
+ 	unsigned long		qid[32]; /* frames per CPU tag queue id, rx_qid_stats=1 (#146) */
+ 	struct page_pool	*pool;

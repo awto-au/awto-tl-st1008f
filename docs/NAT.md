@@ -50,6 +50,24 @@
 - ASIC-routed traffic bypasses nftables (#66): `300-37` offloads tc flower `tcp_flags`, a stateless SYN drop on lan1 ingress works.
 - Big-endian flowtable issue: `nf_flow_table_offload.c` builds the 16-bit Ethernet address pieces from host-order constants, byte-correct on little-endian only. The driver decodes the four Ethernet entries by numeric value for both byte orders. Candidate upstream report (#85).
 
+## Defaults
+- Image defaults for the NAT path (#158, was #145). Each row names the file that sets it.
+
+| Setting | Default | Where | Evidence |
+|---|---|---|---|
+| fraglist GRO (`rx-gro-list`) eth0 + lan* | on | hotplug `50-st1008f-gro` (`build_openwrt.py`) | stack path -29 to -41 % off |
+| packet steering (eth0 `rps_cpus`) | 0 | `uci-defaults/91_st1008f_steering` | 12-16 % (#161) |
+| fw4 `flow_offloading`, `flow_offloading_hw` | 1, 1 | `uci-defaults/92_st1008f_nat_offload` (only when neither option is set) | software flowtable off -74 %; `flags offload` feeds the zc path |
+| `zc`, `zc_ring`, rxq `l3_net_route` | 1, 1, ring 1 | hotplug `55-st1008f-zc`, once per boot after the first ifup | zc rows of [NAT-STACK-RESULTS.md](NAT-STACK-RESULTS.md) (config of those rows: `stack_compare.py zc_params`) |
+| NIC IRQ affinity | both CPUs | kernel | no effect (matrix 2026-11-23) |
+
+- Left off (tie or loss in [FINDINGS.md](FINDINGS.md)): `tx_by_cpu`, eth0 `noqueue`, threaded NAPI / pinning, RPS, UDP GRO forwarding, ring split (`300-43`), `cpuq_drop_pages` change (driver default 1024 stays), IRQ pin.
+- Controlled rows measured the zc path with the static rule pair; flows fed from the flowtable (`flags offload`) have only single-run history numbers ([history/NAT-HISTORY.md](history/NAT-HISTORY.md#in-place-forward-prototype-no-skb-2026-11-06-300-39-148-140)). A controlled flowtable-fed row (`nat-hw` + zc) is still to be measured (#158).
+- Rollback:
+  - zc off at boot: `uci set system.@system[0].st1008f_zc=0; uci commit system`.
+  - zc off live: `echo 0 > /sys/module/rtl838x_eth/parameters/zc; echo rr > /sys/kernel/debug/rteth/rxq`.
+  - Offload off: `uci set firewall.@defaults[0].flow_offloading_hw=0` (and `flow_offloading=0`), `uci commit firewall`, `/etc/init.d/firewall reload`.
+
 ## Runtime tunables
 | Tunable | Default | Effect |
 |---|---|---|
@@ -58,7 +76,7 @@
 | eth0 `rps_cpus` | 0 (image: uci `network.globals.packet_steering=0`, `91_st1008f_steering`) | netifd default 1 slows `nat-ft` (#161) |
 | eth0 IRQ affinity | default (both CPUs; no pin) | no effect on zc or stack; the pin default was removed |
 | eth0 qdisc | `mq` / `pfifo_fast` (image `fq_codel`) | `noqueue`: faster on the stack at stock clocks, ties on zc |
-| `tx_by_cpu` (rteth) | 0 | stack path with pinned NAPI only (#145) |
+| `tx_by_cpu` (rteth) | 0 | ties at 608 MHz; foreign-ring reclaim fix in `300-54` (#158) |
 | `cpuq_drop_pages` (rteth, read at open) | 1024 | queue-1 ON pages, OFF = ON - 16; 0 keeps the chip value (78) |
 | `zc`, `zc_*` (rteth, runtime) | 0 | in-place fast path and its match / rewrite fields; do not change `zc_ring` under load |
 | `sram_rings` (rteth) | 0 | any non-zero value gives no traffic |
@@ -75,6 +93,7 @@
 - #163: the OpenWrt boot selftest resets the SoC when `st1008f-stx` is missing; `build_openwrt` now fails without the helper.
 - LX 204 and LX 304 under Linux print garbage on the flash console (UART rate mismatch, #159).
 - Writing `MAC_FORCE_MODE_CTRL(28)` speed bits drops the CPU port; restore `0x217` over the console.
+- `tx_by_cpu=1` before `300-54`: the other CPU's TX ring was reclaimed only when full (local-socket skbs and the BQL stop waited); now reclaimed by the other poll when its owner stalls. Check: `tx0_pending`/`tx1_pending`, `foreign_reclaims` in `rteth/rxq`.
 - `300-12` doorbell writes 0 into the other ring's `TX_FETCH`; whether that cancels a pending fetch is undocumented (risk on SMP).
 - Fast path: prototype, no soak; ASIC egress-queue drops show as TCP retransmits at saturation.
 - Receive floods can go dead after 1-3 runs (#156). Tooling flakes at the final profile (#162). Cage loops and fast SPI: see CLAUDE.md hazards.

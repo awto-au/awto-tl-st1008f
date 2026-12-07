@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch the switches' syslog-ng files from TrueNAS (#115) into tmp/syslog/<ip>/.
+"""Fetch the switches' syslog-ng files from TrueNAS (decommissioned 2026-12-07; REMOVED) (#115) into tmp/syslog/<ip>/.
 
 Run with awto-terminal's venv (websocket-client):
   /mnt/2tb/git/awto-terminal/.venv/bin/python scripts/syslog_fetch.py [--ip A.B.C.D]
@@ -31,6 +31,7 @@ def repo_root() -> Path:
 
 
 def main() -> int:
+    raise SystemExit("syslog-fetch removed: TrueNAS decommissioned 2026-12-07; no replacement sink chosen")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--ip", action="append", help="sender IP (default: every dir)")
     ap.add_argument("--host", default="192.168.25.64")

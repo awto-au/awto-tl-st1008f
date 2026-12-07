@@ -228,7 +228,7 @@ def gate(stacks, snapdir, write=True, out_dir=None):
 
 
 # ---- RUN ENGINE (owner released hardware runs 2026-11-08; sw2 only) -----------------------------------------------------
-CTRL = ROOT / "tmp/controlled/truenas-static"
+CTRL = ROOT / "tmp/controlled/truenas-static"  # dir name kept (data on disk); TrueNAS generator, decommissioned 2026-12-07
 ROWS, BOOTS = CTRL / "rows.jsonl", CTRL / "boots.jsonl"
 NB_JSONL = ROOT / "tmp/logs/nat_bench.jsonl"
 CONSOLE = ROOT / "logs/serial/st1008-console.log"

@@ -1,5 +1,7 @@
 # Monitoring: 1 s trends in Netdata on TrueNAS
 
+- **TrueNAS decommissioned 2026-12-07 (replaced by UNVR woomera): Netdata app gone, no replacement sink chosen. `openwrt-metrics` exits with an error. Text below is the retired design.**
+
 Owner 2026-10-14: every lab device polled at 1 s for full trends (temperatures, ports). TrueNAS's own reporting graphs only TrueNAS; the same engine (Netdata) runs as a TrueNAS custom app and graphs other devices.
 
 ## Pieces

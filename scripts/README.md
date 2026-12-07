@@ -134,7 +134,7 @@ End-to-end workflow: [../README.md#workflow](../README.md#workflow).
 - If SSH is unavailable on sw2, `./dev.py console-logs --interrupt` interrupts the foreground console command, captures both buffers through the daemon, and restores kernel console logging. Files are saved under `tmp/switch-logs/console-<ts>/`.
 
 ### openwrt_metrics.py
-- Purpose: install + start `st1008f-metricsd` (1 s SoC/SFP DDM gauges to Netdata statsd on TrueNAS) on a running OpenWrt (docs/MONITORING.md). Any unit.
+- Purpose: install + start `st1008f-metricsd` (1 s SoC/SFP DDM gauges to Netdata statsd on TrueNAS; REMOVED, TrueNAS decommissioned 2026-12-07) on a running OpenWrt (docs/MONITORING.md). Any unit.
 - Run: `./dev.py openwrt-metrics [--ip A.B.C.D]`. Log: `tmp/logs/openwrt_metrics.log`.
 
 ### openwrt_hostname.py
@@ -142,7 +142,7 @@ End-to-end workflow: [../README.md#workflow](../README.md#workflow).
 - Run: `./dev.py openwrt-hostname [--ip A.B.C.D]`. Log: `tmp/logs/openwrt_hostname.log`.
 
 ### openwrt_syslog.py
-- Purpose: point a running OpenWrt's logd at the TrueNAS syslog receiver (uci, persistent) and verify a test line arrives (#115, docs/SYSLOG.md). Any unit (`NET_MANAGE`).
+- Purpose: REMOVED (TrueNAS decommissioned 2026-12-07): pointed a running OpenWrt's logd at the TrueNAS syslog receiver (uci, persistent) and verify a test line arrives (#115, docs/SYSLOG.md). Any unit (`NET_MANAGE`).
 - Run: `./dev.py openwrt-syslog [--ip A.B.C.D]`. Log: `tmp/logs/openwrt_syslog.log`.
 
 ### boot_timeline.py

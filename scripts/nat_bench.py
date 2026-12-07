@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """nat_bench — CPU-path NAT / routing throughput through the ST1008F (docs/NAT.md, docs/NAT-OPS.md).
 
-Topology (one-armed, all over TrueNAS's single 10G link; sw2 lan1 reaches sw1 via the house switch):
-  TrueNAS app netns natlan  enp7s0f0.991  10.99.1.2/24 gw 10.99.1.1  --VLAN 991-->  switch.991 10.99.1.1
-  TrueNAS app netns natwan  enp7s0f0.992  10.99.2.2/24                   <--VLAN 992--  switch.992 10.99.2.1
+Topology (one-armed, all over the generator's single 10G link; sw2 lan1 reaches sw1 via the house switch):
+  generator netns natlan  <10G NIC>.991  10.99.1.2/24 gw 10.99.1.1  --VLAN 991-->  switch.991 10.99.1.1
+  generator netns natwan  <10G NIC>.992  10.99.2.2/24                   <--VLAN 992--  switch.992 10.99.2.1
 - Both test subnets are on-link at the switch -> the ASIC traps every packet to the CPU (l3.c design),
   so each forwarded packet crosses the CPU port twice (RX + TX).
 - Test VLANs are tagged on lan1 only, never bridged to VLAN 1; no DHCP; NAT only out switch.992.
@@ -12,14 +12,14 @@ Topology (one-armed, all over TrueNAS's single 10G link; sw2 lan1 reaches sw1 vi
   mainline 7.3 initramfs (no bridge, no fw4: SVIs are lan1.99x VLAN subifs, ip_forward set here).
 
 Usage (via ./dev.py nat-bench ...):
-  link-check [--secs N]              short TrueNAS-to-host 10G check through sw1 only; sw2 idle
+  link-check [--secs N]              short generator-to-host 10G check through sw1 only; sw2 idle
   generator-check                    refuse if the benchmark namespaces contain active processes
-  setup                              switch SVIs + TrueNAS app netns
+  setup                              switch SVIs + generator netns
   mode nat|nat-ft|nat-hw|route|route-ft|route-hw   nft: masquerade and/or flowtable (-hw = flags offload, 300-39)
   run [--secs N] [-P N] [--reverse] [--udp MBPS --len B]   iperf3 natlan -> natwan + switch CPU stats
   local [--secs N] [-P N] [--reverse] host <-> switch iperf3 (CPU terminates; NIC/stack ceiling)
   pktgen [--count N --size B]       TX-only driver cost (in-kernel pktgen, kmod-pktgen)
-  rxdrop [--secs N --size B]        RX-only driver cost (TrueNAS UDP flood, dropped at lan1 ingress)
+  rxdrop [--secs N --size B]        RX-only driver cost (generator UDP flood, dropped at lan1 ingress)
   v6-setup | v6-run [--onlink] [--dst A]   IPv6 routed through the ASIC (gateway-routed far /64s)
   offload [--onlink 0|1] [--default-v4 0|1] [--default-v6 0|1]   l3.c module parameters (300-17, #59); prints the tables
   dflt-setup                         switch default routes (v4+v6) via natwan + far /128 and /32 on natwan
@@ -46,11 +46,13 @@ JSONL = ROOT / "tmp/logs/nat_bench.jsonl"
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # `python -I ... _flood` drops the script dir from sys.path
 from boards import BENCH_IP, bench_nic  # noqa: E402
 LOCAL_10G_NIC = bench_nic()    # selwyn 10G NIC behind sw1 lan5 (boards.BENCH_NIC_MAC)
-# Generator = selwyn (owner 2026-11-17: all NAT testing against selwyn); NAT_GENERATOR=truenas selects the TrueNAS app
-GENERATOR_LOCAL = os.environ.get("NAT_GENERATOR", "local") != "truenas"
-HOST_NIC = LOCAL_10G_NIC if GENERATOR_LOCAL else "enp7s0f0"   # TrueNAS 10G NIC; port 1 stays unbound
-GENERATOR_IP = "192.168.25.64"  # TrueNAS management interface; not on the measured 10G path
-GENERATOR_10G_IP = "192.168.25.71"
+# Generator = selwyn (owner 2026-11-17). The remote (ssh) paths below are dead code: TrueNAS box removed 2026-12-07.
+if os.environ.get("NAT_GENERATOR", "local") != "local":
+    raise SystemExit("NAT_GENERATOR=truenas removed: TrueNAS decommissioned 2026-12-07 (generator = selwyn)")
+GENERATOR_LOCAL = True
+HOST_NIC = LOCAL_10G_NIC
+GENERATOR_IP = "192.168.25.64"  # unused (remote path); decommissioned
+GENERATOR_10G_IP = "192.168.25.71"  # unused (remote path); decommissioned
 GENERATOR_CONTAINER = "ix-nat-bench-nat-bench-1"
 GEN_DIR = Path(__file__).resolve().parent.parent / "tmp/nat-bench-gen"   # local generator's "/tmp/<file>" helpers
 SW_IP = BENCH_IP               # sw2 bench unit (scripts/boards.py)
@@ -74,7 +76,7 @@ SSH = ["ssh", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/n
 GENERATOR_SSH = ["ssh", "-o", "StrictHostKeyChecking=yes", "-o", "IdentitiesOnly=yes",
                  "-i", str(Path.home() / ".ssh/id_ed25519"), "-o", "BatchMode=yes",
                  "-o", "ConnectTimeout=8", "-o", "ControlMaster=auto",
-                 "-o", f"ControlPath={ROOT}/tmp/nat_bench.truenas.ssh",
+                 "-o", f"ControlPath={ROOT}/tmp/nat_bench.gen.ssh",
                  "-o", "ControlPersist=120", f"root@{GENERATOR_IP}"]
 # ssh command: LAN login + small /proc reads ~0.3 s; a CPU saturated by softirq stretches it to a few s.
 # 20 s = ~1.25x the slowest seen under full load; expiry raises naming the command.
@@ -132,7 +134,7 @@ def gen_path(p: str) -> str:
 
 
 def gen_name() -> str:
-    return "selwyn" if GENERATOR_LOCAL else "TrueNAS"
+    return "selwyn" if GENERATOR_LOCAL else "remote"
 
 
 def host_run(cmd: list[str], check: bool = True, timeout: float = 10) -> subprocess.CompletedProcess:
@@ -171,7 +173,7 @@ def _static_elf(path: Path) -> bool:
     try:
         r = subprocess.run(["readelf", "-l", str(path)], capture_output=True, text=True, timeout=10)
     except FileNotFoundError:
-        raise SystemExit("readelf is required to verify the TrueNAS UDP helper")
+        raise SystemExit("readelf is required to verify the generator UDP helper")
     if r.returncode:
         raise SystemExit(f"cannot inspect ELF program headers for {path}: {r.stderr.strip()}")
     return "Requesting program interpreter:" not in r.stdout
@@ -191,10 +193,10 @@ def ensure_udpblast() -> Path:
                            capture_output=True, text=True, timeout=60)
     except FileNotFoundError:
         tmp.unlink(missing_ok=True)
-        raise SystemExit("musl-gcc is required to build the TrueNAS UDP helper")
+        raise SystemExit("musl-gcc is required to build the generator UDP helper")
     except subprocess.TimeoutExpired:
         tmp.unlink(missing_ok=True)
-        raise SystemExit("musl-gcc timed out building the TrueNAS UDP helper")
+        raise SystemExit("musl-gcc timed out building the generator UDP helper")
     if r.returncode:
         tmp.unlink(missing_ok=True)
         raise SystemExit(f"musl-gcc failed building {binary}: {r.stderr.strip()}")
@@ -210,7 +212,7 @@ def generator_upload(source: Path, destination: str, mode: str = "755") -> None:
     if not source.is_file():
         raise SystemExit(f"generator upload source missing: {source}")
     if destination == "/tmp/udpblast" and not _static_elf(source):
-        raise SystemExit("TrueNAS UDP helper must be statically linked; run ./dev.py nat-bench build-udpblast")
+        raise SystemExit("generator UDP helper must be statically linked; run ./dev.py nat-bench build-udpblast")
     if GENERATOR_LOCAL:
         dst = Path(gen_path(destination))
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -222,14 +224,14 @@ def generator_upload(source: Path, destination: str, mode: str = "755") -> None:
     try:
         r = subprocess.run(GENERATOR_SSH + [remote], input=source.read_bytes(), capture_output=True, timeout=30)
     except subprocess.TimeoutExpired:
-        raise SystemExit(f"TrueNAS generator upload timed out: {source}")
+        raise SystemExit(f"generator generator upload timed out: {source}")
     if r.returncode:
-        raise SystemExit(f"TrueNAS generator upload failed ({r.returncode}): {source}: "
+        raise SystemExit(f"generator generator upload failed ({r.returncode}): {source}: "
                          f"{r.stderr.decode(errors='replace').strip()}")
 
 
 def generator_link_check(secs: int = 3) -> int:
-    """Measure the TrueNAS 10G link across sw1 only; sw2 stays idle. Local generator: NIC speed only."""
+    """Measure the generator 10G link across sw1 only; sw2 stays idle. Local generator: NIC speed only."""
     if GENERATOR_LOCAL:
         eth = subprocess.run(["ethtool", LOCAL_10G_NIC], capture_output=True, text=True, timeout=5).stdout
         speed = next((ln.split(":")[1].strip() for ln in eth.splitlines() if ln.strip().startswith("Speed:")), "?")
@@ -267,7 +269,7 @@ def generator_link_check(secs: int = 3) -> int:
         log(f"GENERATOR 10G LINK CHECK FAIL: {res['error']}")
         return 1
     mbps = res.get("end", {}).get("sum_received", {}).get("bits_per_second", 0) / 1e6
-    log(f"GENERATOR 10G LINK CHECK: TrueNAS {GENERATOR_10G_IP} via sw1 only, sw2 idle; "
+    log(f"GENERATOR 10G LINK CHECK: generator {GENERATOR_10G_IP} via sw1 only, sw2 idle; "
         f"{mbps:.1f} Mbit/s ({secs}s, 4 streams)")
     return 0
 
@@ -279,7 +281,7 @@ def generator_idle() -> bool:
         if ns in present:
             pids = host(["ip", "netns", "pids", ns]).split()
             if pids:
-                log(f"refusing to alter TrueNAS namespace {ns}: active PIDs {', '.join(pids)}")
+                log(f"refusing to alter generator namespace {ns}: active PIDs {', '.join(pids)}")
                 return False
     return True
 
@@ -308,7 +310,7 @@ def setup() -> int:
                  f"ip addr replace {ip}/24 dev {svi(vid)}",
                  f"ip link set {svi(vid)} up"]
     sw(" && ".join(cmds))
-    log(f"setup: TrueNAS app netns {NS_LAN}/{NS_WAN} on {HOST_NIC}.{LAN_VID}/.{WAN_VID}")
+    log(f"setup: generator netns {NS_LAN}/{NS_WAN} on {HOST_NIC}.{LAN_VID}/.{WAN_VID}")
     for ns, vid, ip in ((NS_LAN, LAN_VID, H_LAN), (NS_WAN, WAN_VID, H_WAN)):
         sub = f"{HOST_NIC}.{vid}"
         host(["ip", "netns", "del", ns], check=False)
@@ -318,7 +320,7 @@ def setup() -> int:
         host(["ip", "link", "set", sub, "netns", ns])
         host(["ip", "-n", ns, "addr", "add", f"{ip}/24", "dev", sub])
         host(["ip", "-n", ns, "link", "set", "lo", "up"])
-        # TrueNAS enp7s0f0 runs MTU 9000; switch ports are 1500 (jumbo -> lan1 ParserErrors, silent loss)
+        # generator NIC runs MTU 9000; switch ports are 1500 (jumbo -> lan1 ParserErrors, silent loss)
         # own MAC per test netns: both subifs otherwise share enp7s0's MAC + link-local (v6 ND to natwan failed)
         host(["ip", "-n", ns, "link", "set", sub, "address", f"02:99:00:00:{vid // 100:02d}:{vid % 100:02d}"])
         host(["ip", "-n", ns, "link", "set", sub, "mtu", "1500", "up"])
@@ -392,10 +394,10 @@ def teardown(generator_only: bool = False) -> int:
     if not generator_idle():
         return 2
     if generator_only:
-        log("teardown: TrueNAS app netns only; switch state unchanged")
+        log("teardown: generator netns only; switch state unchanged")
     else:
         stop_local_iperf()
-        log("teardown: nattest table, fw4 reload, SVIs, bridge VLANs, TrueNAS app netns")
+        log("teardown: nattest table, fw4 reload, SVIs, bridge VLANs, generator netns")
         is_mainline = mainline()
         if not is_mainline:
             stop_pktgen()
@@ -421,9 +423,9 @@ def teardown(generator_only: bool = False) -> int:
             links.add(parts[1].split("@", 1)[0])
     remaining = (namespaces & {NS_LAN, NS_WAN}) | (links & {f"{HOST_NIC}.{LAN_VID}", f"{HOST_NIC}.{WAN_VID}"})
     if remaining:
-        log(f"FAIL teardown: TrueNAS benchmark state remains: {', '.join(sorted(remaining))}")
+        log(f"FAIL teardown: generator benchmark state remains: {', '.join(sorted(remaining))}")
         return 1
-    log("teardown: TrueNAS benchmark namespaces and VLAN interfaces removed")
+    log("teardown: generator benchmark namespaces and VLAN interfaces removed")
     return 0
 
 
@@ -497,7 +499,7 @@ def iperf(ns_srv: str, srv_ip: str, ns_cli: str | None, secs: int, streams: int,
         time.sleep(0.5)  # iperf3 -s binds in <50 ms; 0.5 s keeps the client from racing it
         if server.poll() is not None:
             server_output = server.communicate()
-            raise SystemExit(f"TrueNAS iperf3 server exited early: {server_output[1].strip()}")
+            raise SystemExit(f"generator iperf3 server exited early: {server_output[1].strip()}")
         r = host_run(cli, timeout=tmo)
     finally:
         if server_output is None:
@@ -510,9 +512,9 @@ def iperf(ns_srv: str, srv_ip: str, ns_cli: str | None, secs: int, streams: int,
                 except subprocess.TimeoutExpired:
                     server.kill()
                     server.wait()
-                raise SystemExit("TrueNAS iperf3 SSH session did not exit after its server timeout")
+                raise SystemExit("generator iperf3 SSH session did not exit after its server timeout")
     if server.returncode:
-        raise SystemExit(f"TrueNAS iperf3 server failed rc {server.returncode}: {server_output[1].strip()}")
+        raise SystemExit(f"generator iperf3 server failed rc {server.returncode}: {server_output[1].strip()}")
     try:
         return json.loads(r.stdout)
     except json.JSONDecodeError:
@@ -644,7 +646,7 @@ def dflt_setup() -> int:
 
 
 def pktgen(count: int, size: int) -> int:
-    """TX-only cost: in-kernel pktgen on the switch, lan1 -> VLAN 992 -> TrueNAS natwan."""
+    """TX-only cost: in-kernel pktgen on the switch, lan1 -> VLAN 992 -> generator natwan."""
     mac = host(["ip", "netns", "exec", NS_WAN, "cat", f"/sys/class/net/{HOST_NIC}.{WAN_VID}/address"]).strip()
     pg = "/proc/net/pktgen"
     cfg = ([] if mainline() else ["modprobe pktgen"]) + [f"echo rem_device_all > {pg}/kpktgend_0", f"echo add_device {SW_PORT} > {pg}/kpktgend_0"]
@@ -668,7 +670,7 @@ def pktgen(count: int, size: int) -> int:
 
 
 def flood(dst: str, secs: float, size: int) -> int:
-    """TrueNAS-side UDP blaster (runs inside a netns via `_flood`); prints packets sent."""
+    """generator-side UDP blaster (runs inside a netns via `_flood`); prints packets sent."""
     import socket
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     payload = b"x" * size
@@ -785,10 +787,10 @@ def v6_run(secs: int, streams: int, onlink: bool, dst: str | None = None, revers
 def main() -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
-    l = sub.add_parser("link-check", help="short TrueNAS-to-host 10G iperf3 check; sw2 stays idle")
+    l = sub.add_parser("link-check", help="short generator-to-host 10G iperf3 check; sw2 stays idle")
     l.add_argument("--secs", type=int, default=3)
-    sub.add_parser("generator-check", help="check the TrueNAS benchmark namespaces for active processes")
-    sub.add_parser("build-udpblast", help="build the static-musl UDP helper used by the TrueNAS generator")
+    sub.add_parser("generator-check", help="check the generator benchmark namespaces for active processes")
+    sub.add_parser("build-udpblast", help="build the static-musl UDP helper used by the generator generator")
     sub.add_parser("setup")
     m = sub.add_parser("mode")
     m.add_argument("mode", choices=["nat", "nat-ft", "nat-hw", "route", "route-ft", "route-hw"])
@@ -828,7 +830,7 @@ def main() -> int:
     v.add_argument("--reverse", action="store_true")
     sub.add_parser("status")
     t = sub.add_parser("teardown")
-    t.add_argument("--generator-only", action="store_true", help="remove idle TrueNAS benchmark namespaces without touching the switch")
+    t.add_argument("--generator-only", action="store_true", help="remove idle generator benchmark namespaces without touching the switch")
     a = ap.parse_args()
     if a.cmd == "_flood":
         return flood(a.dst, a.secs, a.size)
@@ -838,7 +840,7 @@ def main() -> int:
     if a.cmd == "generator-check":
         idle = generator_idle()
         if idle:
-            log("TrueNAS benchmark namespaces are idle")
+            log("generator benchmark namespaces are idle")
         return 0 if idle else 2
     if a.cmd == "build-udpblast":
         ensure_udpblast()

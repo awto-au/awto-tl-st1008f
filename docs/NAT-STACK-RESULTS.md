@@ -24,7 +24,7 @@ OpenWrt r38178 already supports hardware routing for eligible routes **via a gat
 - **B:** OpenWrt r38178 with this project's switch-driver fixes and performance changes (Linux 7.4-rc1).
 - **C:** a minimal Linux test image with this project's switch-driver changes, but without the full OpenWrt system (Linux 7.4-rc1).
 
-## Detailed measurements (TrueNAS, 2026-11-09)
+## Detailed measurements (TrueNAS, decommissioned 2026-12-07; 2026-11-09)
 
 Plan and comparison checks: [NAT-STACK-TESTS.md](NAT-STACK-TESTS.md).
 

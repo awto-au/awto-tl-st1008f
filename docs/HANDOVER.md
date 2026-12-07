@@ -2,7 +2,7 @@
 
 ## State
 - Nothing running. sw2 state unknown; the next `./dev.py` flow resets it in software.
-- Load generator now runs on TrueNAS (#165): `truenas/nat-bench-app.json` (privileged host-network Alpine app with iperf3/iproute2), VLAN subinterfaces of `enp7s0f0` in netns `natlan`/`natwan`, reached via sw1 lan6 -> lan4 -> sw2. Driven by `nat_bench.py`, `stack_compare.py`, `stack_normalize.py` (sw2-only guard kept).
+- Load generator ran on TrueNAS (decommissioned 2026-12-07; generator now selwyn) (#165): `truenas/nat-bench-app.json` (privileged host-network Alpine app with iperf3/iproute2), VLAN subinterfaces of `enp7s0f0` in netns `natlan`/`natwan`, reached via sw1 lan6 -> lan4 -> sw2. Driven by `nat_bench.py`, `stack_compare.py`, `stack_normalize.py` (sw2-only guard kept).
 - A/B/C results on that generator: [NAT-STACK-RESULTS.md](NAT-STACK-RESULTS.md). Earlier dev-host results are void (owner 2026-11-09); `tmp/controlled/` and `tmp/controlled/149/` (V0-V5) are history only.
 - Watchdog reset at ~94 s (#166): GPIO21 `wdt-gpio` (watchdog1) was only fed by the kernel until `watchdog.open_timeout=92`; procd feeds watchdog0 only. Disabled in the OpenWrt overlay. Validated on RAM-loaded debug images, not yet on flash. Tool: `./dev.py debug-soak`.
 - #167: `BUG: scheduling while atomic` during a procd-triggered reboot; caller unidentified.

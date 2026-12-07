@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""openwrt_metrics — 1 s sensor gauges from a running OpenWrt switch to Netdata on TrueNAS (statsd TCP 8125).
+"""openwrt_metrics — 1 s sensor gauges from a running OpenWrt switch to Netdata on TrueNAS (decommissioned 2026-12-07; REMOVED) (statsd TCP 8125).
 
 - Installs `st1008f-metricsd` (openwrt/linkcheck/files: SoC + per-SFP DDM temp/Vcc/bias/TX/RX
   power from hwmon, load1) + its init script live over SSH, writes /etc/st1008f-metrics.conf
@@ -44,6 +44,7 @@ def ssh(ip: str, cmd: str, data: bytes | None = None) -> str:
 
 
 def main() -> int:
+    raise SystemExit("openwrt-metrics (Netdata statsd sink) removed: TrueNAS decommissioned 2026-12-07; no replacement sink chosen")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--ip", default=BENCH_IP)
     a = ap.parse_args()

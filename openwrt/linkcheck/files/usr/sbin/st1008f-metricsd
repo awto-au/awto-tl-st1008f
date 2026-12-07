@@ -1,5 +1,5 @@
 #!/bin/sh
-# st1008f-metricsd: 1 s sensor gauges to a statsd server over TCP (Netdata on TrueNAS, docs/MONITORING.md).
+# st1008f-metricsd: 1 s sensor gauges to a statsd server over TCP (Netdata on TrueNAS, decommissioned 2026-12-07; docs/MONITORING.md).
 # Every hwmon: SoC zone (cpu_thermal) + per-SFP DDM (temp, Vcc, bias, TX/RX power). Values read with
 # the `read` builtin; the only forks per period are `nc` and `sleep`. Config: /etc/st1008f-metrics.conf.
 HOST=192.168.25.64 PORT=8125 PERIOD=1

@@ -432,7 +432,7 @@ def cmd_storm_test(extra: list[str]) -> int:
     return _script("storm_test.py", extra)
 
 
-@command("Prometheus exporter (temps: hwmon/thermal, ports: ethtool) on a running OpenWrt, lan only, for 1 s Netdata trends; reports scrape cost",
+@command("REMOVED (Netdata sink on TrueNAS decommissioned 2026-12-07): was st1008f-metricsd install",
          args="[--ip A.B.C.D]", kind="hardware")
 def cmd_openwrt_metrics(extra: list[str]) -> int:
     return _script("openwrt_metrics.py", extra)
@@ -475,7 +475,7 @@ def cmd_openwrt_hostname(extra: list[str]) -> int:
     return _script("openwrt_hostname.py", extra)
 
 
-@command("send a running OpenWrt's log to the TrueNAS syslog receiver (uci log_ip, persistent) + verify a test line arrived (#115)",
+@command("REMOVED (TrueNAS syslog receiver decommissioned 2026-12-07): was uci log_ip + verify (#115)",
          args="[--ip A.B.C.D]", kind="hardware")
 def cmd_openwrt_syslog(extra: list[str]) -> int:
     return _script("openwrt_syslog.py", extra)

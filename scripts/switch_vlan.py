@@ -9,7 +9,7 @@
 - `remove VIDS --ports P,Q`: the reverse.
 - `reload`: `ubus call network reload` (ports drop seconds) so netifd holds the saved VLANs; one-off (#96).
 - Mgmt ping after each step; lost -> runtime revert of this call, exit 1. VLAN 1 never touched.
-- Owner approval for sw1: 991/992 on lan4 + lan5 (#96); lan6 added for the TrueNAS generator (2026-11-09). Log: tmp/logs/switch_vlan.log
+- Owner approval for sw1: 991/992 on lan4 + lan5 (#96); lan6 added for the TrueNAS generator (2026-11-09; decommissioned 2026-12-07). Log: tmp/logs/switch_vlan.log
 """
 
 import argparse

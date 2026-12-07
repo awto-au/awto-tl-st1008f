@@ -36,8 +36,8 @@
 - [MAINLINE-PORT.md](MAINLINE-PORT.md) — Linux 7.3 port of the OpenWrt RTL930x drivers (#16). Ops: [MAINLINE-NET-OPS.md](MAINLINE-NET-OPS.md).
 - [OPENWRT-BUILD.md](OPENWRT-BUILD.md) — local OpenWrt build (#73). Ops: [OPENWRT-BUILD-OPS.md](OPENWRT-BUILD-OPS.md).
 - [STORM-PROTECTION.md](STORM-PROTECTION.md) — storm control + loop detection in the switch hardware, U-Boot and Linux defaults (#111). Ops: [STORM-PROTECTION-OPS.md](STORM-PROTECTION-OPS.md).
-- [MONITORING.md](MONITORING.md) — 1 s trends in Netdata on TrueNAS: SNMP + switch sensor daemon, costs (#115).
-- [SYSLOG.md](SYSLOG.md) — remote syslog to TrueNAS: receiver app, file layout, `openwrt-syslog` flow (#115).
+- [MONITORING.md](MONITORING.md) — 1 s trends in Netdata on TrueNAS (decommissioned 2026-12-07): SNMP + switch sensor daemon, costs (#115).
+- [SYSLOG.md](SYSLOG.md) — remote syslog to TrueNAS (decommissioned 2026-12-07): receiver app, file layout, `openwrt-syslog` flow (#115).
 - [CANARY.md](CANARY.md) — `./dev.py canary`: regression run on sw2 (flash image + plain kernel), baseline, what each check protects, what is not covered.
 - [PORT-LEDS.md](PORT-LEDS.md) — port LED capability, speed-to-LED map and per-cage status policy under Linux (#120).
 - [SELFTEST.md](SELFTEST.md) — boot self-test `st1008f-selftest` under Linux: memory, CPU, SRAM, clocks, registers, mode switch, ASIC, flash (#108).

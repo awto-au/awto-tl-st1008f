@@ -2,7 +2,7 @@
 
 One page of conclusions. Facts per topic: [NAT.md](NAT.md), [CPU-PORT.md](CPU-PORT.md), [FASTEST-SETTINGS.md](FASTEST-SETTINGS.md), [CLOCKS.md](CLOCKS.md). Old experiments (kept unchanged, not comparable): [history/README.md](history/README.md).
 
-- Raw numbers here come only from the controlled set: [NAT-STACK-RESULTS.md](NAT-STACK-RESULTS.md) (TrueNAS generator, 2026-11-09; plan [NAT-STACK-TESTS.md](NAT-STACK-TESTS.md)).
+- Raw numbers here come only from the controlled set: [NAT-STACK-RESULTS.md](NAT-STACK-RESULTS.md) (TrueNAS generator, decommissioned 2026-12-07; 2026-11-09; plan [NAT-STACK-TESTS.md](NAT-STACK-TESTS.md)).
 - Anything else is history: generators, clocks, uptimes and kernels differ per row, so rows cannot be compared (owner 2026-11-08).
 
 ## Verdict
@@ -69,7 +69,7 @@ Controlled table (TCP, 4 connections, LAN to WAN, mean of 3 x 15 s, Mbit/s; B an
 - 2026-11-07: temperature is logged only, no abort threshold.
 - 2026-11-08: comparisons come only from controlled runs; old results are history, kept in `docs/history/`.
 - 2026-10-12: no netfilter guard on L3 offload; `l3_default_v4/v6` and `l3_onlink` stay operator opt-in.
-- 2026-11-17: NAT load generator is selwyn's 10G NIC (`NAT_GENERATOR=truenas` keeps the TrueNAS path).
+- 2026-11-17: NAT load generator is selwyn's 10G NIC (TrueNAS path removed 2026-12-07).
 - 2026-11-27: bench / lab roles by `boards.BENCH_UNIT`; hardware flows target the bench unit only.
 
 ## Open items (NAT / clock related, `gh issue list --state open`, 2026-11-27)

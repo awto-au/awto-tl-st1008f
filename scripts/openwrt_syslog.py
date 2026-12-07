@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""openwrt_syslog — send a running OpenWrt's log to the TrueNAS syslog receiver over SSH (#115).
+"""openwrt_syslog — send a running OpenWrt's log to the TrueNAS (decommissioned 2026-12-07; REMOVED) syslog receiver over SSH (#115).
 
 - Receiver: TrueNAS custom app `syslog` (syslog-ng 4.11.0, UDP 514 + TCP 601) on 192.168.25.64,
   one file per sender IP per day under dataset p3/syslog (`<ip>/<YYYY>-<MM>-<DD>.log`; both
@@ -55,6 +55,7 @@ def truenas(method: str, params: list) -> object:
 
 
 def main() -> int:
+    raise SystemExit("openwrt-syslog (syslog receiver) removed: TrueNAS decommissioned 2026-12-07; no replacement sink chosen")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--ip", default=BENCH_IP)
     a = ap.parse_args()

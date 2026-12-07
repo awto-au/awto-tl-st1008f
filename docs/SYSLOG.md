@@ -1,5 +1,7 @@
 # Remote syslog (#115)
 
+- **TrueNAS decommissioned 2026-12-07 (replaced by UNVR woomera): receiver gone, no replacement sink chosen. `openwrt-syslog`/`syslog-fetch` exit with an error. Text below is the retired design.**
+
 Owner 2026-10-13: switch logs go to TrueNAS, so a reboot no longer loses them.
 
 ## Receiver

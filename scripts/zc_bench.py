@@ -4,7 +4,7 @@
 - Needs the 7.3 image with 300-39 (RAM boot, picks clocks) and the nat-bench setup (`nat-bench setup`, `mode route`).
 - Receiver truth = rx_packets of the natwan interface (iperf's loss figure is not used), per run:
   forwarded kpps, the driver's zc counters, CPU busy.
-- Traffic: `tmp/udpblast` (scripts/tools/udpblast.c), rebuilt as static-musl before upload to the TrueNAS generator; no handshake (NAT-safe).
+- Traffic: `tmp/udpblast` (scripts/tools/udpblast.c), rebuilt as static-musl before upload to the generator; no handshake (NAT-safe).
 - `zc_bench.py [--secs N] [--flows N] [--len B] [--nat] [--perf]`. Log tmp/logs/zc_bench.log
 - `--perf`: perf record on VPE1 during the fast run (needs `perf_push.py` first) -> tmp/logs/perf_<len>.txt
 """
