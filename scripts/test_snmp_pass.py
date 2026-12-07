@@ -14,7 +14,7 @@ ENT, SENS, FDB = "1.3.6.1.2.1.47.1.1.1", "1.3.6.1.2.1.99", "1.3.6.1.2.1.17"
 HCIN, HCOUT = "1.3.6.1.2.1.31.1.1.1.6", "1.3.6.1.2.1.31.1.1.1.10"
 INERR, OUTDISC = "1.3.6.1.2.1.2.2.1.14", "1.3.6.1.2.1.2.2.1.19"
 
-ETHTOOL_S = {"lan1": "ifInOctets: 5000000000\n ifOutOctets: 7\n ifOutDiscards: 4294967297\n rx_etherStatsCRCAlignErrors: 3\n tx_x: 1\n",
+ETHTOOL_S = {"lan1": "ifInOctets: 5000000000\n ifOutOctets: 7\n ifOutDiscards: 4294967297\n rx_etherStatsCRCAlignErrors: 3\n tx_x: 1\n etherStatsPkts64Octets: 10\n rx_etherStatsBroadcastPkts: 5\n etherStatsPkts: 77\n",
              "lan2": "ifInOctets: 11\n ifOutOctets: 12\n ifInErrors: 13\n ifOutDiscards: 14\n"}
 MAC_BR = "02:00:00:aa:bb:cc"
 FDB_OUT = f"""aa:bb:cc:dd:ee:01 dev lan1 vlan 1 master br-lan
@@ -24,6 +24,15 @@ aa:bb:cc:dd:ee:02 dev lan2 vlan 20 master br-lan
 aa:bb:cc:dd:ee:03 dev lan5 vlan 1 master br-lan
 aa:bb:cc:dd:ee:04 dev br-lan master br-lan permanent
 """
+VLAN_OUT = """port              vlan-id
+lan1              1 PVID Egress Untagged
+lan2              1 PVID Egress Untagged
+                  20
+lan5              1 PVID Egress Untagged
+br-lan            1 Egress Untagged
+"""
+STP = {"stp_state": 1, "priority": 32768, "root_id": "8000.02000000aabb", "root_path_cost": 100, "root_port": 2,
+       "max_age": 2000, "hello_time": 200, "forward_delay": 200}
 ETHTOOL_M = "\tVendor name                               : FS\n\tVendor PN                                 : SFP-10G-T\n\tVendor SN                                 : F123456\n"
 
 
@@ -48,13 +57,20 @@ class Rig:
         for n in (1, 2):
             (self.root / f"sys/class/net/br-lan/brif/lan{n}").mkdir(parents=True)
         self.w("sys/class/net/br-lan/address", MAC_BR)
+        for k, v in STP.items():
+            self.w(f"sys/class/net/br-lan/bridge/{k}", v)
+        for n, (pn, st, cost) in {1: (1, 3, 2), 2: (2, 4, 20)}.items():
+            for k, v in dict(port_no=f"0x{pn:x}", state=st, priority=32, path_cost=cost, designated_root="8000.02000000aabb",
+                             designated_cost=0, designated_bridge="8000.02000000aabb", designated_port=32768 + pn).items():
+                self.w(f"sys/class/net/br-lan/brif/lan{n}/{k}", v)
         self.hw = 0
         self.hwmon("cpu_thermal", temp1_input=48500)
         self.hwmon("sfp_p1", temp1_input=41250, in0_input=3300, curr1_input=6, power1_input=500, power2_input=1000)
         self.hwmon("sfp_p2", temp1_input=30000, power1_input=0, power2_input=100)
         self.hwmon("smbussfpp511", temp1_input=55000)
         self.tool("ethtool", 'case "$1" in -S) cat "' + str(self.d) + '/s.$2" 2>/dev/null || exit 1;; -m) cat "' + str(self.d) + '/m.$2";; esac')
-        self.tool("bridge", f'cat "{self.d}/fdb"')
+        self.tool("bridge", f'case "$1" in fdb) cat "{self.d}/fdb";; vlan) cat "{self.d}/vlan";; esac')
+        (self.d / "vlan").write_text(VLAN_OUT)
         for n, t in ETHTOOL_S.items():
             (self.d / f"s.{n}").write_text(t)
         (self.d / "m.lan1").write_text(ETHTOOL_M)
@@ -218,7 +234,42 @@ def main():
     check("local MAC permanent = self(4)", d[f"{FDB}.4.3.1.3.2.0.0.170.187.204"][1] == "4")
     check("multicast, non-member dev (lan5), bridge-self rows skipped",
           not any("51.51.0.0.0.1" in k or k.endswith("170.187.204.221.238.3") or k.endswith("170.187.204.221.238.4") for k in d))
-    check("dot1dBase getnext crosses into dot1dTp rows", r.get(f"{b}.4.1.5.2", "getnext")[0] .startswith(f".{FDB}.4.3.1"))
+    check("getnext crosses dot1dBase -> dot1dStp -> dot1dTp -> dot1qBase", r.get(f"{b}.4.1.5.2", "getnext")[0].startswith(f".{FDB}.2.") and r.get(f"{FDB}.2.15.1.9.2", "getnext")[0].startswith(f".{FDB}.4.3.1") and r.get(f"{FDB}.4.3.1.3.255", "getnext")[0].startswith(f".{FDB}.7.1.1.1"))
+    r.stop()
+
+
+    r = Rig(FDB).start()
+    d = {x[0].lstrip("."): x[1:] for x in r.walk()}
+    st = f"{FDB}.2"
+    check("dot1dStp scalars (spec 3, prio, root id octets, cost, times)", d[f"{st}.1.0"][1] == "3" and d[f"{st}.2.0"][1] == "32768"
+          and d[f"{st}.5.0"] == ("octet", "80 00 02 00 00 00 AA BB") and d[f"{st}.6.0"][1] == "100" and d[f"{st}.8.0"][1] == "2000"
+          and d[f"{st}.9.0"][1] == "200" and d[f"{st}.11.0"][1] == "200")
+    check("dot1dStpRootPort maps kernel port_no 2 -> lan2 (2)", d[f"{st}.7.0"][1] == "2")
+    check("dot1dStpPort state forwarding(3)->5, blocking(4)->2; enable", d[f"{st}.15.1.3.1"][1] == "5" and d[f"{st}.15.1.3.2"][1] == "2"
+          and d[f"{st}.15.1.4.1"][1] == "1" and d[f"{st}.15.1.5.2"][1] == "20")
+    check("dot1dStpPort designated bridge/port octets", d[f"{st}.15.1.8.1"] == ("octet", "80 00 02 00 00 00 AA BB")
+          and d[f"{st}.15.1.9.1"] == ("octet", "80 01") and d[f"{st}.15.1.9.2"] == ("octet", "80 02"))
+    q = f"{FDB}.7.1"
+    check("dot1qBase: numVlans 2, max 4094, gvrp off", d[f"{q}.1.4.0"] == ("gauge", "2") and d[f"{q}.1.2.0"][1] == "4094" and d[f"{q}.1.5.0"][1] == "2")
+    check("dot1qVlanStatic vlan 1: egress lan1+lan2 = C0, untagged C0, name, active",
+          d[f"{q}.4.3.1.2.1"][1] == "C0" and d[f"{q}.4.3.1.4.1"][1] == "C0" and d[f"{q}.4.3.1.1.1"][1] == "VLAN1" and d[f"{q}.4.3.1.5.1"][1] == "1")
+    check("dot1qVlanStatic vlan 20: lan2 tagged = egress 40, untagged 00", d[f"{q}.4.3.1.2.20"][1] == "40" and d[f"{q}.4.3.1.4.20"][1] == "00")
+    check("dot1qPvid lan1/lan2 = 1; non-member lan5 and br-lan ignored", d[f"{q}.4.5.1.1.1"] == ("gauge", "1") and f"{q}.4.5.1.1.5" not in d
+          and f"{q}.4.3.1.2.5" not in d)
+    r.stop()
+
+    RMON = "1.3.6.1.2.1.16.1.1"
+    r = Rig(RMON).start()
+    w = r.walk()
+    d = {x[0].lstrip("."): x[1:] for x in w}
+    e = f"{RMON}.1"
+    check("etherStats walk ordered", ordered(w), f"{len(w)} rows")
+    check("etherStats index/dataSource/status per port", d[f"{e}.1.3"][1] == "3" and d[f"{e}.2.3"] == ("objectid", "1.3.6.1.2.1.2.2.1.1.3")
+          and d[f"{e}.21.3"][1] == "1" and d[f"{e}.20.3"][1] == "monitor")
+    check("etherStats lan1 counters (octets mod 2^32, CRC, bcast, 64-octet bucket, pkts)", d[f"{e}.4.3"][1] == "705032704" and d[f"{e}.8.3"][1] == "3"
+          and d[f"{e}.6.3"][1] == "5" and d[f"{e}.14.3"][1] == "10" and d[f"{e}.5.3"][1] == "77")
+    check("etherStats absent keys -> row omitted (lan2 has no pkts/CRC)", f"{e}.5.4" not in d and f"{e}.8.4" not in d and d[f"{e}.4.4"][1] == "11")
+    check("etherStats lan5 (ethtool -S fails): identity rows only", f"{e}.4.7" not in d and d[f"{e}.1.7"][1] == "7")
     r.stop()
 
     ok = all(results)

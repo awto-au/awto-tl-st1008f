@@ -3,6 +3,7 @@
 
 - `apk update`, `apk add snmpd luci-app-snmpd`; uci: v2c read-only community = secrets `omada.snmp_community`
   source limited to 192.168.25.0/24, IPv6 com2sec off.
+- `--pass-helper dry-run|on`: st1008f-snmp-pass-config (docs/SNMP-MIB-COMPARE.md); default off.
 - Verifies from the host with `snmpget` (sysName, ifNumber). Log: tmp/logs/openwrt_snmp.log
 """
 
@@ -57,6 +58,8 @@ def ssh(ip: str, cmd: str, limit: int, stdin: str | None = None) -> subprocess.C
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--ip", default=BENCH_IP)
+    ap.add_argument("--pass-helper", choices=("off", "dry-run", "on"), default="off",
+                    help="register st1008f-snmp-pass in snmpd (#79); default off until the sw2 walk passes")
     a = ap.parse_args()
     comm = community()
     for name, cmd, limit in (("apk update", "apk update 2>&1 | tail -1", 120),
@@ -69,6 +72,11 @@ def main() -> int:
     log(f"configure: rc {r.returncode} {r.stderr.strip()}")
     if r.returncode:
         return 1
+    if a.pass_helper != "off":
+        r = ssh(a.ip, f"/usr/sbin/st1008f-snmp-pass-config {a.pass_helper}", 30)  # uci x32 + one snmpd restart ~1 s; 30 s names a hang
+        log(f"pass-helper {a.pass_helper}: rc {r.returncode} {(r.stdout + r.stderr).strip()[-400:]}")
+        if r.returncode:
+            return 1
     # snmpd binds within ~1 s of restart; 3 tries x 1 s; community from ~/.snmp/snmp.conf (omada.py snmp --enable)
     for _ in range(3):
         p = subprocess.run(["snmpget", "-t", "1", "-r", "0", "-Oqv", a.ip,  # v2c + community: ~/.snmp/snmp.conf

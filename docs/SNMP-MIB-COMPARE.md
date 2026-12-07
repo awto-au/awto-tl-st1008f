@@ -19,10 +19,10 @@ Static comparison. Nothing here was walked on hardware.
 | `TPLINK-DDM*` (8 modules) | 57 | ENTITY-SENSOR-MIB | helper `.99` | thresholds/config not served (read-only values) |
 | `TPLINK-LLDP*` (5) | 195 | LLDP-MIB + EXT-DOT1/3/MED | lldpd AgentX | config only |
 | `TPLINK-L2BRIDGE` | 34 | dot1dTpFdb, dot1qTpFdb | helper `.17` | dynamic table only; static/filter open |
-| `TPLINK-DOT1Q-VLAN` | 15 | Q-BRIDGE dot1qVlan* | none | open |
+| `TPLINK-DOT1Q-VLAN` | 15 | Q-BRIDGE dot1qVlan* | helper `.17.7.1` | static table + pvid; dot1qVlanCurrent open |
 | `TPLINK-PORTCONFIG` | 61 | IF-MIB | net-snmp + helper | none for counters; speed/duplex cfg = ethtool |
-| `TPLINK-SNMPRMON` | 60 | RMON-MIB | none | open |
-| `TPLINK-SPANNING-TREE` | 62 | BRIDGE-MIB dot1dStp* | none | open |
+| `TPLINK-SNMPRMON` | 60 | RMON-MIB | helper `.16.1.1` | etherStats only; history/alarm/event open |
+| `TPLINK-SPANNING-TREE` | 62 | BRIDGE-MIB dot1dStp* | helper `.17.2` | MSTP, guards: kernel STP has none |
 | `TPLINK-SYSINFO`, `SYSMONITOR` | 25 | system, ENTITY, HOST-RESOURCES/UCD | net-snmp + helper `.47` | none |
 | `TPLINK-SNMPNOTIFICATIONHOST` | 14 | SNMP-TARGET/NOTIFICATION | net-snmp | none |
 | `TPLINK-LAG` | 17 | IEEE8023-LAG-MIB | none | open |
@@ -44,10 +44,10 @@ Static comparison. Nothing here was walked on hardware.
 | ENTITY-MIB `.47.1.1.1` | `SYSINFO` (private) | helper: chassis + SFPs, cols 2,4,5,6,7,11,12,13 | HardwareRev/Firmware/SoftwareRev, entPhysicalIsFRU, entAliasMapping | S |
 | ENTITY-SENSOR-MIB `.99.1.1.1` | private `DDM*` (57 objects) | helper: SFP temp/Vcc/bias/TX/RX, SoC temp | thresholds (entPhySensorValueUpdateRate fixed 1000) | S, written |
 | LLDP-MIB `1.0.8802.1.1.2` | `LLDP*` private + standard | lldpd AgentX (not enabled) | enable agentx in snmpd + `lldpd -x` | S, config |
-| BRIDGE-MIB `.17.1`, `.17.4.3` | yes | helper: dot1dBase, dot1dBasePortTable, dot1dTpFdbTable | dot1dStp*, dot1dTpPortTable, dot1dStatic | M |
-| Q-BRIDGE `.17.7.1.2.2` | `L2BRIDGE`, `DOT1Q-VLAN` | helper: dot1qTpFdbTable | dot1qVlan*, dot1qVlanStatic | M |
+| BRIDGE-MIB `.17.1`, `.17.4.3` | yes | helper: dot1dBase, BasePort, dot1dStp scalars + port table, dot1dTpFdb | dot1dStpPortForwardTransitions, dot1dTpPortTable, dot1dStatic | S, written |
+| Q-BRIDGE `.17.7.1.2.2` | `L2BRIDGE`, `DOT1Q-VLAN` | helper: dot1qBase, dot1qTpFdb, dot1qVlanStatic, dot1qPvid | dot1qVlanCurrent, dot1qVlanForwardAll, ForbiddenEgress always 0 | S, written |
 | P-BRIDGE | yes | none | skip | - |
-| RMON-MIB `.16` | `SNMPRMON` (60) | none | etherStats from ethtool -S histogram | M |
+| RMON-MIB `.16` | `SNMPRMON` (60) | helper: etherStatsTable (cols 1-21 where `ethtool -S` has the key) | history, alarm, event groups | S, written |
 | SNMP-TARGET / NOTIFICATION / VACM / USM | yes | net-snmp (v2c RO, LAN) | none | - |
 | DISMAN-PING / TRACEROUTE | yes | partial (unverified) | skip | - |
 | RADIUS-AUTH/ACC-CLIENT-MIB | yes | none | skip until 802.1X/AAA | - |
@@ -56,7 +56,7 @@ Static comparison. Nothing here was walked on hardware.
 
 ## Helper `st1008f-snmp-pass`
 
-- File: `openwrt/linkcheck/files/usr/libexec/st1008f-snmp-pass BASE-OID` (POSIX sh + awk). Python is not on the image (no `python3` in `CONFIG_PACKAGE_*` of `build_openwrt.py`), and the slot is 14.5 MiB: shell keeps it at ~7 KB. Same style as `st1008f-sfpwatch` / `st1008f-metricsd`.
+- File: `openwrt/linkcheck/files/usr/libexec/st1008f-snmp-pass BASE-OID` (POSIX sh + awk). Python is not on the image (no `python3` in `CONFIG_PACKAGE_*` of `build_openwrt.py`), and the slot is 14.5 MiB: shell keeps it at 13 KB. Same style as `st1008f-sfpwatch` / `st1008f-metricsd`.
 - One process per registered OID; each builds only the rows under its BASE, snapshot cached 5 s of uptime (a walk reads one consistent table).
 - Served OIDs (standard, no private root):
 
@@ -71,29 +71,31 @@ Static comparison. Nothing here was walked on hardware.
 | `.1.3.6.1.2.1.17.1.{1,2,3}.0`, `.17.1.4.1.{1..5}.<port>` | dot1dBase address/numPorts/type; dot1dBasePort, IfIndex, Circuit, discards | bridge sysfs; dot1dBasePort = N of `lanN` |
 | `.1.3.6.1.2.1.17.4.3.1.{1,2,3}.<mac>` | dot1dTpFdb Address, Port, Status (learned 3, self 4) | `bridge fdb show br br-lan` |
 | `.1.3.6.1.2.1.17.7.1.2.2.1.{2,3}.<vlan>.<mac>` | dot1qTpFdb Port, Status | same, VLAN from `vlan N` (else 1) |
+| `.1.3.6.1.2.1.17.2.{1,2,5,6,7,8,9,11,12,13,14}.0` | dot1dStp spec, priority, DesignatedRoot, RootCost, RootPort, MaxAge, HelloTime, ForwardDelay (+ Bridge* copies) | sysfs `bridge/` (1/100 s); RootPort = dot1dBasePort of the kernel `port_no` |
+| `.1.3.6.1.2.1.17.2.15.1.{1..9}.<port>` | dot1dStpPort Port, Priority, State, Enable, PathCost, DesignatedRoot/Cost/Bridge/Port | sysfs `brif/lanN/`; kernel state 3 forwarding -> 5, 4 blocking -> 2, 0 -> disabled 1 |
+| `.1.3.6.1.2.1.17.7.1.1.{1..5}.0` | dot1qBase version, max VLAN id, max VLANs, NumVlans, Gvrp (off) | `bridge vlan show` |
+| `.1.3.6.1.2.1.17.7.1.4.3.1.{1..5}.<vid>` | dot1qVlanStatic Name (`VLAN<vid>`), EgressPorts, ForbiddenEgress (0), UntaggedPorts, RowStatus | `bridge vlan show`; portlist bit = dot1dBasePort N (port 1 = 0x80) |
+| `.1.3.6.1.2.1.17.7.1.4.5.1.1.<port>` | dot1qPvid | `bridge vlan show` PVID flag |
+| `.1.3.6.1.2.1.16.1.1.1.{1..21}.<ifIndex>` | etherStats Index, DataSource, DropEvents, Octets, Pkts, Broadcast, Multicast, CRCAlign, Undersize, Oversize, Fragments, Jabbers, Collisions, 64..1518 buckets, Owner, Status | `ethtool -S lanN` (counter32 = value mod 2^32) |
 
 - Counter source: `ethtool -S` (ASIC MIB) as asked; kernel `statistics/*` is the per-counter fallback. #94 (hardware.md) says DSA `get_stats64` already reads the ASIC MIB, so the stock IF-MIB columns may already be right: the override only matters if `ethtool -S` names differ from `/proc/net/dev`. Check with walk 1 below.
 - `ethtool -S` key names (`ifInOctets`, `ifOutOctets`, `ifInErrors`, `ifOutDiscards`) are from the driver naming in ROUTING-OFFLOAD.md (`ifOutDiscards`), not seen on this image: if a key is absent the fallback applies silently.
 - SNMP types used: `counter64`, `octet` (hex, for MAC rows), `objectid`, `timeticks`, `gauge`, `counter`, `integer`, `string`. Whether this net-snmp build's `pass_persist` accepts `counter64` and `octet` is unverified (documented types: integer, gauge, counter, timeticks, ipaddress, objectid, string).
+- RMON `ethtool -S` key names (`etherStatsPkts64Octets`, `rx_etherStatsBroadcastPkts`, ...) are guesses (`RMON_SPEC` in the helper); a column whose key is absent is omitted, never faked. Fix `RMON_SPEC` from `ethtool -S lan1` on the walk.
+- Kernel STP only: no MSTP, root/BPDU guard (`TPLINK-SPANNING-TREE` private objects stay unserved). `port_no` hex/decimal format is read with shell arithmetic; unverified.
 - Skipped by design: multicast FDB entries, devices that are not bridge members (lan5 in the test), bridge-self rows.
 - `set` returns `not-writable`.
 
 ## snmpd config (ship step)
 
-- File delivery: `build_openwrt.py` copies `openwrt/linkcheck/files` whole into the image (`LINKCHECK`, `copytree`, modes kept): the helper arrives at `/usr/libexec/st1008f-snmp-pass` with no script change.
-- Config is not shipped yet: net-snmp `snmpd` is added at runtime by `scripts/openwrt_snmp.py` (`apk add snmpd luci-app-snmpd`; uci sections). Needed lines in `/etc/snmpd.conf` (uci: one `config pass` per line, `miboid` / `prog` / `persist 1`; not tried on the image):
-
-```
-pass_persist .1.3.6.1.2.1.99 /usr/libexec/st1008f-snmp-pass .1.3.6.1.2.1.99
-pass_persist .1.3.6.1.2.1.47.1.1.1 /usr/libexec/st1008f-snmp-pass .1.3.6.1.2.1.47.1.1.1
-pass_persist .1.3.6.1.2.1.31.1.1.1.6 /usr/libexec/st1008f-snmp-pass .1.3.6.1.2.1.31.1.1.1.6
-pass_persist .1.3.6.1.2.1.31.1.1.1.10 /usr/libexec/st1008f-snmp-pass .1.3.6.1.2.1.31.1.1.1.10
-pass_persist .1.3.6.1.2.1.2.2.1.14 /usr/libexec/st1008f-snmp-pass .1.3.6.1.2.1.2.2.1.14
-pass_persist .1.3.6.1.2.1.2.2.1.19 /usr/libexec/st1008f-snmp-pass .1.3.6.1.2.1.2.2.1.19
-pass_persist .1.3.6.1.2.1.17 /usr/libexec/st1008f-snmp-pass .1.3.6.1.2.1.17
-master agentx
-```
-- `master agentx` is for lldpd (`lldpd -x`); the deeper IF-MIB column registrations must win over net-snmp's built-in `ifTable`: check with walk 1.
+- File delivery: `build_openwrt.py` copies `openwrt/linkcheck/files` whole into the image (`LINKCHECK`, `copytree`, modes kept): helper at `/usr/libexec/st1008f-snmp-pass`, registrar at `/usr/sbin/st1008f-snmp-pass-config`, `etc/uci-defaults/93_st1008f_snmp_pass`.
+- Registration is prepared and OFF until the sw2 walk passes (owner 2026-12-07):
+  - `st1008f-snmp-pass-config on|off|dry-run|status`: one uci `config pass` per root (`miboid`, `prog = helper + root`, `persist 1`) in `/etc/config/snmpd`, then `snmpd restart`. `dry-run` only prints the uci commands.
+  - `./dev.py`-style entry: `python3 scripts/openwrt_snmp.py --pass-helper dry-run|on` (default `off`); runs the registrar after the normal snmpd setup.
+  - uci-defaults 93 registers at first boot only if `/etc/st1008f-snmp-pass.enable` exists (not shipped).
+- Roots registered (8): `.1.3.6.1.2.1.99`, `.47.1.1.1`, `.31.1.1.1.6`, `.31.1.1.1.10`, `.2.2.1.14`, `.2.2.1.19`, `.17`, `.16.1.1` (all under `1.3.6.1.2.1`). Equivalent snmpd.conf: `pass_persist <root> /usr/libexec/st1008f-snmp-pass <root>`.
+- Unverified until the walk: the OpenWrt snmpd uci keys (`pass` section, `miboid`/`prog`/`persist`, args inside `prog`); that the deeper IF-MIB column registrations win over net-snmp's built-in ifTable.
+- LLDP-MIB: `master agentx` in snmpd + `lldpd -x`; no verified uci key, not part of the registrar. Add after the walk.
 
 ## Ranked gaps (monitoring value first)
 
@@ -104,9 +106,10 @@ master agentx
 | 3 | IF-MIB hardware counters | rates for ASIC-forwarded traffic | helper written; may already be right (#94) |
 | 4 | `dot1qTpFdb` + BRIDGE-MIB ports | client MAC to port, what a controller shows as location | helper written (dynamic only) |
 | 5 | ENTITY-MIB inventory | model/serial/module list | helper written |
-| 6 | dot1dStp*, dot1qVlan*, LAG-MIB | STP/VLAN state | open, M |
+| 6 | dot1dStp*, dot1qVlan* | STP/VLAN state | helper written, host-tested |
+| 6b | LAG-MIB | LAG state | open, M |
 | 7 | Traps: link, DDM, loop, storm, temp | alarm parity | open, M |
-| 8 | RMON etherStats | vendor UI parity | open, M |
+| 8 | RMON etherStats | vendor UI parity | helper written (key names unverified) |
 | 9 | Private subtrees, P-BRIDGE, RADIUS | no consumer | skip |
 
 ## Hardware checks (not run)
@@ -116,6 +119,8 @@ Run from the host against our unit (`SW` = bench unit IP, community from `~/.snm
 1. `snmpwalk -v2c -On $SW 1.3.6.1.2.1.31.1.1.1.6` and `... 1.3.6.1.2.1.2.2.1.14`: rows per lanN, counter64 accepted, helper wins over built-in.
 2. `snmpwalk -v2c -On $SW 1.3.6.1.2.1.99.1.1.1` and `... 1.3.6.1.2.1.47.1.1.1`: sensor values vs `cat /sys/class/hwmon/hwmon*/temp1_input`.
 3. `snmpwalk -v2c -On $SW 1.3.6.1.2.1.17.4.3` and `... 1.3.6.1.2.1.17.7.1.2.2`: rows vs `bridge fdb show br br-lan`.
-4. `ethtool -S lan1`: confirm the key names above.
+4. `snmpwalk -v2c -On $SW 1.3.6.1.2.1.17.2` and `... 1.3.6.1.2.1.17.7.1.4`: vs `cat /sys/class/net/br-lan/bridge/*`, `bridge vlan show`.
+5. `snmpwalk -v2c -On $SW 1.3.6.1.2.1.16.1.1`: vs `ethtool -S lan1`; fix `RMON_SPEC` key names.
+6. `ethtool -S lan1`: confirm the key names above. Full step list: sw2 run sheet (not in repo: `tmp/c79-sw2-run.md`).
 
 Against a vendor unit (owner, one-off, TL-ST5008F or any JetStream; `VU` = its IP): `snmpwalk -v2c -On $VU 1.3.6.1.2.1 > vendor-std.txt` (standard subtrees actually served), `snmpwalk -v2c -On $VU 1.3.6.1.2.1.99`, `... 1.3.6.1.2.1.47`, `... 1.3.6.1.2.1.17`, `... 1.0.8802.1.1.2` (LLDP), `... 1.3.6.1.4.1.11863.6.96` (DDM). Diff the OID sets against ours.

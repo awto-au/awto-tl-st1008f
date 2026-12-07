@@ -128,6 +128,74 @@ build_bridge() {
 	done
 }
 
+# sysfs bridge id "8000.aabbccddeeff" -> "80 00 AA BB CC DD EE FF"
+idoct() { echo "$1" | tr -d '.' | awk '{s=toupper($0); o=""; for (i=1; i<=length(s); i+=2) o=o (i>1?" ":"") substr(s,i,2); print o}'; }
+
+build_stp() {	# BRIDGE-MIB dot1dStp: sysfs bridge/ and brif/lanN/ (kernel STP; times in 1/100 s = USER_HZ)
+	B=$R/sys/class/net/$BR/bridge; s=1.3.6.1.2.1.17.2
+	rp=; rd "$B/root_port" && rp=$V
+	rd "$B/stp_state" && { [ "$V" = 0 ] && emit $s.1.0 integer 1 || emit $s.1.0 integer 3; }
+	rd "$B/priority" && emit $s.2.0 integer "$V"
+	rd "$B/root_id" && emit $s.5.0 octet "$(idoct "$V")"
+	rd "$B/root_path_cost" && emit $s.6.0 integer "$V"
+	rd "$B/max_age" && { emit $s.8.0 integer "$V"; emit $s.12.0 integer "$V"; }
+	rd "$B/hello_time" && { emit $s.9.0 integer "$V"; emit $s.13.0 integer "$V"; }
+	rd "$B/forward_delay" && { emit $s.11.0 integer "$V"; emit $s.14.0 integer "$V"; }
+	root=0
+	for d in "$R/sys/class/net/$BR"/brif/lan[0-9]*; do
+		[ -e "$d" ] || continue
+		n=${d##*/}; N=${n#lan}; p=$s.15.1
+		emit "$p.1.$N" integer "$N"
+		rd "$d/priority" && emit "$p.2.$N" integer "$V"
+		if rd "$d/state"; then	# kernel 0 off,1 listening,2 learning,3 forwarding,4 blocking -> MIB 1 disabled,2 blocking,3 listening,4 learning,5 forwarding
+			case $V in 0) st=1; en=2;; 1) st=3; en=1;; 2) st=4; en=1;; 3) st=5; en=1;; 4) st=2; en=1;; *) st=6; en=1;; esac
+			emit "$p.3.$N" integer "$st"; emit "$p.4.$N" integer "$en"
+		fi
+		rd "$d/path_cost" && emit "$p.5.$N" integer "$V"
+		rd "$d/designated_root" && emit "$p.6.$N" octet "$(idoct "$V")"
+		rd "$d/designated_cost" && emit "$p.7.$N" integer "$V"
+		rd "$d/designated_bridge" && emit "$p.8.$N" octet "$(idoct "$V")"
+		rd "$d/designated_port" && emit "$p.9.$N" octet "$(printf '%04X' "$((V))" | sed 's/../& /;s/ $//')"
+		rd "$d/port_no" && [ -n "$rp" ] && [ "$((V))" -eq "$((rp))" ] && root=$N
+	done
+	emit $s.7.0 integer "$root"	# dot1dBasePort of the root port, 0 = this bridge is root
+}
+
+build_qvlan() {	# Q-BRIDGE dot1qBase, dot1qVlanStaticTable, dot1qPvid from `bridge vlan show` (members = lanN in $BR)
+	q=1.3.6.1.2.1.17.7.1; ports=
+	for d in "$R/sys/class/net/$BR"/brif/lan[0-9]*; do [ -e "$d" ] && ports="$ports ${d##*/lan}"; done
+	bridge vlan show 2>/dev/null | awk -v q="$q" -v ports="$ports" '
+	BEGIN { n = split(ports, p, " "); for (i = 1; i <= n; i++) { mem["lan" p[i]] = p[i]; if (p[i] > mx) mx = p[i] }
+	        nb = int((mx < 8 ? 8 : mx) / 8 + (((mx < 8 ? 8 : mx) % 8) ? 1 : 0)) }
+	function hex(arr, v,  b, o) { o = ""; for (b = 0; b < nb; b++) o = o (b ? " " : "") sprintf("%02X", arr[v, b]); return o }
+	{ i = 1; if ($0 !~ /^[ \t]/) { cur = $1; i = 2 } ; if (!(cur in mem) || $i !~ /^[0-9]+$/) next
+	  v = $i; N = mem[cur]; seen[v] = 1; b = int((N - 1) / 8); m = 128; for (k = 0; k < (N - 1) % 8; k++) m /= 2
+	  eg[v, b] += m; for (k = i + 1; k <= NF; k++) { if ($k == "Untagged") un[v, b] += m; if ($k == "PVID") pvid[N] = v } }
+	END { c = 0; for (v in seen) { c++
+	        printf "%s.4.3.1.1.%d\tstring\tVLAN%d\n%s.4.3.1.2.%d\toctet\t%s\n", q, v, v, q, v, hex(eg, v)
+	        z = ""; for (b = 0; b < nb; b++) z = z (b ? " " : "") "00"
+	        printf "%s.4.3.1.3.%d\toctet\t%s\n%s.4.3.1.4.%d\toctet\t%s\n%s.4.3.1.5.%d\tinteger\t1\n", q, v, z, q, v, hex(un, v), q, v }
+	      for (N in pvid) printf "%s.4.5.1.1.%d\tgauge\t%d\n", q, N, pvid[N]
+	      printf "%s.1.1.0\tinteger\t1\n%s.1.2.0\tinteger\t4094\n%s.1.3.0\tinteger\t4094\n%s.1.4.0\tgauge\t%d\n%s.1.5.0\tinteger\t2\n", q, q, q, q, c, q }' >> "$TBL.new"
+}
+
+# etherStatsTable (RMON-MIB) from `ethtool -S`; candidate key names per column are guesses until walked (docs/SNMP-MIB-COMPARE.md); absent column = row omitted
+RMON_SPEC="3:etherStatsDropEvents,rx_etherStatsDropEvents 4:ifInOctets,etherStatsOctets 5:etherStatsPkts,rx_etherStatsPkts 6:rx_etherStatsBroadcastPkts,ifInBroadcastPkts 7:rx_etherStatsMulticastPkts,ifInMulticastPkts 8:etherStatsCRCAlignErrors,rx_etherStatsCRCAlignErrors 9:rx_etherStatsUnderSizePkts,etherStatsUnderSizePkts 10:etherStatsOversizePkts,rx_etherStatsOversizePkts 11:etherStatsFragments,rx_etherStatsFragments 12:etherStatsJabbers,rx_etherStatsJabbers 13:etherStatsCollisions 14:etherStatsPkts64Octets 15:etherStatsPkts65to127Octets 16:etherStatsPkts128to255Octets 17:etherStatsPkts256to511Octets 18:etherStatsPkts512to1023Octets 19:etherStatsPkts1024to1518Octets"
+build_rmon() {
+	b=1.3.6.1.2.1.16.1.1.1
+	for d in "$R"/sys/class/net/lan[0-9]*; do
+		[ -d "$d" ] || continue
+		n=${d##*/}; ifindex "$n" || continue
+		emit "$b.1.$IDX" integer "$IDX"; emit "$b.2.$IDX" objectid "1.3.6.1.2.1.2.2.1.1.$IDX"
+		emit "$b.20.$IDX" string monitor; emit "$b.21.$IDX" integer 1
+		ethtool -S "$n" 2>/dev/null | awk -F: -v b="$b" -v idx="$IDX" -v spec="$RMON_SPEC" '
+			{ k = $1; gsub(/^[ \t]+|[ \t]+$/, "", k); a[tolower(k)] = $2 + 0 }
+			END { ns = split(spec, t, " ")
+			      for (i = 1; i <= ns; i++) { split(t[i], cn, ":"); m = split(cn[2], nm, ",")
+			        for (j = 1; j <= m; j++) if (tolower(nm[j]) in a) { printf "%s.%d.%d\tcounter\t%d\n", b, cn[1], idx, a[tolower(nm[j])] % 4294967296; break } } }' >> "$TBL.new"
+	done
+}
+
 refresh() {
 	read -r UP _ < "$R/proc/uptime" 2>/dev/null; UP=${UP%.*}; UP=${UP:-0}
 	[ $((UP - LAST)) -lt "$TTL" ] && [ -f "$TBL" ] && return
@@ -135,7 +203,8 @@ refresh() {
 	WANT_SENS=false; want 1.3.6.1.2.1.99 && WANT_SENS=true
 	{ $WANT_SENS || want 1.3.6.1.2.1.47.1.1.1; } && build_entity
 	{ want 1.3.6.1.2.1.31.1.1.1 || want 1.3.6.1.2.1.2.2.1; } && build_ifc
-	want 1.3.6.1.2.1.17 && build_bridge
+	want 1.3.6.1.2.1.17 && { build_bridge; build_stp; build_qvlan; }
+	want 1.3.6.1.2.1.16.1.1 && build_rmon
 	mv "$TBL.new" "$TBL"
 }
 
