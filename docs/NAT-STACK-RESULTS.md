@@ -172,6 +172,35 @@ Not part of the A/B/C comparison: different generator, different path, no NAT. S
 - iperf3 busy thread 10.7-12.3 % of one core (-P1) and 5.6-6.2 % per run total (-P2) in every block; `ksoftirqd` 0.00-0.08 % everywhere. Receiver woomera CPU 64.6-71.3 % (-P1), 69.6-89.9 % (-P2), no pattern with the sysctl.
 - Result: no CPU difference beyond the run-to-run spread. Total busy %, softirq %, iperf thread %, cpu-s/GB and core % per Gbit/s differ by less between 0 and 1000 than between the two 1000 blocks (busy 5.59 vs 5.62 / 5.67 vs 5.29; cpu-s/GB 0.689-0.742 across all). Busiest core is lower with 0 in both pairs (13.0 / 12.8 vs 13.8 / 15.7 at -P1), within the 1000-vs-1000 spread of ~2 points. Not measurable here: a difference below roughly 0.3 points of total busy % (3 runs, 4-6 % background load).
 
+#### 1 vs 16 TX queues: speed and sender CPU (#199, 2026-12-07 18:00-18:21 +10:00)
+
+- Tool: `scripts/retr_txq_ab.py --run` (summary `--report`; json `tmp/logs/retr_txq_ab-20261207-180007.json`). Variable = `ethtool -L enp8s0 tx N`, order 16, 1, 16, 1; `net.core.txq_reselection_ms` 0 throughout. Selwyn sends (iperf3 `-R`) via sw2 lan8 -> lan6 to woomera. Restored: `ethtool -l` TX 16, sysctl 0 (both read back).
+- Conditions: TCP 15 s, UDP 10 s (`-b 0`, omit 2 s), 3 runs per cell, same CPU window and counters as the CPU test above; Selwyn normal desktop load. kpps = `enp8s0` `tx_packets` over the window. Cells are mean of 3 runs, the second figure is the other block of the same setting (spread reference). `-P8 -l 1400` UDP: woomera dropped off the network in both tx 1 / tx 16 blocks 2 and 3 (see below), 0 of 3 runs each.
+
+| Case | tx 16 (2 blocks) | tx 1 (2 blocks) | tx 1 vs 16 |
+|---|---|---|---|
+| TCP -P1 Mbit/s | 9395 / 9393 | 9395 / 9395 | same |
+| TCP -P4 Mbit/s | 9400 / 9400 | 9396 / 9395 | -0.05 % |
+| TCP -P8 Mbit/s | 9400 / 9400 | 9397 / 9397 | -0.03 % |
+| UDP 64 B -P4 kpps | 2853 / 2813 | 2352 / 2368 | -16 % |
+| UDP 64 B -P8 kpps | 3658 / 3612 | 4514 / 4508 | +24 % |
+| UDP 1400 B -P4 kpps (Mbit/s 9536) | 851 / 851 | 851 / 852 | same |
+| UDP 1400 B -P8 kpps | 851 / (lost) | (lost) / 851 | same |
+
+| Case | Busy % tx 16 | Busy % tx 1 | Busiest core % 16 | Busiest core % 1 | cpu-s/GB 16 | cpu-s/GB 1 |
+|---|---|---|---|---|---|---|
+| TCP -P1 | 6.7 / 6.1 | 6.5 / 6.5 | 14.3 / 14.6 | 14.5 / 14.6 | 0.87 / 0.80 | 0.85 / 0.85 |
+| TCP -P8 | 6.1 / 6.7 | 6.3 / 6.5 | 12.7 / 12.0 | 15.0 / 12.9 | 0.79 / 0.87 | 0.82 / 0.85 |
+| UDP 64 B -P4 | 29.2 / 29.8 | 32.0 / 32.0 | 54.0 / 49.0 | 74.5 / 75.5 | 15.5 / 16.0 | 20.5 / 20.4 |
+| UDP 64 B -P8 | 39.7 / 40.4 | 58.1 / 58.6 | 59.1 / 59.2 | 99.5 / 96.1 | 16.4 / 16.9 | 19.4 / 19.6 |
+
+- TCP: speed, retransmits (no pattern at tx 1: 0-3135, at tx 16: 0-832; one in about four runs retransmits either way), busy %, softirq % (0.6-0.9) and cpu-s/GB all within the block-to-block spread; the busiest core stays 10-18 %. Receiver cpu_woomera 65 (-P1), 76-129 (-P4), 152-176 (-P8) %, same for both settings. tx 1 does not saturate a core with TCP at 9.4 Gbit/s.
+- Queues: at tx 16, TCP -P1 used 1-2 queues (>1 % of packets), -P4 3-7, -P8 4-7, UDP 64 B 13-16, UDP 1400 B 3-10; at tx 1 always 1.
+- UDP 64 B: tx 1 saturates one core at -P8 (busiest core 94-100 %, softirq 4.7 %) and, per CPU, is costlier (cpu-s/GB 19.4-20.5 vs 15.5-16.9). Throughput: -P4 16 % lower at tx 1 (busiest core 70-79 %), -P8 24 % higher at tx 1 (4.5 vs 3.6 Mpps), reproduced in both blocks of each setting. The higher rate at tx 1 is not explained (not checked: qdisc/lock contention at tx 16, UDP drops at woomera not examined).
+- Not measurable here: any TCP difference below the spread (about 0.3 points busy %, a few Mbit/s).
+- Woomera dropped off the network (`No route to host`, ssh) in UDP 1400 B -P4 run 3 (tx 1, block 1) and -P8 runs of blocks 1 and 2, and came back within the next queue change (about 20 s); not at blocks 0 and 3. Cause not checked (probably awto-unvr#394). Single run set; woomera and sw2 not touched.
+- Not tested: tx 2/4/8, rx rings, XPS maps, UDP at other sizes, flows through a router (single L2 path only).
+
 ## Separate set: openwrt-ours-zcdef, boot defaults as shipped (#158 slice 1, sw2, 2026-12-07)
 
 Not part of the A/B/C comparison and not gated CONTROLLED: one stack (B image `openwrt-ours-zcdef`, 7.4-rc4, kernel with 300-54 and the boot defaults of [NAT.md](NAT.md#defaults)), no A/C snapshots, no `stack_compare` result file.
