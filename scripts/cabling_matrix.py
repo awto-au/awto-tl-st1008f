@@ -74,6 +74,26 @@ def stp(unit_ip):
     return out
 
 
+def hosts():
+    """MAC -> 'name ip' from awto-terminal's hosts.csv (ip,mac,vendor,name)."""
+    out = {}
+    try:
+        for ln in (TERMINAL / "network/hosts.csv").read_text().splitlines():
+            f = ln.split(",")
+            if len(f) >= 4 and ":" in f[1]:
+                out[f[1].lower()] = f"{f[3]} {f[0]}"
+    except OSError:
+        pass
+    return out
+
+
+def asic_fdb(unit_ip, port):
+    """MACs learned in the ASIC FDB ('self' entries), which cabling_map.py's bridge-FDB read does not list."""
+    r = subprocess.run(SSH + [f"root@{unit_ip}", f"bridge fdb show | grep 'dev {port} ' | grep -v permanent"],
+                       capture_output=True, text=True, timeout=20)
+    return sorted({ln.split()[0].lower() for ln in r.stdout.splitlines() if ln.split()})
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scan", action="store_true", help="run cabling_map.py first")
@@ -97,8 +117,12 @@ def main():
         if kind == "unit":
             edges.add(tuple(sorted((f"{unit}-{port}", far))))
     log("# unit-to-unit links: " + (", ".join(f"{x} <-> {y}" for x, y in sorted(edges)) or "none"))
-    unk = [f"{u}-{p}" for u, p, link, _, partner in rows if link.startswith("up") and far_end(partner)[1] == "unknown"]
-    log("# up but no partner learned: " + (", ".join(unk) or "none"))
+    unk = [(u, p) for u, p, link, _, partner in rows if link.startswith("up") and far_end(partner)[1] == "unknown"]
+    log("# up but no partner learned: " + (", ".join(f"{u}-{p}" for u, p in unk) or "none"))
+    ips, names = {"sw1": boards.SW1_IP, "sw2": boards.SW2_IP}, hosts()
+    for u, p in unk:  # second look: ASIC FDB entries the map does not read
+        macs = asic_fdb(ips[u], p)
+        log(f"#   {u}-{p} ASIC FDB: " + (", ".join(f"{m} = {names.get(m, '?')}" for m in macs) or "nothing learned"))
     for c in changes:
         log("# " + c)
 
