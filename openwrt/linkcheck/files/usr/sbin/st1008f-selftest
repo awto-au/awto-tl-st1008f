@@ -30,12 +30,13 @@ STOCK="cpu=800,ddr=600,lx=175,sram=250"
 
 # Step bounds (s) = ceil(expected x 1.25) + 1 (the killer is a BusyBox `sleep`: 1 s resolution).
 # Expiry: TERM to the step's process group, item FAIL "timeout after N s".
-L_FAST=2	# /dev/mem + sysfs reads, one helper exec: < 0.2 s
+L_FAST=2	# clocks/mode/thermal/env/storm/kmemtest: /dev/mem + sysfs reads, < 0.2 s idle (docs/SELFTEST.md) x1.25 +1;
+		# loaded boot can exceed it (#108): expiry = one retry after flash idle, then FAIL
 # sfp: per cage 0.4 s (I2C 512 B x 9 bit / 100 kHz = 46 ms + ethtool/awk exec; >= 0.29 s at stock clocks) + 2 s; docs/SELFTEST.md#sfp
 L_SFP=$(( $(ls -d /sys/class/net/lan* 2>/dev/null | wc -l) * 4 / 10 + 2 ))
-L_ASIC=3	# 8 cages of reg + netdev + bridge reads: 1.0 s sw2, 1.23-1.53 s sw1 (5 links up, load 2.3) x1.25 -> 2 s, +1 (sleep resolution)
-L_FLASH=2	# 512 KiB slot + 896 KiB loader at 25.5 MHz dual I/O ~ 6 MB/s = 0.25 s + CRC
-L_SRAM=2	# 12 passes over <= 64 KiB from debugfs: ms
+L_ASIC=3	# 8 cages of reg + netdev + bridge reads: 1.0 s sw2, 1.23-1.53 s sw1 (5 links up, load 2.3) x1.25 -> 2 s, +1 (sleep resolution); expiry = retry, FAIL
+L_FLASH=2	# waits for 512 KiB slot + 896 KiB loader reads: 25.5 MHz dual I/O ~6 MB/s = 0.25 s + CRC; x1.25 +1; expiry = retry, FAIL
+L_SRAM=2	# waits for 12 passes over <= 64 KiB via debugfs: ms (< 0.2 s, docs/SELFTEST.md); x1.25 +1; expiry = retry, FAIL
 
 quiet=0
 console=0

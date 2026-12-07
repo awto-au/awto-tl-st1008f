@@ -39,6 +39,17 @@
 | mem | ceil(MEM_SECS × 1.25) + 1 | any pattern error; helper setup error |
 
 - Bound = ceil(expected × 1.25) + 1 s (the killer is a BusyBox `sleep`, 1 s resolution). Each step runs as `sh $0 --step ITEM` in its own process group (`setsid`); expiry = TERM to the group, item FAIL `timeout after N s`.
+- Bound derivation (what each bound waits for; expiry = TERM, one retry for bounds <= 3 s and sfp, then FAIL):
+
+| Step | Waits for | Expected | Source | Bound |
+|---|---|---|---|---|
+| clocks mode thermal env storm kmemtest | /dev/mem, sysfs, debugfs reads, one helper exec | < 0.2 s idle | #108 | 2 s (x1.25 + 1) |
+| flash | 512 KiB slot + 896 KiB loader read + CRC at 25.5 MHz | 0.25 s | 6 MB/s dual I/O | 2 s |
+| sfp | per cage `ethtool -m` A0 + A2 | 0.04-0.29 s per cage | #162 (below) | 0.4 s x cages + 2 s |
+| asic | 8 cages reg + netdev + bridge reads | 1.0-1.53 s | sw2 idle, sw1 load 2.3 | 3 s |
+| sram | 12 passes over <= 64 KiB | ms | #108 | 2 s |
+
+- Loaded boot (7.4-rc3 flash boot, 2026-11-21, #108): whole selftest 21-31 s, all PASS; sfp sweep 0.32 s (sw2) / 0.54 s (sw1) against 5 s. The fast steps still timed out at 2 s under load 3.9 (sw1 2026-11-06) and on first boot after sysupgrade; the retry after `flash_settle` covers that.
 - Order: clocks, mode, thermal, env, flash, sfp, asic, storm, kmemtest, sram, cpu, mem (cheap reads first; flash skipped when clocks found fast SPI).
 
 ### clocks + registers
