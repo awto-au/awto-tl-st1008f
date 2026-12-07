@@ -37,7 +37,7 @@ Status: cause hypothesised from code and datasheet (2026-12-07), not bench-confi
 
 - `fastread`, `dirmap` are runtime parameters (`/sys/module/spi_realtek_rtl/parameters/`); `sfcr2`, `sfrdr` are read-only at runtime (set on the kernel command line `spi_realtek_rtl.sfcr2=0x...`).
 - Promote 300-55 into `openwrt/patches/` only after the ladder passes at one clock above 25.5 MHz with `pio0c` or `win`.
-- DT alternative to the `fastread` upgrade: `m25p,fast-read;` in the flash node (same 0Ch).
+- Default on for every flash (owner 2026-12-07); opt-out `realtek,no-fast-read;` in the flash node or `fastread=0`. `m25p,fast-read;` gives the same 0Ch.
 
 ## Ladder (not yet run)
 
