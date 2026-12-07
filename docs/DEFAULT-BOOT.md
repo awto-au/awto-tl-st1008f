@@ -58,6 +58,7 @@ Chain-load from stock (#47 option A, live since 2026-10-11, fd16464).
 - Migrated: sw2 2026-11-20T09:12-09:14+11:00 (backups of u-boot-env, u-boot-env2, jffs2-log in `private/backup-155/`): install over ssh (read-back PASS), `uboot-chain-env apply --ssh`, warm reboot: stock CRC `3b9471ea` over 0x81000000-0x810efffb, our U-Boot ran, kernel started; `test-bad` PASS (check failed -> stock `boota` -> flash OpenWrt). Image 522,569 B, 460,407 B below the 0xeffc0 limit.
 - Refused: not 64 KiB aligned; end past 0x2EFFFF (`bootstate` 0x2F0000); RAM copy past stock U-Boot (0x83f00000); env/image length mismatch (host pre-check in `uboot-chain-env test|test-bad|apply`, before any board contact); `apply --allow-fallback` at a non-default size.
 - 960 KiB env: `ub_ld=cp.b 0x94200000 0x81000000 0xf0000`, `ub_ck=crc32 0x81000000 0xefffc 0x80ffff00; cmp.l 0x80ffff00 0x810efffc 1`.
+- sw2 slot carries `SYS_BOOTM_LEN=0x3000000` since 2026-12-08 (#202): `uboot-chain-install-ssh` read-back md5 `82d6aad3`, u-boot `20261208-102307`; warm `reboot` chains to it, ESC at the 2 s window gives the prompt, flash OpenWrt rc6d boots slot b, check-log clean. sw1 still the old limit.
 - Check: `python3 scripts/uboot_chain_layout.py --selftest` (default strings byte-equal to the live env; default rebuild of the live slots byte-identical; 960 KiB build + cross-length failures).
 - Migration (sw2 only; sw1 needs the owner's go), all with `UBOOT_CHAIN_SLOT=0xF0000`:
   - 1 back up env (`fw_printenv`) and `jffs2-log` (`head -c 0x100000 /dev/mtdblock4`) to `private/`.

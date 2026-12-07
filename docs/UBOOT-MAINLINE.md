@@ -29,7 +29,7 @@ Runs on the board: first boot 2026-10-10 (18 s from power-off to prompt via `ram
 | Env | `CONFIG_ENV_IS_NOWHERE`, `BOOTDELAY=-1` (stay at prompt) | no flash |
 | Commands | md mw cp cmp go bootm printenv setenv version echo itest sleep fdt dm help run; `dt databus\|addrbus\|fade\|xtalk\|mtest\|all` (`CMD_ST1008F_DT`, [DRAM.md](DRAM.md#dt-tests)); serial load `loadb loadx loady loads`; `hash md5sum sha1sum` (+ `-v`), `mtest`; `flshow`; net: dhcp ping tftpboot wget fastboot (udp) | `saveenv`, `ELF`, flash writes disabled |
 | `reset` | writes 1 to the switch-core `RST_GLB_CTRL` (`0xbb00000c`), waits 100 ms, prints `reset: chip still running` if it returns | `uboot-port/arch/mips/mach-otto/cpu.c:36-52`; GPIO21 low = board reset (stock `rtk.ko`), deliberately not driven |
-| Kernel decompress | `CONFIG_LZMA`, `SYS_BOOTM_LEN=0x1000000` | OpenWrt uImages are LZMA |
+| Kernel decompress | `CONFIG_LZMA`, `SYS_BOOTM_LEN=0x3000000` (48 MiB) | OpenWrt uImages are LZMA; zcdef/l3fix3 kernels unpack to 32.96 MiB (#202) |
 | DTB | `OF_SEPARATE`, appended to `u-boot.bin` | one flat file for `go` |
 
 ## Build, load, test
