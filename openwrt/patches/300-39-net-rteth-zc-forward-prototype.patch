@@ -388,6 +388,41 @@ Subject: [PATCH] net: rteth: in-place UDP forward without an skb, behind a modul
 +	}
 +}
 +
++/* A flowtable has ONE flow block for all its devices; DSA hands every user port's BIND to the conduit with that same
++ * block: one refcounted callback per block, else the 2nd lan device of a flowtable is -EBUSY (#205).
++ */
++static int zc_ft_setup(struct flow_block_offload *f, void *ident)
++{
++	struct flow_block_cb *cb;
++
++	if (f->binder_type != FLOW_BLOCK_BINDER_TYPE_CLSACT_INGRESS)
++		return -EOPNOTSUPP;
++	f->driver_block_list = &zc_ft_cb_list;
++	cb = flow_block_cb_lookup(f->block, zc_ft_cb, ident);
++	switch (f->command) {
++	case FLOW_BLOCK_BIND:
++		if (!cb) {
++			cb = flow_block_cb_alloc(zc_ft_cb, ident, ident, NULL);
++			if (IS_ERR(cb))
++				return PTR_ERR(cb);
++			flow_block_cb_add(cb, f);
++			list_add_tail(&cb->driver_list, &zc_ft_cb_list);
++		}
++		flow_block_cb_incref(cb);
++		return 0;
++	case FLOW_BLOCK_UNBIND:
++		if (!cb)
++			return -ENOENT;
++		if (!flow_block_cb_decref(cb)) {
++			flow_block_cb_remove(cb, f);
++			list_del(&cb->driver_list);
++		}
++		return 0;
++	default:
++		return -EOPNOTSUPP;
++	}
++}
++
 +static bool rteth_zc_forward(struct rteth_ctrl *ctrl, int ring, int slot, struct rteth_frag *frag)
 +{
 +	struct rteth_rx_info *rxi = &ctrl->rx_info[ring];
@@ -638,7 +673,7 @@ Subject: [PATCH] net: rteth: in-place UDP forward without an skb, behind a modul
  	struct dsa_port *dp;
  
 +	if (type == TC_SETUP_FT)	/* nftables flowtable offload, handed down by the DSA user port (#148) */
-+		return flow_block_cb_setup_simple(type_data, &zc_ft_cb_list, zc_ft_cb, netdev_priv(dev), netdev_priv(dev), true);
++		return zc_ft_setup(type_data, netdev_priv(dev));
 +
  	if (!netdev_uses_dsa(dev))
  		return -EOPNOTSUPP;

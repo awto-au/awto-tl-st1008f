@@ -63,6 +63,7 @@
 
 - Checked on hardware 2026-12-07 (`openwrt-ours-zcdef`, sw2): every Default row reads as listed after a RAM boot; `tx_by_cpu` reclaim and the zc + flowtable cells: [NAT-STACK-RESULTS.md](NAT-STACK-RESULTS.md#separate-set-openwrt-ours-zcdef-boot-defaults-as-shipped-158-slice-1-sw2-2026-12-07).
 - Left off (tie or loss in [FINDINGS.md](FINDINGS.md)): `tx_by_cpu`, eth0 `noqueue`, threaded NAPI / pinning, RPS, UDP GRO forwarding, ring split (`300-43`), `cpuq_drop_pages` change (driver default 1024 stays), IRQ pin.
+- Flowtable `flags offload` with several lan devices binds (one refcounted callback per flow block, `300-39`; was EBUSY, #205); checked 2026-12-07: zc fed by it, TCP -P4 1777 Mbit/s ([OPENWRT-BUMP.md](OPENWRT-BUMP.md#rc6b-zc-flowtable-bind-fix--1g-10g-full-duplex-link-modes-sw2-ram-boot-2026-12-07-205)).
 - Controlled rows measured the zc path with the static rule pair; flows fed from the flowtable (`flags offload`) have only single-run history numbers ([history/NAT-HISTORY.md](history/NAT-HISTORY.md#in-place-forward-prototype-no-skb-2026-11-06-300-39-148-140)). A controlled flowtable-fed row (`nat-hw` + zc) is still to be measured (#158).
 - Rollback:
   - zc off at boot: `uci set system.@system[0].st1008f_zc=0; uci commit system`.

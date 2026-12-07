@@ -123,7 +123,7 @@ index 399f727b2a7f..1ebc99fffe5d 100644
  
  	/* Hand frag over to switch */
  	dma_wmb();
-@@ -1400,6 +1467,463 @@ static int rteth_append_skb(struct sk_buff *skb, struct rteth_rx_info *rx, unsig
+@@ -1400,6 +1467,498 @@ static int rteth_append_skb(struct sk_buff *skb, struct rteth_rx_info *rx, unsig
  	return 0;
  }
  
@@ -379,6 +379,41 @@ index 399f727b2a7f..1ebc99fffe5d 100644
 +	}
 +}
 +
++/* A flowtable has ONE flow block for all its devices; DSA hands every user port's BIND to the conduit with that same
++ * block: one refcounted callback per block, else the 2nd lan device of a flowtable is -EBUSY (#205).
++ */
++static int zc_ft_setup(struct flow_block_offload *f, void *ident)
++{
++	struct flow_block_cb *cb;
++
++	if (f->binder_type != FLOW_BLOCK_BINDER_TYPE_CLSACT_INGRESS)
++		return -EOPNOTSUPP;
++	f->driver_block_list = &zc_ft_cb_list;
++	cb = flow_block_cb_lookup(f->block, zc_ft_cb, ident);
++	switch (f->command) {
++	case FLOW_BLOCK_BIND:
++		if (!cb) {
++			cb = flow_block_cb_alloc(zc_ft_cb, ident, ident, NULL);
++			if (IS_ERR(cb))
++				return PTR_ERR(cb);
++			flow_block_cb_add(cb, f);
++			list_add_tail(&cb->driver_list, &zc_ft_cb_list);
++		}
++		flow_block_cb_incref(cb);
++		return 0;
++	case FLOW_BLOCK_UNBIND:
++		if (!cb)
++			return -ENOENT;
++		if (!flow_block_cb_decref(cb)) {
++			flow_block_cb_remove(cb, f);
++			list_del(&cb->driver_list);
++		}
++		return 0;
++	default:
++		return -EOPNOTSUPP;
++	}
++}
++
 +static bool rteth_zc_forward(struct rteth_ctrl *ctrl, int ring, int slot, struct rteth_frag *frag)
 +{
 +	struct rteth_rx_info *rxi = &ctrl->rx_info[ring];
@@ -587,7 +622,7 @@ index 399f727b2a7f..1ebc99fffe5d 100644
  static int rteth_hw_receive(struct rteth_rx_info *rx_info, int budget)
  {
  	struct rteth_ctrl *ctrl = rx_info->ctrl;
-@@ -1449,6 +1973,10 @@ static int rteth_hw_receive(struct rteth_rx_info *rx_info, int budget)
+@@ -1449,6 +2008,10 @@ static int rteth_hw_receive(struct rteth_rx_info *rx_info, int budget)
  			goto recycle;
  		}
  
@@ -598,7 +633,7 @@ index 399f727b2a7f..1ebc99fffe5d 100644
  		if (is_head) {
  			skb = rteth_create_skb(rx_info, frag);
  			if (unlikely(!skb)) {
-@@ -1473,6 +2001,7 @@ static int rteth_hw_receive(struct rteth_rx_info *rx_info, int budget)
+@@ -1473,6 +2036,7 @@ static int rteth_hw_receive(struct rteth_rx_info *rx_info, int budget)
  			}
  		}
  
@@ -606,7 +641,7 @@ index 399f727b2a7f..1ebc99fffe5d 100644
  		rx_info->page[slot] = new_page;
  		rx_info->offset[slot] = new_offset;
  		rx_data->frag[slot].dma = page_pool_get_dma_addr(new_page) +
-@@ -1483,6 +2012,9 @@ static int rteth_hw_receive(struct rteth_rx_info *rx_info, int budget)
+@@ -1483,6 +2047,9 @@ static int rteth_hw_receive(struct rteth_rx_info *rx_info, int budget)
  		rx_info->slot = (slot + 1) % RTETH_RX_RING_SIZE;
  	}
  
@@ -616,7 +651,7 @@ index 399f727b2a7f..1ebc99fffe5d 100644
  	spin_lock(&ctrl->rx_lock);
  	ctrl->cfg->update_counter(ctrl, rx_info->id, work_done);
  	dev->stats.rx_packets += rx_packets;
-@@ -1518,6 +2050,7 @@ static int rteth_rxq_show(struct seq_file *m, void *unused)
+@@ -1518,6 +2085,7 @@ static int rteth_rxq_show(struct seq_file *m, void *unused)
  
  	for (int r = 0; r < RTETH_RX_RINGS; r++)
  		seq_printf(m, "ring%d_frames %lu\n", r, READ_ONCE(ctrl->rx_info[r].pkts));
@@ -624,12 +659,12 @@ index 399f727b2a7f..1ebc99fffe5d 100644
  	for (int i = 0; i < ARRAY_SIZE(rteth_rxq_fields); i++) {
  		regmap_read(ctrl->map, rteth_rxq_fields[i].reg, &v);
  		seq_printf(m, "%s %u\n", rteth_rxq_fields[i].name, (v >> rteth_rxq_fields[i].shift) & 0x1f);
-@@ -1768,6 +2301,9 @@ static int rteth_setup_tc(struct net_device *dev, enum tc_setup_type type, void
+@@ -1768,6 +2336,9 @@ static int rteth_setup_tc(struct net_device *dev, enum tc_setup_type type, void
  	struct dsa_switch *ds;
  	struct dsa_port *dp;
  
 +	if (type == TC_SETUP_FT)	/* nftables flowtable offload, handed down by the DSA user port (#148) */
-+		return flow_block_cb_setup_simple(type_data, &zc_ft_cb_list, zc_ft_cb, netdev_priv(dev), netdev_priv(dev), true);
++		return zc_ft_setup(type_data, netdev_priv(dev));
 +
  	if (!netdev_uses_dsa(dev))
  		return -EOPNOTSUPP;

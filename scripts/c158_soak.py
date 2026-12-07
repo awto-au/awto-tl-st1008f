@@ -37,9 +37,10 @@ def nbrun(*args, tmo=300):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--secs", type=int, default=60)
+    ap.add_argument("--mode", default="nat-ft", help="nat-ft (static rule pair feeds zc) or nat-hw (flowtable flags offload feeds zc, #205)")
     a = ap.parse_args()
     nbrun("setup", tmo=120)
-    nbrun("mode", "nat-ft")
+    nbrun("mode", a.mode)
     try:
         nb.sw(f"echo 1 > {zb.P}/zc")
         for rev in (False, True):

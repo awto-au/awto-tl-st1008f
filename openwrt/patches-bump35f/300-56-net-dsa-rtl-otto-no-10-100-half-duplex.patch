@@ -1,0 +1,20 @@
+From: Dan <dan@awto.au>
+Subject: [PATCH] net: dsa: rtl_otto: advertise only 1000/2500/5000/10000 full duplex, no 10/100, no half duplex (#205)
+
+- `otto_mac_phylink_get_caps` masks `MAC_10 | MAC_100` (both include half duplex) out of the SoC's `mac_capabilities`.
+- phylink limits every PHY / SFP module advertisement to the MAC caps, so copper PHYs and modules lose 10/100/half at every boot.
+- Side effect: `100BASEX` leaves `supported_interfaces`.
+---
+diff --git a/drivers/net/dsa/rtl_otto/otto_mac.c b/drivers/net/dsa/rtl_otto/otto_mac.c
+--- a/drivers/net/dsa/rtl_otto/otto_mac.c
++++ b/drivers/net/dsa/rtl_otto/otto_mac.c
+@@ -348,7 +348,8 @@ void otto_mac_phylink_get_caps(struct dsa_switch *ds, int port,
+ {
+ 	struct dsa_port *dp = dsa_to_port(ds, port);
+ 	struct otto_dsa_priv *priv = ds->priv;
+-	unsigned long caps = priv->r->mac_capabilities;
++	/* 1000/2500/5000/10000 full duplex only: no 10/100, no half duplex (owner 2026-12-07, #205) */
++	unsigned long caps = priv->r->mac_capabilities & ~(MAC_10 | MAC_100);
+ 
+ 	/* TODO: This needs to take into account the MAC to SERDES mapping */
+ 	config->mac_capabilities = caps;

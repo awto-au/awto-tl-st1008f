@@ -36,8 +36,8 @@ static bool glct_1000bx(const u8 *id)
 
 int rtk_sfp_iface(int cage, const char **why)
 {
-	/* every SerDes interface of sfp_core is one the RTL9303 can run */
-	static const unsigned int chip = SFP_IFBIT(SFP_IF_100BX) | SFP_IFBIT(SFP_IF_1000BX) | SFP_IFBIT(SFP_IF_SGMII) |
+	/* 1G-10G full duplex only, no 100BASE-X: twin of Linux 300-56 (#205) */
+	static const unsigned int chip = SFP_IFBIT(SFP_IF_1000BX) | SFP_IFBIT(SFP_IF_SGMII) |
 					 SFP_IFBIT(SFP_IF_2500BX) | SFP_IFBIT(SFP_IF_10GR);
 	u8 id[96];
 	unsigned int mask;

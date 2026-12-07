@@ -56,7 +56,9 @@ GENERATOR_10G_IP = "192.168.25.71"  # unused (remote path); decommissioned
 GENERATOR_CONTAINER = "ix-nat-bench-nat-bench-1"
 GEN_DIR = Path(__file__).resolve().parent.parent / "tmp/nat-bench-gen"   # local generator's "/tmp/<file>" helpers
 SW_IP = BENCH_IP               # sw2 bench unit (scripts/boards.py)
+FT_EXTRA = os.environ.get("NAT_FT_EXTRA_DEVS", "")  # more flowtable devices, e.g. "lan7, lan5": several lan ports in one flowtable (#205)
 SW_PORT = os.environ.get("NAT_SW_PORT", "lan1")   # sw2 uplink toward sw1/selwyn: the cage that is cabled (2026-11-17: lan2)
+FT_DEVS = SW_PORT + (", " + FT_EXTRA if FT_EXTRA else "")
 LAN_VID, WAN_VID = 991, 992    # test-only VIDs, tagged on SW_PORT only
 SW_LAN, SW_WAN = "10.99.1.1", "10.99.2.1"
 H_LAN, H_WAN = "10.99.1.2", "10.99.2.2"
@@ -356,7 +358,7 @@ def set_mode(mode: str) -> int:
         raise SystemExit("FAIL: mode nat/ft needs nf_tables; this kernel has none")
     rules = ["table inet nattest {"]
     if ft:
-        rules += [f"  flowtable ft {{ hook ingress priority 0; devices = {{ {SW_PORT} }}; {'flags offload;' if hw else ''} }}",
+        rules += [f"  flowtable ft {{ hook ingress priority 0; devices = {{ {FT_DEVS} }}; {'flags offload;' if hw else ''} }}",
                   "  chain ftadd { type filter hook forward priority 0; policy accept;",
                   "    meta l4proto { tcp, udp } flow add @ft", "  }"]
     if nat:
