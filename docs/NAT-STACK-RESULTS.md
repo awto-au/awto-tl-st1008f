@@ -137,7 +137,20 @@ Not part of the A/B/C comparison: different generator, different path, no NAT. S
 - Mechanism (`net/core/dev.c` `netdev_pick_tx`, v7.3): `sk_tx_queue_get()` returns -1 once `sk_tx_queue_mapping_jiffies` is older than `txq_reselection_ms`; the flow is then re-picked by XPS from `skb->sender_cpu`, without the `ooo_okay` check. Added by net: allow busy connected flows to switch tx queues (Eric Dumazet, 2025-10-13); its documentation says switching "can introduce reorders".
 - mlx4_en: `mlx4_en_select_queue()` is `netdev_pick_tx()` (num_tc 0: `% num_tx_rings_p_up`); `mlx4_en_activate_tx_ring()` installs XPS cpu i -> queue i (`/sys/class/net/enp8s0/queues/tx-*/xps_cpus` = one CPU each, read). The driver has no own hashing; the behaviour is core policy plus the driver's default XPS map.
 - IRQ affinity is not the XPS map: irqbalance keeps moving the `mlx4-N` IRQs (effective CPUs differed before/after every run, many on CPUs 1, 2, 9, 11), so TX completion and ACK processing do not run on the CPU whose queue XPS picked.
-- Not verified: that `txq_reselection_ms=0` removes the retransmits (a sysctl change, not made); that the queue changes cause the reordering rather than coincide with it (needs the sysctl or no-XPS A/B); 1-queue result (4542 -> 3) already supports it. Draft drivers-side alternative (no default XPS map): `tmp/mlx4_en-fix/0001-net-mlx4_en-no-default-XPS-map.diff`, compiles against the 7.3.6 headers (`tmp/logs/mlx4_en_build.log`), not loaded, not run.
+#### A/B: `net.core.txq_reselection_ms` 1000 vs 0 (#199, 2026-12-07 16:58-17:02 +10:00)
+
+- Tool: `scripts/retr_resel_ab.py --run` (order 1000, 0, 1000; per block `retr_queues.py` -P1 -R 15 s, then `retr_capture.py --var baseline` -P2 -R 3 x 15 s). Same path, pinning and settings as above; only the sysctl differs; original 1000 restored and read back (`sysctl`) after the last block. No NIC setting touched.
+
+| Block | -P1 retransmits | -P1 queues >1 % / queue changes | -P2 retransmits (3 runs) | Mbit/s |
+|---|---:|---:|---|---:|
+| 1000 | 125 | 6 / 8 | 2939 / 824 / 2004 | 9395-9398 |
+| 0 | 0 | 1 / 0 | 0 / 367 / 0 | 9396-9399 |
+| 1000 again | 919 | 5 / 4 | 4400 / 2501 / 1088 | 9391-9397 |
+
+- With 0 the -P1 flow stays on one queue for the whole run and has 0 retransmits at 16 queues; throughput unchanged. -P2: 367 retransmits in one run of three, 0 in the other two, against 824-4400 per run at 1000.
+- Remaining 367 at 0: not explained (2 flows, other queue switches via `ooo_okay`, or a different cause); one set only.
+- Cause attribution: the sysctl is the only variable, but each block is a single set and the 1000 blocks vary 125-919 (-P1); the direction is consistent across both 1000 blocks.
+- Not tried: setting 0 permanently (not persisted), no-XPS driver patch (not applied; draft `tmp/mlx4_en-fix/0001-net-mlx4_en-no-default-XPS-map.diff` compiles against 7.3.6 headers, `tmp/logs/mlx4_en_build.log`), repeats.
 
 ## Separate set: openwrt-ours-zcdef, boot defaults as shipped (#158 slice 1, sw2, 2026-12-07)
 
