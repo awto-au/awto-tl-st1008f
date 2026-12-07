@@ -7,7 +7,7 @@
 - First step = stock SPI (baseline md5). Each later step must match; the ladder stops after the first
   failing step. Time per read = Linux flash throughput.
 - Per step, per read mode (runtime sysfs params of spi_realtek_rtl, absent ones skipped): `pio13` = dirmap 0 +
-  fastread 0 (spi-nor's 13h), `pio0c` = dirmap 0 + fastread 1 (0Ch + dummy, patch 300-55), `win` = dirmap 2.
+  fastread 0 (spi-nor's 13h), `pio0c` = dirmap 0 + fastread 1 (0Ch + dummy, patch 300-56), `win` = dirmap 2.
   Tests per mode: md5 of the 29 MiB firmware mtdblock, md5 of 4 MiB read as 65536 x 64 B and of 1.3 MB as
   100000 x 13 B from the mtd char device (one flash command each, like JFFS2 node reads; odd tails).
 - After the last step a baseline-clock step is re-run (restore + recheck). `--dry-run` prints the plan.
@@ -77,7 +77,7 @@ def main() -> int:
     ap.add_argument("steps", nargs="*", default=STEPS, help="D:CODE, first = baseline")
     ap.add_argument("--modes", default=",".join(MODES), help="read modes in order (default all)")
     ap.add_argument("--image", default="mainline-kernel", help="--then image; needs the spi_realtek_rtl params "
-                    "(300-07; fastread = 300-55 built in). Default: plain 7.4 initramfs")
+                    "(300-07; fastread = 300-56 built in). Default: plain 7.4 initramfs")
     ap.add_argument("--dry-run", action="store_true", help="print the plan, touch no hardware")
     a = ap.parse_args()
     modes = a.modes.split(",")

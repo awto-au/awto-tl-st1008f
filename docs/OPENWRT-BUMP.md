@@ -173,3 +173,96 @@ Images (`build_openwrt.py --kernel mainline [--debug]`, rc 0 each):
 - Built: `./dev.py build-openwrt --kernel mainline --flash --tag rc3` -> `tmp/openwrt-7.4rc3-sysupgrade.bin` (r38460-27663a017a). Flashed to sw2 2026-11-18T15:50+11:00: boots, slot confirmed, PCS driver initialises, SerDes configure, 10G uplink up.
 - Upstream PCS commits newer than sw1's image that bear on its stuck RX calibration (#171): e2ed57b957, 15eb30ddfd.
 - Not done: sw1 flash (owner request), plain-kernel build on the new pin, NAT re-measure.
+
+## Bump 2026-12-07 dee2ff6a77 -> 35f268a4d4
+
+- Pin `dee2ff6a77` (2026-11-21) -> `35f268a4d4` (2026-12-06, 'realtek: dsa: support MAB on locked ports'): 304 commits, 82 under `target/linux/realtek`. Kernel stays 6.18 upstream; our v7.4-rc4 overlay is ours. Host only, no hardware.
+- Done on copies, shared trees untouched (`tmp/openwrt`, `tmp/openwrt-build`, `tmp/linux-v7.4`, `openwrt/patches`): pin tree `/home/dan/st1008f-scratch/openwrt-bump35f-pin`, build tree `.../openwrt-bump35f`, Linux tree `.../linux-bump35f`, rebased series `openwrt/patches-bump35f/` (working copy `tmp/patches-bump35f/`), tree patch `openwrt/patches-bump35f/openwrt-tree.patch` (platform.sh context; working copy `tmp/bump35f-tree/`).
+- Env overrides (default = the shared paths): `ST1008F_OWRT_PIN_TREE`, `ST1008F_OWRT_COMMIT`, `ST1008F_PATCH_DIR`, `ST1008F_LINUX_TREE`, `ST1008F_OPENWRT_TREE`, `ST1008F_TREE_PATCH`. Source `tmp/benv.sh` (first four) for `patch_survey.py` / `patch_rebase.py` / `mainline_build_check.py`.
+- `scripts/patch_survey.py`: applies the whole series, continues after a failure, prints clean / offset / fuzz / REJECT per patch.
+- Adoption (after sw2 sign-off): `OWRT_COMMIT` + `tmp/openwrt` + feeds to the new pin, `openwrt/patches-bump35f/*.patch` over `openwrt/patches/` (then delete that dir), its `openwrt-tree.patch` over `openwrt/backport-6.18/openwrt-tree.patch`, then delete the overrides' use.
+
+### Upstream renames and API changes that hit every patch
+
+- `c59fd6191a`: `drivers/net/dsa/rtl83xx/` -> `rtl_otto/`, files `otto_*` (`l3.c` -> `otto_l3.c`, ...), own Makefile. `mainline_build_check.DSA_DIR` picks the directory from the pin tree (both pins work); the series paths were rewritten.
+- `0b2a70ff03`: `rteth_hw_receive(rx_info, budget)`, helpers take the ring struct and the slot (`rx->slot`); `612567579c`: per-SoC `create_skb` (RTL838x header alignment only); `73fbf41590`: `rx_info->more`.
+- `c493b63a24`: PCS helper names (`set_ip_mode` -> `set_mode_override`, `set_mac_driven_mode` -> `set_swcore_mode`).
+- `043-v7.4` i2c backport, `301` swiotlb (RTL931x), `825` rtl8_4ap tag (RTL960x), `400` ubi: not taken (other SoCs / not needed).
+
+### Series, patch by patch (53 patches on the new pin)
+
+Counts: 34 clean, 18 offset, 3 fuzz (before refresh) -> 9 ported, 1 hunk dropped, 1 new, 0 patches dropped.
+
+| Patch | Upstream overlap | Action | Status | Note |
+|---|---|---|---|---|
+| 300-01/02/03, 330, 331, 712, 714, 718, 722 (verbatim) | 300-01, 330, 712, 714, 718 (renamed `otto-switch`), 722 touched | keep | offset/fuzz, applies | taken from the pin tree by glob |
+| 344, 644 (generic pending) | refreshed only | keep | applies | `PENDING73`/`HACK73` names still exist |
+| 300-04/05/07/13/19/21/22/23/24 | none | keep | offset or clean | `board-realtek.c` context moved |
+| 300-06, 16, 18, 41, 47-51, 53 | none | keep | clean | |
+| 300-08, 09, 46 | 300-46 = 744; 744 changed by line numbers only | keep | 09, 46 refreshed (fuzz) | 300-09 regenerated |
+| 300-10 | `81aef51d32` renames `at_least` -> `min_pref_len` | drop 1 of 9 hunks | applies | upstream equivalent |
+| 300-11 | `0b2a70ff03` `rteth_hw_receive(rx_q, ...)` | adapt | ported | `tx_pending` hunk in `rteth_poll_rx` |
+| 300-12 | `0b2a70ff03` (receive path only) | keep | applies (fuzz 2 hunk, builds) | TX doorbell, reclaim: not upstream |
+| 300-17 | l3 rename, `81aef51d32`, `9285edcb61` (debugfs) | keep | offset | no `l3_onlink` / default route upstream |
+| 300-20 | `10658eef27` (CPU out of unknown-UC mask), `612567579c` (`create_skb`), `a1aaea30d8` (NEW_SA) | adapt | ported | see below; shared header edited |
+| 300-25, 27, 40, 54 | none (RX path changed around them) | keep | offset | |
+| 300-26 | `c59fd6191a` rename; storm files not upstream | adapt | ported | `otto_storm.c/.h`, Makefile + include in `otto_dsa.c` |
+| 300-28 | `0b2a70ff03` (descriptor access reshaped) | adapt | ported | helper `rteth_rx_frag(rx_data, slot)`; `rteth_create_skb` takes the frag |
+| 300-35 | `ba0838f739`, `b71c6e6c90`, ... PCS refactor | keep | fuzz, regenerated | debugfs only reads pages |
+| 300-36 | `c493b63a24` rename | adapt | ported | retry calls `rtpcs_93xx_sds_set_mode_override` |
+| 300-37 | tc qdisc callbacks prefixed (`dbe5812d55`); no TCP-flags key upstream | keep | offset | |
+| 300-38, 45 | `0b2a70ff03` | adapt | ported | `rteth_poll_rx` context |
+| 300-39 | `0b2a70ff03`, `73fbf41590` | adapt | ported | flow table block moved above the new `rteth_hw_receive`; `is_tail` -> `!more`, `ring` -> `rx_info->id` |
+| 300-43 | `0b2a70ff03` | adapt | ported | `rteth_zc_ring_match(rx_info->id)` |
+| 300-52 | PCS refactor around `rxcal` | keep | offset | |
+| 300-30 | none | keep | clean | |
+| 300-32, 33 | none | keep | not in the 7.x series | 6.18 flow only |
+| 300-55 (new) | `043-v7.4` i2c backport (`8962cf8a75`) | add | applies | sda_num set before adapter registration; cage 1 = SDA 0; drop when the base tag has it |
+
+- Shared header `shared/rtl930x-nic/rtl930x_nic.h`: `rtl930x_nic_enable()` writes `L2_UNKN_UC_FLD_PMSK` only when `RTL930X_NIC_UNKN_UC_TO_CPU` (default 1 = U-Boot; Linux defines 0 in 300-20, per `10658eef27`: DSA owns the mask). `rtl930x_nic_rx_tag()`: NEW_SA (`tag[6]` bit 7) without a reason = not offloaded (`a1aaea30d8`).
+- `mainline_patch_check.py` still names the old `rtl83xx` path (legacy script, not changed).
+
+### Upstream commits read (git show), by area
+
+RX path (RTL838x-only parts do not touch RTL930x):
+- `0b2a70ff03`, `612567579c`, `73fbf41590`: see above. `73fbf41590` fixes a truncated packet: a jumbo frame dropped before its last fragment cleared the skb, and a tail fragment in the next poll was taken as a new head. Relates to #149 and #160 (bad skb reaching GRO); it does not explain the #160 core-608 corruption pattern (`__d_lookup_rcu`, `ipv6_getorigdst`) on its own. Re-test both on the new image.
+- `1887aaf819`, `2e0be1910d`: RTL838x only (CPU port enable register, STP table on stop). No effect on RTL930x.
+- `a1aaea30d8`: NEW_SA frames from a locked port are not marked offloaded; ported into the shared RX tag decode.
+- `10658eef27` (outside the requested list): unknown unicast no longer floods to the CPU; Linux must not set the CPU bit.
+
+PCS (RTL93xx, `pcs-rtl-otto.c`, no register-sequence change except where noted):
+- `cf2f741148`, `c2ec830944`, `7e75fb27e5`: analog power control shared; 7e75fb27e5 RTL931x only.
+- `ba0838f739`: cached mode/submode updated only after successful programming (failed PLL migration no longer leaves a stale active mode).
+- `6796c9d4d4`, `c493b63a24`, `b71c6e6c90`, `35b927e109`, `e2c87fb5e5`: setter consolidation; `b71c6e6c90`: PLL migration now forces local OFF (RTL930x); 35b927e109: migration quiesces with local OFF only. Order of SerDes bring-up changes: verify on hardware.
+- `7441449e43`: 10GBase-R link from PCS RX status instead of `MAC_LINK_STS` (RTL9313 DAC stuck MAC bit, reboot cleared it). Same symptom class as #171 (stuck until reboot), different counter; adopted as is (files copy).
+- `9d18a2a1b6`: idle SerDes powered down when no port is enabled. Changes cage behaviour on link down / mode switch: verify with `sfpwatch` and the M1/M3 transitions.
+
+DSA:
+- `311e9d64ce`: RTL930x force-mode writes keep EEE bits; `ethtool --set-eee` survives phylink reconfig. No overlap with ours.
+- `35f268a4d4`: MAB accepted (`BR_PORT_MAB`), nothing else.
+- `c59fd6191a`, `936a9a06c8`, `10658eef27`, `8bec91b688`/`617ea11c6a` (RTL838x priority): see above, otherwise RTL838x/839x/931x.
+
+Boards:
+- `62de45cdc1` TL-ST5008F v2.0 (RTL9303, 8 SFP+): sibling, no ASIC difference that matters. Differences to our `mainline/tplink-tl-st1008f-v2.dts`: SFP TX-disable sits on the LED shift chain (ours: PCA9534-style I2C expander `gpioexp0` + mode switch, `led-set` per port); `pinmux_disable_spi0` only (ours also CS0/CS1 pins); 256 MiB lowmem + 256 MiB highmem map; console 38400; no `led_set` node. SFP `mod-def0-gpio` GPIO0-7 and `i2c_mst1` with eight channels match ours. Nothing to adopt.
+- `rtl930x.dtsi` unchanged in range; our tree patch applies except one `platform.sh` context line (`zyxel,xgs1930-28` added upstream).
+
+Base files (new in range, bear on the image):
+- `5e8616ee62`: `ustp` joins the router default packages; `config_generate` sets `stp=1`, `priority=61440` on the generated bridge when `/sbin/ustpd` exists. Our image: `st1008f-linkcheck` and `default-boot` set `stp=1`, `forward_delay=2` (kernel STP). Decision needed: keep ustpd (RSTP, ~3 s edge) or `CONFIG_PACKAGE_ustp=n`.
+- `81e046aeb2`, `11d449b51e`, `87b6393560`: `/etc/profile` no longer preserved on upgrade; profile snippets in `/usr/lib/profile.d`. `sysupgrade` / `80_mount_root` gained `profile_migrate`. Our A/B upgrade script (`st1008f-ab.sh`) is unaffected by the diff; re-test one A/B sysupgrade.
+- Generic: pending `700`/`701`, hack `911`/`940` refreshed only; 6.18.66.
+
+### Kernel base trial (patch_survey.py, same OpenWrt pin, no build)
+
+- v7.4-rc5 and v7.4-rc6 (`KERNEL_BASE=...`, own worktrees): no reject. Fuzz only in verbatim 300-01, 712, 722 and 300-46 (as on rc4).
+- rc6: 300-55 no longer applies, the i2c sda_num fix is in the tag: drop 300-55 with the move.
+- rc4 -> rc6 move itself (PIN in `kernel_base.py`, `config-7.4` regen, plain build) not done.
+
+### Build result (host)
+
+Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e` / `cc975fd147`):
+- Plain kernel (`mainline_build_check.py`, series on rc4): 0 warnings.
+- `build_openwrt.py --kernel mainline --tag=-bump35f`: rc 0 (cold tree: tools + toolchain + world ~35 min; image step 117 s) -> `tmp/tftp/openwrt-ours-bump35f-initramfs.bin` 10,566,941 B (+ `-std`), `tmp/openwrt-ours-bump35f-sysupgrade.bin` 11,272,499 B.
+- `--flash --tag=-bump35f-flash`: rc 0 -> `tmp/tftp/openwrt-7.4-bump35f-flash-initramfs.bin` 10,569,425 B, `tmp/openwrt-7.4-bump35f-flash-sysupgrade.bin` 11,272,880 B (A/B layer; not flashed).
+- First build failed on `kmod-mdio-netlink` ("package version is invalid", `7.4_rc4.1.3.2`): the `mdio-netlink` version edit in `overlay_73` runs before `feeds update` on a fresh tree and finds no file. Edited by hand, rerun passed. Fix in the script: apply that edit after `feeds()`.
+- Rebased series kept in `openwrt/patches-bump35f/` (tree patch included); `openwrt/patches/` untouched.
+

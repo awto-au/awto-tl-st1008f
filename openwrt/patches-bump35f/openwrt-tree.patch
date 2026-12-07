@@ -1,0 +1,323 @@
+OpenWrt-tree overlay for TL-ST1008F v2 (#73), applied by scripts/build_openwrt.py with git apply:
+- DTS: gpio-keys M1/M2/M3 -> mode-switch node (300-06, cage@N children); spi0 dirmap window (300-07);
+  gpio0 applies pinmux_disable_spi0* (cage presence GPIO3-7, #29); eth0 MAC from u-boot-env ethaddr via nvmem (#86);
+  3V3 fixed regulator as vcc-supply of spi-nor + pca9534 (#124);
+  chosen bootargs + watchdog.open_timeout=92 (#138);
+  GPIO21 wdt-gpio disabled (#166: unfed after open_timeout -> reset ~94 s; #18);
+  A/B layout (#117): jffs2-log 0xf0000 + bootstate 64 KiB, firmware_a / firmware_b 14.5 MiB with openwrt,cmdline-match
+- image/rtl930x.mk: IMAGE_SIZE 14848k (one slot), DEVICE_COMPAT_VERSION 2.0 (1.0 = one 29 MiB firmware)
+- base-files platform.sh: tl-st1008f-v2 -> st1008f_ab_upgrade (writes the inactive slot, linkcheck files);
+  board.d 05_compat-version: device compat 2.0 (matches the image)
+- rtl930x/config-6.18: MIPS_PLATFORM_DEVICES + TPLINK_ST1008F_MODE_SWITCH + TPLINK_ST1008F_LEDS (300-16, #120) built in; MIPS_CMDLINE_DTB_EXTEND;
+  (DT bootargs + U-Boot bootargs: st1008f.mode/boot from bootsel, #73)
+
+diff --git a/target/linux/realtek/base-files/etc/board.d/05_compat-version b/target/linux/realtek/base-files/etc/board.d/05_compat-version
+index a390f421d5..b15755b4d0 100644
+--- a/target/linux/realtek/base-files/etc/board.d/05_compat-version
++++ b/target/linux/realtek/base-files/etc/board.d/05_compat-version
+@@ -13,6 +13,9 @@ hpe,1920-24g-poe-180w|\
+ hpe,1920-24g-poe-370w)
+ 	ucidef_set_compat_version "1.1"
+ 	;;
++tplink,tl-st1008f-v2)
++	ucidef_set_compat_version "2.0"	# A/B slots (#117)
++	;;
+ zyxel,gs1900-8-a1|\
+ zyxel,gs1900-8-b1|\
+ zyxel,gs1900-8hp-a1|\
+diff --git a/target/linux/realtek/base-files/lib/upgrade/platform.sh b/target/linux/realtek/base-files/lib/upgrade/platform.sh
+index 6f25b4e3f3..52d9df9335 100644
+--- a/target/linux/realtek/base-files/lib/upgrade/platform.sh
++++ b/target/linux/realtek/base-files/lib/upgrade/platform.sh
+@@ -132,6 +132,9 @@ platform_do_upgrade() {
+ 		tplink_sg2xxx_fix_mtdparts
+ 		default_do_upgrade "$1"
+ 		;;
++	tplink,tl-st1008f-v2)
++		st1008f_ab_upgrade "$1"	# /lib/upgrade/st1008f-ab.sh (#117)
++		;;
+ 	zyxel,xgs1930-28|\
+ 	zyxel,xgs1930-28hp|\
+ 	zyxel,xgs2220-30hp|\
+diff --git a/target/linux/realtek/dts/rtl9303_tplink_tl-st1008f-v2.dts b/target/linux/realtek/dts/rtl9303_tplink_tl-st1008f-v2.dts
+index d11a6fd30a..08afb2be47 100644
+--- a/target/linux/realtek/dts/rtl9303_tplink_tl-st1008f-v2.dts
++++ b/target/linux/realtek/dts/rtl9303_tplink_tl-st1008f-v2.dts
+@@ -2,7 +2,6 @@
+ 
+ #include "rtl930x.dtsi"
+ 
+-#include <dt-bindings/input/input.h>
+ #include <dt-bindings/gpio/gpio.h>
+ #include <dt-bindings/leds/common.h>
+ 
+@@ -10,41 +9,80 @@
+ 	compatible = "tplink,tl-st1008f-v2", "realtek,rtl930x-soc";
+ 	model = "TP-Link TL-ST1008F v2.0";
+ 
++	/* board 3V3 rail (always on); named so spi-nor/pca953x get a real vcc-supply */
++	reg_3v3: regulator-3v3 {
++		compatible = "regulator-fixed";
++		regulator-name = "3v3";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-always-on;
++	};
++
+ 	memory@0 {
+ 		device_type = "memory";
+ 		reg = <0x00000000 0x10000000>, /* first 256 MiB */
+ 		      <0x20000000 0x10000000>; /* remaining 256 MiB */
+ 	};
+ 
++	/* 4 KiB that survive resets: U-Boot's boot-attempt record at +0, the kernel black box (reset reason) at +0x100 (#144) */
++	reserved-memory {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		ranges;
++
++		bootrec@e000000 {
++			reg = <0x0e000000 0x1000>;
++			no-map;
++		};
++	};
++
+ 	chosen {
+ 		stdout-path = "serial0:115200n8";
++		/* open_timeout: after it the kernel no longer feeds the SoC watchdog while userspace has it
++		 * closed, so a hang before/between procd's opens resets the board (#138; sizing in DEFAULT-BOOT.md) */
++		bootargs = "earlycon watchdog.open_timeout=92";
+ 	};
+ 
+-	keys {
+-		compatible = "gpio-keys";
++	/* M1/M2/M3 switch, read raw like stock rtk.ko (300-06 driver); one owner per pin, so no
++	 * gpio-keys. Children are cage@N, never port@N: rtl83xx walks every "port" node. */
++	mode-switch {
++		compatible = "tplink,st1008f-mode-switch";
++		gpios = <&gpio0 17 GPIO_ACTIVE_HIGH>, <&gpio0 18 GPIO_ACTIVE_HIGH>,
++			<&gpio0 19 GPIO_ACTIVE_HIGH>;
++		#address-cells = <1>;
++		#size-cells = <0>;
+ 
+-		m1 {
+-			label = "M1";
+-			gpios = <&gpio0 17 GPIO_ACTIVE_LOW>;
+-			debounce-interval = <50>;
+-			linux,code = <BTN_0>;
+-			linux,input-type = <EV_SW>;
++		cage@0 {
++			reg = <0>;
++			sfp = <&sfp0>;
+ 		};
+-
+-		m2 {
+-			label = "M2";
+-			gpios = <&gpio0 18 GPIO_ACTIVE_LOW>;
+-			debounce-interval = <50>;
+-			linux,code = <BTN_1>;
+-			linux,input-type = <EV_SW>;
++		cage@1 {
++			reg = <1>;
++			sfp = <&sfp1>;
+ 		};
+-
+-		m3 {
+-			label = "M3";
+-			gpios = <&gpio0 19 GPIO_ACTIVE_LOW>;
+-			debounce-interval = <50>;
+-			linux,code = <BTN_2>;
+-			linux,input-type = <EV_SW>;
++		cage@2 {
++			reg = <2>;
++			sfp = <&sfp2>;
++		};
++		cage@3 {
++			reg = <3>;
++			sfp = <&sfp3>;
++		};
++		cage@4 {
++			reg = <4>;
++			sfp = <&sfp4>;
++		};
++		cage@5 {
++			reg = <5>;
++			sfp = <&sfp5>;
++		};
++		cage@6 {
++			reg = <6>;
++			sfp = <&sfp6>;
++		};
++		cage@7 {
++			reg = <7>;
++			sfp = <&sfp7>;
+ 		};
+ 	};
+ 
+@@ -69,6 +107,7 @@
+ 		gpioexp0: i2c@38 {
+ 			reg = <0x38>;
+ 			compatible = "nxp,pca9534";
++			vcc-supply = <&reg_3v3>;
+ 			gpio-controller;
+ 			#gpio-cells = <2>;
+ 		};
+@@ -152,6 +191,8 @@
+ 		hw_algo = "toggle";
+ 		hw_margin_ms = <1200>;
+ 		always-running;
++		/* GPIO21 low = board reset (#18): unfed after open_timeout, it reset the board at ~94 s (#166) */
++		status = "disabled";
+ 	};
+ };
+ 
+@@ -185,11 +226,25 @@
+ 	};
+ };
+ 
++/* GPIO3-7 = cage 4-8 MOD-DEF0; stock U-Boot muxes GPIO3-5 to the switch-core SPI master (#29) */
++&gpio0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pinmux_disable_spi0>, <&pinmux_disable_spi0_cs1>, <&pinmux_disable_spi0_cs0>;
++};
++
++/* Flash read window 0x14000000 (32 MiB) for spi0 dirmap reads (300-07) */
++&soc {
++	ranges = <0x0 0x18000000 0x20000>, <0x14000000 0x14000000 0x2000000>;
++};
++
+ &spi0 {
++	reg = <0x1200 0x100>, <0x14000000 0x2000000>;
++	reg-names = "regs", "dirmap";
+ 	status = "okay";
+ 
+ 	flash@0 {
+ 		compatible = "jedec,spi-nor";
++		vcc-supply = <&reg_3v3>;
+ 		reg = <0>;
+ 		spi-max-frequency = <100000000>;
+ 
+@@ -207,6 +262,15 @@
+ 			partition@e0000 {
+ 				label = "u-boot-env";
+ 				reg = <0xe0000 0x10000>;
++
++				/* ethaddr = unit MAC, set at install (#86 #91) */
++				nvmem-layout {
++					compatible = "u-boot,env";
++
++					macaddr_ubootenv_ethaddr: ethaddr {
++						#nvmem-cell-cells = <1>;
++					};
++				};
+ 			};
+ 
+ 			partition@f0000 {
+@@ -220,16 +284,34 @@
+ 				reg = <0x100000 0x100000>;
+ 			};
+ 
++			/* our U-Boot chain slot (512 KiB at the start, #105) */
+ 			partition@200000 {
+ 				label = "jffs2-log";
+-				reg = <0x200000 0x100000>;
++				reg = <0x200000 0xf0000>;
+ 			};
+ 
++			/* A/B boot state, written by Linux only (sysupgrade hook, mark-good), read by our U-Boot (#117) */
++			partition@2f0000 {
++				label = "bootstate";
++				reg = <0x2f0000 0x10000>;
++			};
++
++			/* A/B slots (#117): only the booted slot is split into kernel/rootfs/rootfs_data (300-33).
++			 * A is the default: stock U-Boot's fallback boota passes no slot argument. */
+ 			partition@300000 {
+ 				compatible = "openwrt,uimage", "denx,uimage";
+-				reg = <0x300000 0x1d00000>;
+-				label = "firmware";
++				reg = <0x300000 0xe80000>;
++				label = "firmware_a";
+ 				openwrt,ih-magic = <0x93030000>;
++				openwrt,cmdline-match = "!st1008f.slot=b";
++			};
++
++			partition@1180000 {
++				compatible = "openwrt,uimage", "denx,uimage";
++				reg = <0x1180000 0xe80000>;
++				label = "firmware_b";
++				openwrt,ih-magic = <0x93030000>;
++				openwrt,cmdline-match = "st1008f.slot=b";
+ 			};
+ 		};
+ 	};
+@@ -276,3 +358,8 @@
+ 		};
+ 	};
+ };
++
++&ethernet0 {
++	nvmem-cells = <&macaddr_ubootenv_ethaddr 0>;
++	nvmem-cell-names = "mac-address";
++};
+diff --git a/target/linux/realtek/dts/rtl930x.dtsi b/target/linux/realtek/dts/rtl930x.dtsi
+index 660d2f21a4..0713879fc8 100644
+--- a/target/linux/realtek/dts/rtl930x.dtsi
++++ b/target/linux/realtek/dts/rtl930x.dtsi
+@@ -448,7 +448,8 @@
+ 		cpu-thermal {
+ 			polling-delay-passive = <1000>;
+ 			polling-delay = <1000>;
+-			coefficients = <1000 0>;
++			/* Realtek SDK dal_longan_switch_thermalTemp_get: TEMP_OUT * 1.29 - 10 degC */
++			coefficients = <1290 (-10000)>;
+ 			thermal-sensors = <&soc_thermal>;
+ 			trips {
+ 				critical {
+diff --git a/target/linux/realtek/image/rtl930x.mk b/target/linux/realtek/image/rtl930x.mk
+index db41390ada..de92840b6f 100644
+--- a/target/linux/realtek/image/rtl930x.mk
++++ b/target/linux/realtek/image/rtl930x.mk
+@@ -350,7 +350,9 @@ define Device/tplink_tl-st1008f-v2
+   DEVICE_VARIANT := v2.0
+   DEVICE_PACKAGES := kmod-gpio-pca953x
+   SUPPORTED_DEVICES += tplink,tl-st1008f,v2
+-  IMAGE_SIZE := 29696k
++  IMAGE_SIZE := 14848k
++  DEVICE_COMPAT_VERSION := 2.0
++  DEVICE_COMPAT_MESSAGE := A/B slot layout (two 14.5 MiB slots); 1.0 images use one 29 MiB firmware partition
+   $(Device/kernel-lzma)
+ endef
+ TARGET_DEVICES += tplink_tl-st1008f-v2
+diff --git a/target/linux/realtek/rtl930x/config-6.18 b/target/linux/realtek/rtl930x/config-6.18
+index 1c47474b23..385b946e8b 100644
+--- a/target/linux/realtek/rtl930x/config-6.18
++++ b/target/linux/realtek/rtl930x/config-6.18
+@@ -135,8 +135,9 @@ CONFIG_MIGRATION=y
+ CONFIG_MIPS=y
+ CONFIG_MIPS_ASID_BITS=8
+ CONFIG_MIPS_ASID_SHIFT=0
++CONFIG_MIPS_CMDLINE_DTB_EXTEND=y
+ # CONFIG_MIPS_CMDLINE_FROM_BOOTLOADER is not set
+-CONFIG_MIPS_CMDLINE_FROM_DTB=y
++# CONFIG_MIPS_CMDLINE_FROM_DTB is not set
+ CONFIG_MIPS_CPU_SCACHE=y
+ CONFIG_MIPS_EXTERNAL_TIMER=y
+ CONFIG_MIPS_GENERIC=y
+@@ -147,6 +148,7 @@ CONFIG_MIPS_MT_SMP=y
+ # CONFIG_MIPS_NO_APPENDED_DTB is not set
+ CONFIG_MIPS_NR_CPU_NR_MAP=2
+ CONFIG_MIPS_PERF_SHARED_TC_COUNTERS=y
++CONFIG_MIPS_PLATFORM_DEVICES=y
+ CONFIG_MIPS_RAW_APPENDED_DTB=y
+ CONFIG_MIPS_SPRAM=y
+ CONFIG_MMU_LAZY_TLB_REFCOUNT=y
+@@ -268,6 +270,8 @@ CONFIG_THERMAL_OF=y
+ CONFIG_TICK_CPU_ACCOUNTING=y
+ CONFIG_TIMER_OF=y
+ CONFIG_TIMER_PROBE=y
++CONFIG_TPLINK_ST1008F_LEDS=y
++CONFIG_TPLINK_ST1008F_MODE_SWITCH=y
+ CONFIG_TREE_RCU=y
+ CONFIG_TREE_SRCU=y
+ CONFIG_USE_GENERIC_EARLY_PRINTK_8250=y

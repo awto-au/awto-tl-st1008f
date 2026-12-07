@@ -28,16 +28,17 @@ import mainline_initramfs
 ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "tmp/logs/mainline_build_check.log"
 DTS = "tplink-tl-st1008f-v2"
-OWRT = ROOT / "tmp/openwrt/target/linux/realtek"
+OWRT = Path(os.environ.get("ST1008F_OWRT_PIN_TREE", ROOT / "tmp/openwrt")) / "target/linux/realtek"  # override: bump on a copy
 OWRT_FILES_DIR = OWRT / "files-6.18"
 # OpenWrt commit the verbatim patches/files and our forward-ports are taken against (#16).
-OWRT_COMMIT = "dee2ff6a77b1fd0eea6825aabaf97cc35ba642e2"  # main 2026-11-21 (#185); was 27663a017a (2026-11-17), 7e8bfcfe76, b455c5b851
+OWRT_COMMIT = os.environ.get("ST1008F_OWRT_COMMIT") or "dee2ff6a77b1fd0eea6825aabaf97cc35ba642e2"  # main 2026-11-21 (#185); was 27663a017a (2026-11-17), 7e8bfcfe76, b455c5b851
 # Applied verbatim from OpenWrt realtek patches-6.18; status of every patch: docs/MAINLINE-PORT.md.
 OWRT_VERBATIM = ["300-01", "300-02", "300-03", "330", "331", "712", "714", "718", "722"]
 # Copied verbatim from files-6.18; 7.3 API fixes on top are in openwrt/patches/300-10.
+DSA_DIR = "drivers/net/dsa/" + ("rtl_otto" if (OWRT_FILES_DIR / "drivers/net/dsa/rtl_otto").is_dir() else "rtl83xx")  # renamed upstream c59fd6191a
 OWRT_FILES = [
     "arch/mips/include/asm/mach-rtl-otto",
-    "drivers/net/dsa/rtl83xx",
+    DSA_DIR,
     "drivers/net/ethernet/realtek/rtl838x_eth.c",
     "drivers/net/ethernet/realtek/rtl838x_eth.h",
     "drivers/net/mdio/mdio-realtek-otto.c",
@@ -52,7 +53,7 @@ OWRT_FILES = [
 # tree rel-path -> repo source: OS-independent cores shared with U-Boot (#83); copied before the patches
 SHARED_FILES = {
     "drivers/net/ethernet/realtek/rtl930x_nic.h": ROOT / "shared/rtl930x-nic/rtl930x_nic.h",
-    "drivers/net/dsa/rtl83xx/rtl930x_storm.h": ROOT / "shared/rtl930x-storm/rtl930x_storm.h",  # 300-26
+    f"{DSA_DIR}/rtl930x_storm.h": ROOT / "shared/rtl930x-storm/rtl930x_storm.h",  # 300-26
 }
 OWRT_GENERIC_PENDING = ["344", "644"]  # 644: DSA port_vlan_protocol hook (not in v7.4-rc1) used by rtl83xx dsa.c; 344: csum_partial maddu: realtek 309 moved to generic pending-6.18 (OpenWrt 818516b)
 PATCHES = [*(next((OWRT / "patches-6.18").glob(f"{n}-*.patch")) for n in OWRT_VERBATIM),

@@ -24,7 +24,7 @@ LOG = ROOT / "tmp/logs/kernel_base.log"
 PIN = "v7.4-rc4"  # rewritten by `kernel-base update`
 LINUS_URL = "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git"
 REPO = ROOT / "tmp/linux-store"  # symlink -> the machine store (awto-dan#50); no host path in this repo
-OURS = ROOT / "openwrt/patches"
+OURS = Path(os.environ.get("ST1008F_PATCH_DIR", ROOT / "openwrt/patches"))  # override: bump work on a copy
 # patch OpenWrt generic code a mainline tree lacks: only build_openwrt.py's 6.18 flow applies them
 OPENWRT_ONLY = {"300-32-jffs2-skip-erase-of-blank-blocks.patch", "300-33-mtdsplit-uimage-cmdline-match.patch"}
 # git.kernel.org ls-remote ~2 s; tag fetch into the store ~60 s at >=5 MB/s; x1.25 rounded up
@@ -59,7 +59,7 @@ def tree(base: str | None = None) -> Path:
     m = re.match(r"v(\d+\.\d+)", base or selected())
     if not m:
         sys.exit(f"{base or selected()}: not a Linus tag (vX.Y[-rcN])")
-    return ROOT / f"tmp/linux-v{m[1]}"
+    return Path(os.environ["ST1008F_LINUX_TREE"]) if os.environ.get("ST1008F_LINUX_TREE") else ROOT / f"tmp/linux-v{m[1]}"
 
 
 def patches(base: str | None = None) -> list[Path]:
@@ -96,10 +96,10 @@ def checkout(base: str | None = None) -> Path:
     want = git("rev-parse", f"{base}^{{commit}}")
     if not (wt / ".git").exists():
         git("worktree", "prune")
-        log(f"worktree add {wt.relative_to(ROOT)} @ {base}")
+        log(f"worktree add {wt} @ {base}")
         git("worktree", "add", "--detach", str(wt), base, timeout=CHECKOUT_TIMEOUT)
     elif git("rev-parse", "HEAD", cwd=wt) != want:
-        log(f"checkout {base} in {wt.relative_to(ROOT)}")
+        log(f"checkout {base} in {wt}")
         git("checkout", "-f", "--detach", base, cwd=wt, timeout=CHECKOUT_TIMEOUT)
         git("clean", "-fdq", cwd=wt, timeout=CHECKOUT_TIMEOUT)
     return wt

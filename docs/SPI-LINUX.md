@@ -8,7 +8,7 @@ Status: cause hypothesised from code and datasheet (2026-12-07), not bench-confi
 |---|---|---|---|
 | U-Boot / Linux dirmap, mmio window | BBh dual I/O (SFCR2 `bbc14a00`), mode + 4 dummy clocks | 133 MHz | U-Boot whole-chip CRC at 122.5 MHz |
 | Linux PIO (`transfer_one`), spi-nor default | 13h (4-byte Read), 0 dummy | **50 MHz** | 87.5 MHz; 102.1 bulk md5 only; 122.5 fails |
-| Linux PIO + `m25p,fast-read` / patch 300-55 | 0Ch, 8 dummy clocks | 133 MHz | not tested |
+| Linux PIO + `m25p,fast-read` / patch 300-56 | 0Ch, 8 dummy clocks | 133 MHz | not tested |
 
 - Flash W25Q256JVFIQ: every read opcode except 03h/13h is rated 133 MHz ([SPI-NOR.md](SPI-NOR.md#flash-w25q256jvfiq-ds)).
 - Linux failures (#50) ran flash OpenWrt 25.12.4: PIO driver only, no dirmap, 13h. Symptoms: 122.5 MHz = SQUASHFS errors, wget I/O error, bulk md5 mismatch; 102.1 MHz = bulk md5 pass, JFFS2 node CRC errors.
@@ -33,10 +33,10 @@ Status: cause hypothesised from code and datasheet (2026-12-07), not bench-confi
 |---|---|---|
 | `openwrt/patches/300-07` | spi-mem dirmap through the window (stock SFCR2, BBh) | in series; active on 7.4 (2026-10-12), self-check falls back to PIO on failure |
 | `openwrt/patches/300-50` | no unaligned u32 on transfer buffers | in series |
-| `openwrt/patches-parked/300-55` | spi-mem `exec_op`: 03h/13h -> 0Bh/0Ch + 8 dummy clocks (param `fastread`, default 1); `sfcr2` param (window read mode, e.g. quad I/O, kept only if the self-check passes); `sfrdr` param (sample delay) | compiled (`scripts/spi_objcheck.py`, 7.4 flags, 0 warnings), `git apply --check` OK, not booted |
+| `openwrt/patches-parked/300-56` | spi-mem `exec_op`: 03h/13h -> 0Bh/0Ch + 8 dummy clocks (param `fastread`, default 1); `sfcr2` param (window read mode, e.g. quad I/O, kept only if the self-check passes); `sfrdr` param (sample delay) | compiled (`scripts/spi_objcheck.py`, 7.4 flags, 0 warnings), `git apply --check` OK, not booted |
 
 - `fastread`, `dirmap` are runtime parameters (`/sys/module/spi_realtek_rtl/parameters/`); `sfcr2`, `sfrdr` are read-only at runtime (set on the kernel command line `spi_realtek_rtl.sfcr2=0x...`).
-- Promote 300-55 into `openwrt/patches/` only after the ladder passes at one clock above 25.5 MHz with `pio0c` or `win`.
+- Promote 300-56 into `openwrt/patches/` only after the ladder passes at one clock above 25.5 MHz with `pio0c` or `win`.
 - Default on for every flash (owner 2026-12-07); opt-out `realtek,no-fast-read;` in the flash node or `fastread=0`. `m25p,fast-read;` gives the same 0Ch.
 
 ## Ladder (not yet run)

@@ -35,13 +35,13 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TREE = ROOT / "tmp/openwrt-build"
+TREE = Path(os.environ.get("ST1008F_OPENWRT_TREE", ROOT / "tmp/openwrt-build"))  # override: bump on a copy
 OWRT_STORE = Path(os.environ.get("ST1008F_OPENWRT_STORE", ROOT / "tmp/openwrt-store"))  # symlink, awto-dan#50
 # machine-shared download cache + ccache (awto-dan#50, awto-terminal#77) via gitignored symlinks: no host
 # path in this repo; env overrides. Shared with other buildroots: add only, never delete from them.
 DL_DIR = Path(os.environ.get("ST1008F_OPENWRT_DL", ROOT / "tmp/openwrt-dl"))
 CCACHE_DIR = Path(os.environ.get("ST1008F_CCACHE_DIR", ROOT / "tmp/ccache-openwrt"))
-OURS = ROOT / "openwrt/patches"
+OURS = Path(os.environ.get("ST1008F_PATCH_DIR", ROOT / "openwrt/patches"))
 BACKPORT = ROOT / "openwrt/backport-6.18"
 BACKPORT_74 = ROOT / "openwrt/backport-7.4"  # --flash: mtdsplit rebased on 7.x (mtdpart.c context)
 TFTP = ROOT / "tmp/tftp"
@@ -79,7 +79,7 @@ KERNEL_PATCHES = {
     "300-35-net-pcs-rtl-otto-debugfs-sds.patch": OURS,  # #136, re-ported on the rewritten PCS driver
     "300-36-net-pcs-rtl-otto-clock-sync-retry.patch": OURS,  # #142: SerDes clock sync missed on sw1 first boot
 }
-TREE_PATCH = BACKPORT / "openwrt-tree.patch"
+TREE_PATCH = Path(os.environ.get("ST1008F_TREE_PATCH", BACKPORT / "openwrt-tree.patch"))  # override: bump on a copy
 # --parked: untested candidates from openwrt/patches-parked, 6.18 only; name -> OpenWrt patch dir
 PARKED = ROOT / "openwrt/patches-parked"
 PARKED_DEST = {
@@ -91,7 +91,7 @@ PARKED_DEST = {
 sys.path.insert(0, str(ROOT / "scripts"))
 import kernel_base  # noqa: E402
 # read-only inputs, shared with the mainline port build so both stay the same set
-from mainline_build_check import (OWRT as OWRT_PIN, OWRT_COMMIT, OWRT_FILES, OWRT_FILES_DIR,  # noqa: E402
+from mainline_build_check import (OWRT as OWRT_PIN, OWRT_COMMIT, DSA_DIR, OWRT_FILES, OWRT_FILES_DIR,  # noqa: E402
                                   OWRT_VERBATIM, SHARED_FILES)
 
 BASE = kernel_base.selected()
@@ -438,7 +438,7 @@ def overlay_618(parked: list[str]) -> None:
         shutil.copy2(src / name, TREE / RT / "patches-6.18" / name)
         log(f"overlay: {RT}/patches-6.18/{name} (from {src.relative_to(ROOT)})")
     # 300-26 includes the storm core shared with U-Boot; files-6.18 lands in the kernel tree before patches
-    hdr = TREE / RT / "files-6.18/drivers/net/dsa/rtl83xx/rtl930x_storm.h"
+    hdr = TREE / RT / "files-6.18" / DSA_DIR / "rtl930x_storm.h"
     shutil.copy2(ROOT / "shared/rtl930x-storm/rtl930x_storm.h", hdr)
     log(f"overlay: {hdr.relative_to(TREE)} (from shared/rtl930x-storm)")
     r = subprocess.run(["git", "apply", "--whitespace=nowarn", str(TREE_PATCH)], cwd=TREE,
