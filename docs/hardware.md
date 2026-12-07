@@ -66,7 +66,7 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
 
 ### Runtime SFP watch
 
-- `st1008f-sfpwatch` (procd, START 19, every local image): per cage `lanN`, temperature limits + reset of a hung or silent link. Replaced `st1008f-linkwatch` (boot window only, #116).
+- `st1008f-sfpwatch` (procd, START 19, every local image): per cage `lanN`, temperature limits + reset of a hung link. Replaced `st1008f-linkwatch` (boot window only, #116).
 - Sensors: DDM case `sfp_pN` (`temp1_input`, `power2_input`), copper PHY `smbussfpp<N>11` (`temp1_input`, `temp1_crit`); rated = the sensor's own critical limit (owner 2026-12-07). EEPROM DDM limits can be garbage (cage 3 high warning -52.5 °C): an own limit counts only inside 40-110 °C.
 
 | Sensor | Rated used | Source | WARN | ERR |
@@ -82,14 +82,11 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
 |---|---|---|
 | Light, no carrier | DDM RX >= 5 uW, carrier 0, no PHY attached | 3 checks (15 s), any uptime |
 | PHY unreadable | carrier 1, copper PHY seen before, temp unreadable | 3 checks (15 s) |
-| Traffic silence | LISTED port, carrier 1, rx packet counter unchanged | 2 checks (10 s) |
 
-- LISTED = named in `/etc/st1008f-sfpwatch.rxports` (one port per line, `#` comments); absent or empty = no port watched. List a port only once its partner sends periodically (lldpd 1 s hello, STP BPDU). Learned "active" flag removed: it stayed set after an early burst and reset an idle port every ~25 s (#206, awto-unifi-us48#198).
-- Why silence: a port that carries traffic is almost never quiet for 1 s (bridge STP hello 1.00 s, LLDP, ARP); 10 s of nothing with carrier up = failed link.
-- Counter = `/sys/class/net/lanN/statistics/rx_packets`: `get_stats64` of a DSA port reads the switch hardware MIB (`rx_PktsFlexibleOctetsSet0`), CPU path included, so ASIC-forwarded frames count (#94, above).
-- No reset cap. Spacing per port = the detection time of the trigger (15 s, 10 s silence): counters restart at zero after a reset. Each reset logs `link down/up #k since boot` (k = resets of that port; state `/tmp/st1008f-sfpwatch/<port>.nres`).
+- No rx-silence trigger (owner 2026-12-07, #206): link state is the only reset signal; an idle but healthy port (US-48 ge1 partner) was reset every ~25 s. Hung module = link state + PHY readable + DDM.
+- No reset cap. Spacing per port = the detection time of the trigger (15 s): counters restart at zero after a reset. Each reset logs `link down/up #k since boot` (k = resets of that port; state `/tmp/st1008f-sfpwatch/<port>.nres`).
 - Skipped: admin-down ports; the management path (default-route port, or last carrier-up member of its bridge) while its carrier is up (logged once). ERR temperature does not block a reset.
-- Cannot: tell a dead partner from a failed module (a silent-but-linked peer is bounced every 10 s while it stays silent after being active); power-cycle a module.
+- Cannot: tell a dead partner from a failed module; power-cycle a module.
 - GLC-T `0xffff` / `0x9088` config loss stays with 300-53 (#188). Ops: [MAINLINE-NET-OPS.md](MAINLINE-NET-OPS.md#sfp-watch-st1008f-sfpwatch).
 
 ## Network identity

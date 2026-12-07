@@ -1,19 +1,16 @@
 #!/bin/sh
 # st1008f-sfpwatch: runtime SFP module watch. Usage: st1008f-sfpwatch [once] [dry-run]
 # TEMP (every 60 s): WARN >= 90 % / ERR >= 100 % of the module's rated temperature, edge-triggered.
-# NIC (every 5 s): hung module / light-but-no-carrier / listed port gone silent -> ip link down/up, no cap,
+# NIC (every 5 s): hung module / light-but-no-carrier -> ip link down/up, no cap,
 # spaced by the detection time. Replaces st1008f-linkwatch. Docs: docs/hardware.md#runtime-sfp-watch
 # Test hooks: ST1008F_SYSFS_ROOT (mock tree), ST1008F_STATE, ST1008F_NOW (clock, s), ST1008F_LOGFILE.
 R=${ST1008F_SYSFS_ROOT:-}
 ST=${ST1008F_STATE:-/tmp/st1008f-sfpwatch}
 # Both periods are poll periods, not timeouts: a cycle is ~100 sysfs reads (<50 ms, I2C-backed hwmon reads
-# up to ~9 ms each per SW1-PANICS 2026-11-28); 60 s = owner request; 5 s x3 checks = 15 s to a hung-link verdict;
-# SIL_N=2 x 5 s = 10 s of no rx, >= 5 s as agreed with US-48 (awto-unifi-us48#198) for ports with a known periodic sender.
-TEMP_S=60 NIC_S=5 STUCK=3 RX_LIVE=5 REMIND_N=10 SIL_N=2
+# up to ~9 ms each per SW1-PANICS 2026-11-28); 60 s = owner request; 5 s x3 checks = 15 s to a hung-link verdict.
+TEMP_S=60 NIC_S=5 STUCK=3 RX_LIVE=5 REMIND_N=10
 DEF_RATED=70 LIM_LO=40 LIM_HI=110
 ONCE=0 DRY=${ST1008F_DRYRUN:-0}
-# Rx-silence watch only on ports named in this file (known periodic sender: lldpd hello, STP BPDU). Empty/absent = none (#206).
-RXPORTS=; [ -r "$R/etc/st1008f-sfpwatch.rxports" ] && RXPORTS=$(while read -r l; do echo "${l%%#*}"; done < "$R/etc/st1008f-sfpwatch.rxports"); RXPORTS=$(echo $RXPORTS)
 for a in "$@"; do
 	case $a in once) ONCE=1 ;; dry-run) DRY=1 ;; *) echo "usage: $0 [once] [dry-run]" >&2; exit 2 ;; esac
 done
@@ -116,17 +113,7 @@ reset_ok() {	# <port> <reason> <gap s>: spacing = detection time of the reason, 
 	say warning "$p: $why: link down/up #$k since boot (dry-run=$DRY)"
 	[ "$DRY" = 1 ] || { ip link set "$p" down; ip link set "$p" up; }
 	sput "$p" nres $k; sput "$p" lastreset "$NOW"
-	sput "$p" c_opt 0; sput "$p" c_phy 0; sput "$p" c_sil 0
-}
-
-rxwatch() {	# <port> <carrier>: sets SIL=1 when a listed port (known periodic sender) saw no rx packet for SIL_N checks
-	p=$1 SIL=0
-	case " $RXPORTS " in *" $p "*) ;; *) sput "$p" c_sil 0; return ;; esac
-	rd "$R/sys/class/net/$p/statistics/rx_packets" && isnum "$V" || { sput "$p" c_sil 0; return; }
-	cnt=$V; sget "$p" rx_last -1; prev=$V; sput "$p" rx_last "$cnt"
-	if [ "$2" != 1 ] || [ "$prev" -lt 0 ] || [ "$cnt" -ne "$prev" ]; then sput "$p" c_sil 0; return; fi
-	sget "$p" c_sil 0; c=$((V + 1)); sput "$p" c_sil $c
-	[ $c -ge $SIL_N ] && SIL=$c
+	sput "$p" c_opt 0; sput "$p" c_phy 0
 }
 
 nic_check() {
@@ -135,7 +122,7 @@ nic_check() {
 		p=${d##*/}; n=${p#lan}
 		rd "$d/flags" || continue
 		case $V in 0x*[!0-9a-fA-Fx]*|"") continue ;; esac
-		[ $((V & 1)) -eq 1 ] || { sput "$p" c_opt 0; sput "$p" c_phy 0; sput "$p" c_sil 0; continue; }	# admin down: linkcheck loop guard
+		[ $((V & 1)) -eq 1 ] || { sput "$p" c_opt 0; sput "$p" c_phy 0; continue; }	# admin down: linkcheck loop guard
 		rd "$d/carrier" || V=0; car=$V
 		why= gap=$((STUCK * NIC_S))
 		sget "$p" physeen 0
@@ -148,8 +135,6 @@ nic_check() {
 			sget "$p" c_opt 0; c=$((V + 1)); sput "$p" c_opt $c
 			[ $c -ge $STUCK ] && why="RX ${rx} uW but no carrier for $c checks"
 		else sput "$p" c_opt 0; fi
-		rxwatch "$p" "$car"
-		[ -z "$why" ] && [ "$SIL" -gt 0 ] && why="carrier up, listed port, no rx packets for $((SIL * NIC_S)) s" gap=$((SIL_N * NIC_S))
 		[ -n "$why" ] || continue
 		sget "$p" lv_case 0; l1=$V; sget "$p" lv_phy 0
 		[ "$l1" = 2 ] || [ "$V" = 2 ] && why="$why, temp at ERR level"
