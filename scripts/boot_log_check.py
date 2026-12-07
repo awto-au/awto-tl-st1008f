@@ -115,7 +115,8 @@ def stage_of(text: str, current: str) -> str:
 # OpenWrt userspace console lines a kernel printk can cut in two on SMP (#73): fragments are skipped
 CUT_MSGS = ("Press the [f] key and hit [enter] to enter failsafe mode",
             "Press the [1], [2], [3] or [4] key and hit [enter] to select the debug level",
-            "Please press Enter to activate this console.", "- generating board file -")
+            "Please press Enter to activate this console.", "- generating board file -",
+            "- config restore -")
 MID_TS = re.compile(r"\[\s*\d+\.\d{6}\]")
 
 

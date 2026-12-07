@@ -4,6 +4,7 @@ Subject: [PATCH] net: phy: marvell: 88E1111 module PHY never advertises or links
 - 300-56 limits only the MAC side; after a module PHY reset (`lost SGMII`, 300-53 re-init) copper reg 4 can hold
   10/100 bits and the partner negotiated 100 Mbit (sw2 lan2 after the rc6b flash boot).
 - read_status (SGMII, every poll): clear ADVERTISE_10/100 in reg 4 and restart AN if any was set.
+- The clear is a debug print (expected recovery; `lost SGMII` already warns).
 - A 10/100 result is still reported down (link bounced, AN restarted) instead of left up.
 - U-Boot twin: cmd_rtk.c rtk_sfp_copper_phy_check() re-inits (reg 4 = 0x0c01) when reg 4 has 10/100 bits.
 ---
@@ -26,7 +27,7 @@ Subject: [PATCH] net: phy: marvell: 88E1111 module PHY never advertises or links
 +	/* a reset leaves reg 4 at the module's 10/100 power-on value; the re-init above can also stop half way */
 +	err = phy_modify_changed(phydev, MII_ADVERTISE, M1111_ADV_10_100, 0);
 +	if (err > 0) {
-+		dev_warn_ratelimited(&phydev->mdio.dev, "10/100 advertised: cleared, AN restarted\n");
++		phydev_dbg(phydev, "10/100 advertised: cleared, AN restarted\n");
 +		err = genphy_restart_aneg(phydev);
 +	}
 +	if (err < 0)
