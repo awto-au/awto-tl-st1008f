@@ -86,8 +86,8 @@ def judge_boot_link(rc: int, out: str, extra: str, rounds: int) -> tuple[str, st
     cnt = count_forbidden(out, extra)
     bad = {k: v for k, v in cnt.items() if v}
     ok_rounds = len(re.findall(r"round \d+: up .*missing none", out))
-    bounces = sum(int(x) for x in re.findall(r"linkwatch bounces (\d+)", out))
-    d = f"rounds ok {ok_rounds}/{rounds}, forbidden {bad or 0}, linkwatch bounces {bounces}"
+    bounces = sum(int(x) for x in re.findall(r"sfpwatch resets (\d+)", out))
+    d = f"rounds ok {ok_rounds}/{rounds}, forbidden {bad or 0}, sfpwatch resets {bounces}"
     if rc in (124, 125):
         return "FAIL", f"killed ({'stall' if rc == 124 else 'total'}); " + d, {}
     if rc != 0 or ok_rounds != rounds or bad:
@@ -397,7 +397,7 @@ def selftest() -> int:
         n += 1
         if got != want:
             sys.exit(f"selftest FAIL {what}: got {got!r} want {want!r}")
-    rnd = "".join(f"round {i}: up ['lan1']; missing none; linkwatch bounces 0\n" for i in (1, 2, 3))
+    rnd = "".join(f"round {i}: up ['lan1']; missing none; sfpwatch resets 0\n" for i in (1, 2, 3))
     eq(judge_boot_link(0, rnd, "", 3)[0], "PASS", "boot_link ok")
     eq(judge_boot_link(0, rnd, "x could not sync clock y", 3)[0], "FAIL", "boot_link forbidden string")
     eq(judge_boot_link(0, rnd + "board silent (hang", "", 3)[0], "FAIL", "boot_link board silent in out")

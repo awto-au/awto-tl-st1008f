@@ -167,7 +167,7 @@ Normaliser `./dev.py stack-normalize --stack A|B|C` runs over ssh before every b
 | Offloads | GRO and rx-gro-list on; rx-udp-gro-forwarding and tx-nocache-copy off | `ethtool -K`, readback on eth0 and lan1 | verified | GSO is requested on but effective off on all three; A additionally reports `tls-hw-record: off [fixed]` |
 | sysctls | list `SYSCTLS` in the script (conntrack, flowtable, tcp_*, rmem/wmem, budget, rp_filter 0, printk) | `/proc/sys` writes and readback | verified | A's conntrack buckets, skb_defer_max and tcp_comp_sack_slack_ns were aligned to B/C; six 7.4-only keys remain absent on A |
 | IRQ | A affinity 1 (VPE0); B/C affinity 2 (VPE1) | `smp_affinity` | verified | Existing B/C results use CPU1; the combined comparison is not controlled |
-| Services | collectd, lldpd, uhttpd, sysntpd, dnsmasq, odhcpd, snmpd, metricsd, rpcd, cron, irqbalance stopped | `init.d stop` | verified | kept: dropbear, network, procd/ubusd/netifd, logd, urngd, fan/led/gpio/poe, linkwatch (B only) |
+| Services | collectd, lldpd, uhttpd, sysntpd, dnsmasq, odhcpd, snmpd, metricsd, rpcd, cron, irqbalance stopped | `init.d stop` | verified | kept: dropbear, network, procd/ubusd/netifd, logd, urngd, fan/led/gpio/poe, sfpwatch (B only) |
 | Kernel debug/perf/trace | none compiled in B-clean, C-clean3, A (read from built `.config`) | build + runtime probes in snapshot | n | listed per stack in the result header |
 | Clocks, cage, host, topology, cells | common / final sets, cage 1, same netns bench | `stack_compare.py` | same | A: cages 3, 4, 7, 8 unplugged |
 
@@ -176,7 +176,7 @@ Cannot be aligned (listed in every result header):
 - OpenWrt base: A and B both r38178 (aligned). C has no OpenWrt base (own BusyBox/musl copied from B).
 - Driver and platform changes: A uses OpenWrt's own driver, including gateway-route hardware offload. B/C add this project's packet-ring and memory tuning, on-link and default-route hardware offload, zero-copy forwarding and CPU-timer correction.
 - Compiler for the kernel: A = B (OpenWrt GCC 14.4.0, same toolchain dir name and `--version`); C host GCC 16.2.1 differs.
-- OpenWrt base system (procd, netifd, hotplug) on A and B, absent on C; local linkwatch runs on B only. Optional daemons stop.
+- OpenWrt base system (procd, netifd, hotplug) on A and B, absent on C; local sfpwatch runs on B only. Optional daemons stop.
 - A's and B's kernel configs are read from the built trees (no IKCONFIG on the boards); only C has `/proc/config.gz`, so build-time config for A and B stays a document, run-time probes (perf, ftrace, dyndbg, kprobes, lockdep, schedstat, `current_tracer`) go in the snapshot.
 - Free memory, BogoMIPS (not compared).
 

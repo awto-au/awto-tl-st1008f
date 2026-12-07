@@ -58,18 +58,30 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
 
 ### Runtime SFP watch
 
-- `st1008f-sfpwatch` (procd, START 19, every local image): per cage `lanN`, temperature limits + reset of a hung link. `st1008f-linkwatch` stays (boot-window race, #116).
-- Sensors: DDM case `sfp_pN` (`temp1_input`, `power2_input`), copper PHY `smbussfpp<N>11` (`temp1_input`, `temp1_crit`). EEPROM DDM limits can be garbage (cage 3 high warning -52.5 °C): an own limit counts only inside 40-110 °C.
+- `st1008f-sfpwatch` (procd, START 19, every local image): per cage `lanN`, temperature limits + reset of a hung or silent link. Replaced `st1008f-linkwatch` (boot window only, #116).
+- Sensors: DDM case `sfp_pN` (`temp1_input`, `power2_input`), copper PHY `smbussfpp<N>11` (`temp1_input`, `temp1_crit`); rated = the sensor's own critical limit (owner 2026-12-07). EEPROM DDM limits can be garbage (cage 3 high warning -52.5 °C): an own limit counts only inside 40-110 °C.
 
 | Sensor | Rated used | Source | WARN | ERR |
 |---|---|---|---|---|
 | PHY (AQR113C) | `temp1_crit` (70 °C) | own, else 70 | 90 % | 100 % |
-| DDM case (10G-T, 0-70 °C case) | `temp1_max`, else 70 | own, else default | 90 % | 100 % |
-| DDM case (fibre) | `temp1_max`, else 70 | own, else default | 90 % | 100 % |
+| DDM case (10G-T, 0-70 °C case) | `temp1_crit`, else 70 | own, else default | 90 % | 100 % |
+| DDM case (fibre, e.g. crit 80: 72 / 80) | `temp1_crit`, else 70 | own, else default | 90 % | 100 % |
 
 - Edge-triggered, clears 5 % of rated below the level; reminder every 10 cycles (10 min) while above.
-- Hang (SW1-PANICS 2026-11-28): PHY temp unchanged 5 cycles while the case moved >= 5 °C; or carrier up with a PHY (seen before) unreadable 3 checks; or RX >= 5 µW, no carrier, 3 checks (any time, not only the boot window). Reset = `ip link set down; up`, which restarts the link only (no module power cycle).
-- Reset limits: 3 per port per hour, 60 s apart; admin-down ports and the management path (default-route port, or last carrier-up member of its bridge) are skipped while carrier is up. ERR temperature does not block a reset.
+- Reset triggers (SW1-PANICS 2026-11-28; owner 2026-12-07), checked every 5 s on admin-up `lanN`; reset = `ip link set down; up` (link restart only, no module power cycle):
+
+| Trigger | Condition | Detection |
+|---|---|---|
+| Light, no carrier | DDM RX >= 5 uW, carrier 0, no PHY attached | 3 checks (15 s), any uptime |
+| PHY unreadable | carrier 1, copper PHY seen before, temp unreadable | 3 checks (15 s) |
+| Traffic silence | ACTIVE port, carrier 1, rx packet counter unchanged | 2 checks (10 s) |
+
+- ACTIVE = averaged >= 1 rx packet/s over the previous 60 s (>= 30 s of samples); the flag is only recomputed while packets arrive, so a silent port keeps it and is retried. Never-active ports are ignored by the silence rule.
+- Why silence: a port that carries traffic is almost never quiet for 1 s (bridge STP hello 1.00 s, LLDP, ARP); 10 s of nothing with carrier up = failed link.
+- Counter = `/sys/class/net/lanN/statistics/rx_packets`: `get_stats64` of a DSA port reads the switch hardware MIB (`rx_PktsFlexibleOctetsSet0`), CPU path included, so ASIC-forwarded frames count (#94, above).
+- No reset cap. Spacing per port = the detection time of the trigger (15 s, 10 s silence): counters restart at zero after a reset. Each reset logs `link down/up #k since boot` (k = resets of that port; state `/tmp/st1008f-sfpwatch/<port>.nres`).
+- Skipped: admin-down ports; the management path (default-route port, or last carrier-up member of its bridge) while its carrier is up (logged once). ERR temperature does not block a reset.
+- Cannot: tell a dead partner from a failed module (a silent-but-linked peer is bounced every 10 s while it stays silent after being active); power-cycle a module.
 - GLC-T `0xffff` / `0x9088` config loss stays with 300-53 (#188). Ops: [MAINLINE-NET-OPS.md](MAINLINE-NET-OPS.md#sfp-watch-st1008f-sfpwatch).
 
 ## Network identity

@@ -140,7 +140,7 @@ BY_DESIGN = [
     "driver and platform changes: A uses OpenWrt's driver, including gateway-route hardware offload; B/C add this project's packet-ring and memory tuning, on-link/default-route offload, zero-copy forwarding and CPU-timer correction",
     "A's CPU timer does not adjust to the chosen CPU speed: host-timed throughput is valid, switch-side CPU % is not comparable",
     "compiler: A = B (OpenWrt GCC 14.4.0); C kernel by host GCC 16.2.1 (mips64-linux-gnu); userland all OpenWrt GCC 14.4.0",
-    "OpenWrt base system on A and B, not C; local linkwatch only on B; OpenWrt base r38178 on A and B",
+    "OpenWrt base system on A and B, not C; local sfpwatch only on B; OpenWrt base r38178 on A and B",
     "free memory (initramfs size, kernel size)",
 ]
 

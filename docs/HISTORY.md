@@ -264,3 +264,7 @@ The rest of `generic/` (backports, other vendors' PHY/DSA/Ethernet, MediaTek PPE
 ### Retired decision (2026-10-12)
 
 - **Kernel base: track linux-next** (pinned `next-YYYYMMDD` in `scripts/kernel_base.py`, `./dev.py kernel-base update`), not v7.3-rc6: newest Realtek MDIO/SPI/GPIO fixes (the 7.4 sets), 7.3 not released. v7.3-rc6 stays selectable (`KERNEL_BASE=v7.3-rc6`). [MAINLINE-PORT.md](MAINLINE-PORT.md#baselines), #16.
+
+### Retired: `st1008f-linkwatch` (2026-12-07)
+
+- Boot-window (first 300 s) light-but-no-carrier bounce (#116, max 2 per port); the 300 s had no basis. `st1008f-sfpwatch` replaced it: same trigger at any uptime, no cap.

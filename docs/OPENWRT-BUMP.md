@@ -81,7 +81,7 @@ Our patches vs changed upstream files (git, `+++ b/` of `openwrt/patches/300-*`)
 | iproute2 7.3.0, dropbear 2026.94 | no change | git |
 | procd | r2: `procd.sh` mount helpers find uvol volumes; init START numbering untouched | git |
 | netifd | not in diff | git |
-| Our init scripts (`st1008f-linkcheck`, `-linkwatch`, `-mode` START=19; `-slot`, `-metricsd`, `-selftest`, `-bootok` START=99) | no upstream change affecting START order; 19 < network 20 still holds | git (files) / unverified (runtime) |
+| Our init scripts (`st1008f-linkcheck`, `-sfpwatch`, `-mode` START=19; `-slot`, `-metricsd`, `-selftest`, `-bootok` START=99) | no upstream change affecting START order; 19 < network 20 still holds | git (files) / unverified (runtime) |
 | `perf` apk version string | `perf` PKG_VERSION=`$(LINUX_VERSION)`; OpenWrt maps `-rc` -> `_rc` only. For the v7.4-rc1 tag the version is `7.4-rc1` -> `7.4_rc1`, valid. Our `-next-` -> `_p` sed in `overlay_73` (build_openwrt.py:383) is dead once the base is a tag: delete it (no workaround kept) | git |
 | Test/RC kernel naming | No new mechanism: `KERNEL_TESTING_PATCHVER` + `generic/kernel-<PV>` file with `LINUX_VERSION-<PV> = -rc1`, hash `skip` (what `overlay_73` writes) | git |
 | Kernel perf package | Still `@KERNEL_PERF_EVENTS` dep; with a tag version `CONFIG_PACKAGE_perf=y` may now be installable (RAM boot has all built in anyway): try once in phase 2 | unverified |

@@ -6,7 +6,7 @@ Steps (ssh to the switch, nothing on the host except the push):
   1. push the pinned tools to /tmp/stack-tools: static iperf3 (build_iperf3_static.py), ip-full, tc-full,
      bridge, ethtool-full + libs (--pack copies them from B's root-realtek); symlinks point at them.
   2. stop non-essential services (OpenWrt only): collectd lldpd uhttpd sysntpd dnsmasq odhcpd snmpd metricsd rpcd cron irqbalance.
-     Kept: dropbear, network, procd/ubusd/netifd, logd, urngd, fan/led/gpio/poe, st1008f-linkwatch (loop guard).
+     Kept: dropbear, network, procd/ubusd/netifd, logd, urngd, fan/led/gpio/poe, st1008f-sfpwatch.
   3. firewall stop, `nft flush ruleset`, load mainline/fw4-b.nft; one `stack-mgmt` accept for the mgmt interface (C's is lan1, not switch.1).
   4. sysctls (SYSCTLS below), rp_filter 0 everywhere, kernel.printk 1 4 1 7.
   5. RPS/XPS 0 on every netdev, eth0 qdisc, offloads (OFFLOADS), IRQ affinity (--napi).
@@ -324,7 +324,7 @@ KNOWN = [
     (r"uname_r", "kernel under test (A 6.18.60 vs B/C 7.4-rc1)"),
     (r"rteth_params|l3_params", "A lacks configuration options for this project's switch-driver and on-link/default-route offload changes"),
     (r"config_gz_sha256|kconfig_debug", "only C ships /proc/config.gz (IKCONFIG); A and B: build-time config in NAT-STACK-TESTS.md"),
-    (r"processes", "OpenWrt base system on A/B, not C; local linkwatch is B-only"),
+    (r"processes", "OpenWrt base system on A/B, not C; local sfpwatch is B-only"),
     (r"sha_native", "native tool binaries are separate builds (versions recorded where available)"),
     (r"ethtool_i_eth0", "driver version string follows the kernel"),
 ]

@@ -24,6 +24,7 @@ class Rig:
         (self.root / "proc/net").mkdir(parents=True)
         (self.root / "proc/net/route").write_text("Iface\tDestination\nbr-lan\t00000000\nbr-lan\t0019A8C0\n")
         self.hw = 0
+        self.rx = 0
 
     def w(self, rel, val):
         f = self.root / rel
@@ -114,36 +115,78 @@ def main() -> int:
     # 2: garbage DDM threshold ignored -> default 70; fibre case 63 C warns
     r = mk()
     r.port(5, bridged=False)
-    r.hwmon("sfp_p5", temp1_input=63500, temp1_max=-52500, power2_input=300)
+    r.hwmon("sfp_p5", temp1_input=63500, temp1_crit=-52500, temp1_max=70000, power2_input=300)
     r.run()
     check("garbage -52500 ignored, default rated", any("rated 70000mC (default)" in x for x in r.lines()), str(r.lines()))
 
-    # 3: frozen PHY + moving case -> reset; rate limit; spacing
+    # 2b: fibre case rated = own temp1_crit (80 C), not temp1_max (70 C)
+    r = mk()
+    r.port(5, bridged=False)
+    fb = r.hwmon("sfp_p5", temp1_input=71000, temp1_max=70000, temp1_crit=80000)
+    r.run()
+    check("fibre 71 C, crit 80: no WARN", r.lines() == [], str(r.lines()))
+    r.w(fb + "/temp1_input", 72000); r.run()
+    check("fibre 72 C: WARN (own-crit)", len(prio(r, "warning")) == 1 and "rated 80000mC (own-crit)" in r.lines()[0], str(r.lines()))
+    r.w(fb + "/temp1_input", 80000); r.run()
+    check("fibre 80 C: ERR", len(prio(r, "err")) == 1, str(r.lines()))
+
+    # 3: active port goes silent 10 s -> reset; repeats after the spacing, no cap, counter in the log
+    def active(r, n, cycles=14):
+        for _ in range(cycles):
+            r.rx += 10
+            r.w(f"sys/class/net/lan{n}/statistics/rx_packets", r.rx); r.run(5)
+
     r = mk()
     r.port(1, bridged=False); r.port(3, copper=True, bridged=False)
-    cs = r.hwmon("sfp_p3", temp1_input=31000, temp1_max=70000)
-    ph = r.hwmon("smbussfpp311", temp1_input=66875, temp1_crit=70000)
-    r.run()
-    for i in range(1, 6):
-        r.w(cs + "/temp1_input", 31000 + i * 5000); r.run()
-    check("frozen PHY + moving case: one down/up", r.ips() == ["link set lan3 down", "link set lan3 up"], str(r.ips()))
-    check("reset logged with reason", any("hung module" in x for x in r.lines()))
-    # module stays hung: 5 more cycles per reset; 3 resets max per hour
-    for i in range(30):
-        r.w(cs + "/temp1_input", 60000 + i * 1000); r.run()
+    r.hwmon("sfp_p3", temp1_input=31000, temp1_max=70000)
+    r.hwmon("smbussfpp311", temp1_input=40000, temp1_crit=70000)
+    r.rx = 100
+    active(r, 3)
+    check("busy port: no reset", r.ips() == [], str(r.ips()))
+    r.run(5)
+    check("silent 5 s: no reset yet", r.ips() == [])
+    r.run(5)
+    check("silent 10 s: one down/up", r.ips() == ["link set lan3 down", "link set lan3 up"], str(r.ips()))
+    check("reset logged with reason and counter", any("no rx packets for 10 s" in x and "#1 since boot" in x for x in r.lines()), str(r.lines()))
+    r.run(5)
+    check("spacing: no second reset after 5 s", len(r.ips()) == 2, str(r.ips()))
+    r.run(5)
+    check("second reset after 10 s, counter #2", len(r.ips()) == 4 and any("#2 since boot" in x for x in r.lines()), str(r.lines()))
+    for _ in range(40):
+        r.run(5)
     n = len(r.ips()) // 2
-    check("rate limit: max 3 resets in the hour", n == 3, f"resets={n}")
-    check("limit logged once as ERR", sum("reset skipped" in x for x in prio(r, "err")) == 1, str(prio(r, "err")))
+    check("no cap: 20+ resets, counter matches", n >= 20 and f"#{n} since boot" in r.lines()[-1], f"resets={n} {r.lines()[-1]}")
 
-    # 4: admin-down port never touched even when hung
+    # 3b: never-active ports are ignored: silent, or 1 packet per 5 s (0.2/s)
     r = mk()
-    r.port(3, up=False, copper=True, bridged=False)
-    cs = r.hwmon("sfp_p3", temp1_input=31000)
-    r.hwmon("smbussfpp311", temp1_input=66875, temp1_crit=70000)
-    r.run()
-    for i in range(1, 7):
-        r.w(cs + "/temp1_input", 31000 + i * 5000); r.run()
+    r.port(1, bridged=False); r.port(3, bridged=False)
+    r.rx = 0
+    for _ in range(30):
+        r.rx += 1; r.w("sys/class/net/lan3/statistics/rx_packets", r.rx)
+        r.w("sys/class/net/lan1/statistics/rx_packets", 0); r.run(5)
+    for _ in range(10):
+        r.run(5)
+    check("quiet never-active ports: no reset", r.ips() == [], str(r.ips()))
+
+    # 4: admin-down port never touched, even when active then silent
+    r = mk()
+    r.port(3, up=False, bridged=False)
+    r.rx = 0
+    active(r, 3)
+    for _ in range(4):
+        r.run(5)
     check("admin-down port skipped", r.ips() == [], str(r.ips()))
+
+    # 4b: PHY seen, then unreadable with carrier up for 3 checks -> reset
+    r = mk()
+    r.port(3, copper=True, bridged=False)
+    ph = r.hwmon("smbussfpp311", temp1_input=40000, temp1_crit=70000)
+    r.run(60)
+    (r.root / ph / "temp1_input").unlink()
+    r.run(5); r.run(5)
+    check("PHY unreadable 2 checks: no reset", r.ips() == [])
+    r.run(5)
+    check("PHY unreadable 3 checks: reset", len(r.ips()) == 2 and any("PHY unreadable" in x for x in r.lines()), str(r.lines()))
 
     # 5: optical light-no-carrier 3 checks -> reset (bridge has another live member)
     r = mk()
@@ -153,19 +196,22 @@ def main() -> int:
     check("2 checks: no reset", r.ips() == [])
     r.run(5)
     check("3rd check: reset", r.ips() == ["link set lan5 down", "link set lan5 up"], str(r.ips()))
-    r.run(5); r.run(5); r.run(5)
-    check("60 s spacing: no second reset after 15 s", len(r.ips()) == 2, str(r.ips()))
+    r.run(5); r.run(5)
+    check("spacing: no second reset after 10 s", len(r.ips()) == 2, str(r.ips()))
+    r.run(5)
+    check("second reset after 15 s, counter #2", len(r.ips()) == 4 and any("#2 since boot" in x for x in r.lines()), str(r.lines()))
 
-    # 6: management path: only carrier-up bridge member is never bounced; carrier down is
+    # 6: management path: only carrier-up bridge member, silent after active: skipped + logged; no linkwatch
     r = mk()
     r.port(1, carrier=1, copper=True)
-    cs = r.hwmon("sfp_p1", temp1_input=31000)
-    r.hwmon("smbussfpp111", temp1_input=66875, temp1_crit=70000)
-    r.run()
-    for i in range(1, 7):
-        r.w(cs + "/temp1_input", 31000 + i * 5000); r.run()
+    r.rx = 0
+    active(r, 1)
+    for _ in range(6):
+        r.run(5)
     check("mgmt path (only live bridge member, carrier up): skipped + logged",
-          r.ips() == [] and any("management path" in x for x in r.lines()), str(r.lines()[-2:]))
+          r.ips() == [] and sum("management path" in x for x in r.lines()) == 1, str(r.lines()[-2:]))
+    check("st1008f-linkwatch removed from the image files",
+          not list((ROOT / "openwrt/linkcheck/files").rglob("*linkwatch*")))
 
     # 7: dry-run: logs but runs no ip
     r = mk()
