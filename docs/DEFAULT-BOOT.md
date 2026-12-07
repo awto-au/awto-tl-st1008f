@@ -260,6 +260,7 @@ What each position does (clocks, Linux switching, network window): [MODE-SWITCH.
 - uci-defaults run in `/etc/init.d/boot` (START=10), before `st1008f-mode` (19) and `network` (20): the bridge is created with STP on, forward delay 2 s → ports forward ~4 s after link (listening + learning). rtl83xx offloads the STP port state.
 - SSH: dropbear defaults, root with blank password = today's flash OpenWrt. fw4: default lan zone.
 - Recovery: same config (tmpfs: uci-defaults every boot = immutable known-good).
+- Primary: `90-st1008f-defaults` changes `lan` only while it is still the factory lan (c402392, #191). It used to rerun on every new A/B overlay and replace the kept config with DHCP + 192.168.0.1.
 - `99_fwenv-store-ethaddr` (OpenWrt realtek) writes `u-boot-env` when `ethaddr` is empty or `00:e0:4c:00:00:xx`; ours is set (#36), so no write.
 - Build additions (`openwrt/default-boot/diffconfig`): `KERNEL_DEVMEM`, BusyBox `devmem`; files dir `openwrt/default-boot/files/` (uci-defaults, `st1008f-bootok` + `rc.d` links).
 
@@ -324,4 +325,7 @@ Image: `./dev.py build-openwrt --kernel 7.3 --default-boot` (OpenWrt main e5ec5e
 - Slot = 256 B header (`ST1008FCFG1 seq len sha cfg`) + `sysupgrade -b` tarball. Save writes the older slot, reads it back and verifies the SHA-256; the valid slot with the higher seq is active. A cut during a write leaves the new slot invalid and the old one active.
 - `st1008f-cfgslot` init (START=05): no marker `/etc/.st1008f-cfgslot` in the overlay and a valid slot = restore before `network`; then a save. Triggers: `uci commit` of network, system, dhcp, firewall, dropbear, uhttpd, rpcd, snmpd, lldpd. Unchanged content (md5 of the kept files) writes nothing.
 - `firstboot` alone is undone by the next boot's restore: run `st1008f-cfgslot erase` first.
+- The marker `/etc/.st1008f-cfgslot` is in `keep.d/st1008f`: after sysupgrade the kept config wins over an older slot (c402392, #191).
+- Reload-trigger saves run detached, with rc.common's lock fd 1000 closed (3d1b9cd, #191). A save inside the lock deadlocked `sysupgrade -b`, which waits on the same lock through `init.d enabled`: 11 queued saves on sw2 on 2026-12-05.
+- Verified 2026-12-05 with image `7.4cfgfix` on sw2: b→a and a→b flashes came back on .56 with the config kept (51-57 s, 0 slot restores).
 - Tested on sw2 (2026-11-21, real jffs2-cfg after flashing the image with the writable partition): save alternates slots, unchanged content skipped, `uci commit system` triggers a save within seconds (procd reload trigger on an idle instance), restore to `/` with no marker works, file-backed cut-mid-write and both-corrupt cases (CFGSLOT_FILE). Not tested: a real power cut (relay offline, #184), `sysupgrade -n` boot restore.
