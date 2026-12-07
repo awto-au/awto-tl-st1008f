@@ -39,6 +39,9 @@ class Rig:
         if bridged:
             (self.root / f"sys/class/net/br-lan/brif/lan{n}").mkdir(parents=True, exist_ok=True)
 
+    def rxports(self, *ports):
+        self.w("etc/st1008f-sfpwatch.rxports", "# known periodic senders\n" + "\n".join(ports))
+
     def hwmon(self, name, **files):
         self.hw += 1
         for k, v in files.items():
@@ -130,7 +133,7 @@ def main() -> int:
     r.w(fb + "/temp1_input", 80000); r.run()
     check("fibre 80 C: ERR", len(prio(r, "err")) == 1, str(r.lines()))
 
-    # 3: active port goes silent 10 s -> reset; repeats after the spacing, no cap, counter in the log
+    # 3: listed port goes silent 10 s -> reset; repeats after the spacing, no cap, counter in the log
     def active(r, n, cycles=14):
         for _ in range(cycles):
             r.rx += 10
@@ -141,6 +144,7 @@ def main() -> int:
     r.hwmon("sfp_p3", temp1_input=31000, temp1_max=70000)
     r.hwmon("smbussfpp311", temp1_input=40000, temp1_crit=70000)
     r.rx = 100
+    r.rxports("lan3")
     active(r, 3)
     check("busy port: no reset", r.ips() == [], str(r.ips()))
     r.run(5)
@@ -157,20 +161,23 @@ def main() -> int:
     n = len(r.ips()) // 2
     check("no cap: 20+ resets, counter matches", n >= 20 and f"#{n} since boot" in r.lines()[-1], f"resets={n} {r.lines()[-1]}")
 
-    # 3b: never-active ports are ignored: silent, or 1 packet per 5 s (0.2/s)
+    # 3b: unlisted ports are never reset for silence, even when busy then silent; no file = none listed
     r = mk()
     r.port(1, bridged=False); r.port(3, bridged=False)
     r.rx = 0
-    for _ in range(30):
-        r.rx += 1; r.w("sys/class/net/lan3/statistics/rx_packets", r.rx)
-        r.w("sys/class/net/lan1/statistics/rx_packets", 0); r.run(5)
+    active(r, 3)
     for _ in range(10):
         r.run(5)
-    check("quiet never-active ports: no reset", r.ips() == [], str(r.ips()))
+    check("unlisted busy-then-silent port: no reset", r.ips() == [], str(r.ips()))
+    r.rxports("lan1")
+    for _ in range(10):
+        r.run(5)
+    check("lan1 listed, lan3 not: lan3 still no reset", all("lan3" not in x for x in r.ips()), str(r.ips()))
 
     # 4: admin-down port never touched, even when active then silent
     r = mk()
     r.port(3, up=False, bridged=False)
+    r.rxports("lan3")
     r.rx = 0
     active(r, 3)
     for _ in range(4):
@@ -204,6 +211,7 @@ def main() -> int:
     # 6: management path: only carrier-up bridge member, silent after active: skipped + logged; no linkwatch
     r = mk()
     r.port(1, carrier=1, copper=True)
+    r.rxports("lan1")
     r.rx = 0
     active(r, 1)
     for _ in range(6):

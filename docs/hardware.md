@@ -82,9 +82,9 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
 |---|---|---|
 | Light, no carrier | DDM RX >= 5 uW, carrier 0, no PHY attached | 3 checks (15 s), any uptime |
 | PHY unreadable | carrier 1, copper PHY seen before, temp unreadable | 3 checks (15 s) |
-| Traffic silence | ACTIVE port, carrier 1, rx packet counter unchanged | 2 checks (10 s) |
+| Traffic silence | LISTED port, carrier 1, rx packet counter unchanged | 2 checks (10 s) |
 
-- ACTIVE = averaged >= 1 rx packet/s over the previous 60 s (>= 30 s of samples); the flag is only recomputed while packets arrive, so a silent port keeps it and is retried. Never-active ports are ignored by the silence rule.
+- LISTED = named in `/etc/st1008f-sfpwatch.rxports` (one port per line, `#` comments); absent or empty = no port watched. List a port only once its partner sends periodically (lldpd 1 s hello, STP BPDU). Learned "active" flag removed: it stayed set after an early burst and reset an idle port every ~25 s (#206, awto-unifi-us48#198).
 - Why silence: a port that carries traffic is almost never quiet for 1 s (bridge STP hello 1.00 s, LLDP, ARP); 10 s of nothing with carrier up = failed link.
 - Counter = `/sys/class/net/lanN/statistics/rx_packets`: `get_stats64` of a DSA port reads the switch hardware MIB (`rx_PktsFlexibleOctetsSet0`), CPU path included, so ASIC-forwarded frames count (#94, above).
 - No reset cap. Spacing per port = the detection time of the trigger (15 s, 10 s silence): counters restart at zero after a reset. Each reset logs `link down/up #k since boot` (k = resets of that port; state `/tmp/st1008f-sfpwatch/<port>.nres`).
