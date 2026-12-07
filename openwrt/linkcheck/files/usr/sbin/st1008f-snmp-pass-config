@@ -3,7 +3,7 @@
 # Not enabled by default: runs only from `openwrt_snmp.py --pass-helper on` or uci-defaults 93 when /etc/st1008f-snmp-pass.enable exists.
 # Unverified until the sw2 walk (tmp/c79-sw2-run.md): uci option names of the OpenWrt snmpd package, `master agentx` key for lldpd.
 BIN=${ST1008F_PASS_BIN:-/usr/libexec/st1008f-snmp-pass}
-ROOTS=".1.3.6.1.2.1.99 .1.3.6.1.2.1.47.1.1.1 .1.3.6.1.2.1.31.1.1.1.6 .1.3.6.1.2.1.31.1.1.1.10 .1.3.6.1.2.1.2.2.1.14 .1.3.6.1.2.1.2.2.1.19 .1.3.6.1.2.1.17 .1.3.6.1.2.1.16.1.1"
+ROOTS=".1.3.6.1.2.1.99 .1.3.6.1.2.1.47.1.1.1 .1.3.6.1.2.1.31.1.1.1.6 .1.3.6.1.2.1.31.1.1.1.10 .1.3.6.1.2.1.2.2.1.14 .1.3.6.1.2.1.2.2.1.19 .1.3.6.1.2.1.17 .1.3.6.1.2.1.16.1.1 .1.2.840.10006.300.43.1"
 U=uci; [ "$1" = dry-run ] && U='echo uci'
 case "$1" in
 on|dry-run)

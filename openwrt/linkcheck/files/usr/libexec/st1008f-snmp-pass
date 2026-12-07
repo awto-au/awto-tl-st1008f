@@ -1,6 +1,6 @@
 #!/bin/sh
 # st1008f-snmp-pass BASE-OID: snmpd pass_persist helper (POSIX sh + awk, no python on the image). Docs: docs/SNMP-MIB-COMPARE.md
-# Serves only the rows under BASE: ENTITY-SENSOR (.99), ENTITY (.47.1.1.1), IF-MIB columns (.31.1.1.1.6/.10, .2.2.1.14/.19), BRIDGE/Q-BRIDGE (.17).
+# Serves only the rows under BASE: ENTITY-SENSOR (.99), ENTITY (.47.1.1.1), IF-MIB columns (.31.1.1.1.6/.10, .2.2.1.14/.19), BRIDGE/Q-BRIDGE (.17), RMON etherStats (.16.1.1), LAG-MIB (1.2.840.10006.300.43.1).
 # Table rebuilt at most every TTL s of uptime (a walk sees one snapshot). Test overrides: ST1008F_SYSFS_ROOT, ST1008F_STATE; ethtool/bridge via PATH.
 BASE=${1:-.1.3.6.1.2.1}; BASE=${BASE#.}
 R=${ST1008F_SYSFS_ROOT:-}
@@ -196,6 +196,39 @@ build_rmon() {
 	done
 }
 
+# IEEE8023-LAG-MIB (1.2.840.10006.300.43) from kernel bonding in 802.3ad mode: bondN/bonding/ad_* and lanN/bonding_slave/ad_*; teamd/static LAGs not served
+build_lag() {
+	a=1.2.840.10006.300.43.1
+	for bd in "$R"/sys/class/net/bond[0-9]*; do
+		[ -d "$bd/bonding" ] || continue
+		rd "$bd/bonding/mode" || continue
+		case $V in 802.3ad*) ;; *) continue;; esac
+		ifindex "${bd##*/}" || continue; A=$IDX; g=$bd/bonding; ak=
+		emit "$a.1.1.1.1.$A" integer "$A"
+		rd "$bd/address" && emit "$a.1.1.1.2.$A" octet "$(machex "$V")"
+		rd "$g/ad_actor_sys_prio" && emit "$a.1.1.1.3.$A" integer "$V"
+		rd "$g/ad_actor_system" && emit "$a.1.1.1.4.$A" octet "$(machex "$V")"
+		emit "$a.1.1.1.5.$A" integer 1
+		rd "$g/ad_actor_key" && { emit "$a.1.1.1.6.$A" integer "$V"; emit "$a.1.1.1.7.$A" integer "$V"; ak=$V; }
+		rd "$g/ad_partner_mac" && emit "$a.1.1.1.8.$A" octet "$(machex "$V")"
+		rd "$g/ad_partner_key" && emit "$a.1.1.1.10.$A" integer "$V"
+		agg=; rd "$g/ad_aggregator" && agg=$V
+		members=; rd "$g/slaves" || V=
+		for s in $V; do
+			ifindex "$s" || continue; PI=$IDX; sl=$R/sys/class/net/$s/bonding_slave; att=0
+			emit "$a.2.1.1.1.$PI" integer "$PI"
+			[ -n "$ak" ] && { emit "$a.2.1.1.4.$PI" integer "$ak"; emit "$a.2.1.1.5.$PI" integer "$ak"; }
+			if rd "$sl/ad_aggregator_id" && [ -n "$agg" ] && [ "$V" = "$agg" ]; then att=$A; members="$members $PI"; fi
+			emit "$a.2.1.1.13.$PI" integer "$att"
+			rd "$sl/ad_actor_oper_port_state" && emit "$a.2.1.1.21.$PI" octet "$(printf '%02X' "$V")"
+			rd "$sl/ad_partner_oper_port_state" && emit "$a.2.1.1.23.$PI" octet "$(printf '%02X' "$V")"
+		done
+		# dot3adAggPortListPorts: bit per member ifIndex, ifIndex 1 = 0x80 of the first octet, >= 1 octet
+		echo "$members" | awk -v o="$a.1.2.1.1.$A" '{ for (i = 1; i <= NF; i++) { b = int(($i - 1) / 8); m = 128; for (k = 0; k < ($i - 1) % 8; k++) m /= 2; x[b] += m; if (b > mb) mb = b }
+			s = ""; for (b = 0; b <= mb; b++) s = s (b ? " " : "") sprintf("%02X", x[b]); printf "%s\toctet\t%s\n", o, s }' >> "$TBL.new"
+	done
+}
+
 refresh() {
 	read -r UP _ < "$R/proc/uptime" 2>/dev/null; UP=${UP%.*}; UP=${UP:-0}
 	[ $((UP - LAST)) -lt "$TTL" ] && [ -f "$TBL" ] && return
@@ -205,6 +238,7 @@ refresh() {
 	{ want 1.3.6.1.2.1.31.1.1.1 || want 1.3.6.1.2.1.2.2.1; } && build_ifc
 	want 1.3.6.1.2.1.17 && { build_bridge; build_stp; build_qvlan; }
 	want 1.3.6.1.2.1.16.1.1 && build_rmon
+	want 1.2.840.10006.300.43 && build_lag
 	mv "$TBL.new" "$TBL"
 }
 

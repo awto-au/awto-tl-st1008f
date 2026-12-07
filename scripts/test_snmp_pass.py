@@ -63,6 +63,16 @@ class Rig:
             for k, v in dict(port_no=f"0x{pn:x}", state=st, priority=32, path_cost=cost, designated_root="8000.02000000aabb",
                              designated_cost=0, designated_bridge="8000.02000000aabb", designated_port=32768 + pn).items():
                 self.w(f"sys/class/net/br-lan/brif/lan{n}/{k}", v)
+        self.w("sys/class/net/bond1/ifindex", 9)
+        self.w("sys/class/net/bond1/address", "02:00:00:00:00:b1")
+        for k, v in dict(mode="802.3ad 4", slaves="lan1 lan2", ad_aggregator=1, ad_actor_key=15, ad_partner_key=7, ad_partner_mac="00:11:22:33:44:55",
+                         ad_actor_system="02:00:00:00:00:b1", ad_actor_sys_prio=65535).items():
+            self.w(f"sys/class/net/bond1/bonding/{k}", v)
+        for n, agg, a_st, p_st in ((1, 1, 63, 61), (2, 2, 7, 5)):
+            for k, v in dict(ad_aggregator_id=agg, ad_actor_oper_port_state=a_st, ad_partner_oper_port_state=p_st).items():
+                self.w(f"sys/class/net/lan{n}/bonding_slave/{k}", v)
+        self.w("sys/class/net/bond2/ifindex", 11)
+        self.w("sys/class/net/bond2/bonding/mode", "balance-xor 2")
         self.hw = 0
         self.hwmon("cpu_thermal", temp1_input=48500)
         self.hwmon("sfp_p1", temp1_input=41250, in0_input=3300, curr1_input=6, power1_input=500, power2_input=1000)
@@ -256,6 +266,23 @@ def main():
     check("dot1qVlanStatic vlan 20: lan2 tagged = egress 40, untagged 00", d[f"{q}.4.3.1.2.20"][1] == "40" and d[f"{q}.4.3.1.4.20"][1] == "00")
     check("dot1qPvid lan1/lan2 = 1; non-member lan5 and br-lan ignored", d[f"{q}.4.5.1.1.1"] == ("gauge", "1") and f"{q}.4.5.1.1.5" not in d
           and f"{q}.4.3.1.2.5" not in d)
+    r.stop()
+
+    LAG = "1.2.840.10006.300.43.1"
+    r = Rig(LAG).start()
+    w = r.walk()
+    d = {x[0].lstrip("."): x[1:] for x in w}
+    check("LAG walk ordered", ordered(w), f"{len(w)} rows")
+    check("dot3adAgg row = bond ifIndex 9: mac, prio, system, aggregate, keys, partner",
+          d[f"{LAG}.1.1.1.1.9"][1] == "9" and d[f"{LAG}.1.1.1.2.9"] == ("octet", "02 00 00 00 00 B1") and d[f"{LAG}.1.1.1.3.9"][1] == "65535"
+          and d[f"{LAG}.1.1.1.5.9"][1] == "1" and d[f"{LAG}.1.1.1.7.9"][1] == "15" and d[f"{LAG}.1.1.1.8.9"] == ("octet", "00 11 22 33 44 55")
+          and d[f"{LAG}.1.1.1.10.9"][1] == "7")
+    check("port list = members of the active aggregator only (lan1 ifIndex 3 -> 0x20)", d[f"{LAG}.1.2.1.1.9"] == ("octet", "20"))
+    check("dot3adAggPort: attached agg 9 for lan1, 0 for lan2 (other aggregator); keys", d[f"{LAG}.2.1.1.13.3"][1] == "9" and d[f"{LAG}.2.1.1.13.4"][1] == "0"
+          and d[f"{LAG}.2.1.1.5.3"][1] == "15")
+    check("actor/partner oper state octets (63 = 3F, 61 = 3D)", d[f"{LAG}.2.1.1.21.3"] == ("octet", "3F") and d[f"{LAG}.2.1.1.23.3"] == ("octet", "3D")
+          and d[f"{LAG}.2.1.1.21.4"] == ("octet", "07"))
+    check("non-802.3ad bond (bond2) not served", not any(k.endswith(".11") for k in d))
     r.stop()
 
     RMON = "1.3.6.1.2.1.16.1.1"
