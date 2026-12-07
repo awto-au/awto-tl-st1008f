@@ -77,7 +77,7 @@ Full stock `rtk` parity inventory, registers and parity harness: [RTK-COMMANDS.m
 
 ## Console speed
 
-- UART = LX 175 MHz / 16 / divisor; every divisor 47..1 (232 k .. 10.94 MBd) passes byte-exact on ours and stock (`./dev.py serial-speed`, #32). Rate table, conditions, host-adapter limits: [CLOCKS.md § UART rates](CLOCKS.md#uart-rates-2026-10-10-32).
+- UART = LX 175 MHz / 16 / divisor; every divisor 47..1 (232 k .. 10.94 MBd) passes byte-exact on ours and stock (`./dev.py serial-speed`, #32). Rate table, conditions, host-adapter limits: [history/CLOCKS-experiments-2026-12-07.md](history/CLOCKS-experiments-2026-12-07.md).
 - Ours ~9 % slower than stock in chars/s at the top rate: per-character LSR polling in the DM ns16550 path (candidate: fill the 16-byte TX FIFO per THRE).
 - `./dev.py ramload uboot-mainline --fast [DIV]`: after boot, `setenv baudrate` to 10.9375 MBd/DIV (default 1) and find the host request (`tmp/serial-cal.json` first, then sweep). `uboot-test` 29/29 at 10.94 MBd.
 - After `--fast` the board stays fast until power-off; `console-restart`, the daemon's autoboot catch and `uboot-test reset` assume 115200.

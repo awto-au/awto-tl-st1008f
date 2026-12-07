@@ -9,7 +9,7 @@ Facts: [RESET-REASON.md](RESET-REASON.md).
 ## Stress a unit over the network only (no console, sw1-style)
 ```
 ./dev.py stress-trace --ip 192.168.25.56 --cpu-secs 60 --mem-secs 30
-./dev.py stress-trace --ip A.B.C.D --sw1-ok ...      # sw1: owner request only; a failing run costs about 100 s outage
+./dev.py stress-trace --ip A.B.C.D --lab-ok ...      # lab unit: owner request only; a failing run costs about 100 s outage
 ./dev.py stress-trace --ip IP --inject panic|hang|bus|reboot --inject-at 20   # validate the recorder
 ```
 - Needs: nothing on the unit (the sampler `st1008f-trace` is copied to `/tmp`); `sudo -n tcpdump` on the host for the netconsole capture.

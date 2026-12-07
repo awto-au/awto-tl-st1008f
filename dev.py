@@ -576,7 +576,7 @@ def cmd_nat_knobs(extra: list[str]) -> int:
 
 
 @command("stress a switch over the network only and record where it fails: 1 Hz telemetry per VPE, ping, stage, post-mortem (#144)",
-         args="[--ip A.B.C.D] [--cpu-secs N] [--mem-secs N] [--full] [--inject panic|hang --inject-at S] [--sw1-ok]",
+         args="[--ip A.B.C.D] [--cpu-secs N] [--mem-secs N] [--full] [--inject panic|hang --inject-at S] [--lab-ok]",
          kind="hardware")
 def cmd_stress_trace(extra: list[str]) -> int:
     return _script("stress_trace.py", extra)
@@ -839,7 +839,8 @@ HOST_ONLY = {"storm-watch", "check-log", "flash-guard", "doc-check", "console-wa
              "switch-check", "mode-watch", "switch-logs",
              "canary"}  # orchestrator: every board flow it spawns goes through dev.py/board_guard itself
 # Owner-approved management of a running switch over SSH (any unit, sw1 included): no power, console or flash.
-NET_MANAGE = {"openwrt-snmp", "openwrt-luci", "switch-net-clean", "switch-snmp", "switch-vlan",
+NET_MANAGE = {"stress-trace",  # SSH/ping only, no console; stress_trace.py gates the lab unit itself (--lab-ok)
+              "openwrt-snmp", "openwrt-luci", "switch-net-clean", "switch-snmp", "switch-vlan",
               "netboot",  # UDP + TFTP into U-Boot's network window; reboot via ssh/relay only, no flash write (#80)
               "uboot-chain-install-ssh",  # jffs2-log write only (flash_guard), owner OK 2026-10-13
               "openwrt-sysupgrade-ssh",

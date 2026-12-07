@@ -60,7 +60,7 @@ def main() -> int:
     ap.add_argument("--secs", type=int, default=1800)
     ap.add_argument("--bind", default="192.168.25.30", help="host source address on the NIC cabled to the switch")
     ap.add_argument("--loop", default="lan3:lan4", help="cabled cage pair A:B, '' = none")
-    ap.add_argument("--lab-ok", action="store_true", help="owner request: the lab unit (stress_trace --sw1-ok)")
+    ap.add_argument("--lab-ok", action="store_true", help="owner request: the lab unit (stress_trace --lab-ok)")
     ap.add_argument("--loop-teardown", action="store_true")
     ap.add_argument("--no-selftest", action="store_true", help="skip the CPU+RAM selftest (its I2C checks time out beside 10 ms Vcc reads)")
     ap.add_argument("--vcc-slow", default="p1", help="cages vcc_watch reads once per second instead of every 10 ms")
@@ -85,7 +85,7 @@ def main() -> int:
     procs = {
         "vcc": [PY, "scripts/vcc_watch.py", a.ip, "--secs", t, "--slow", a.vcc_slow],
         "rails": [PY, "scripts/rail_watch.py", a.ip, "--secs", t],
-        "stress": [PY, "scripts/stress_trace.py", "--ip", a.ip, "--full", "--duration", t, *(["--sw1-ok"] if a.lab_ok else [])],
+        "stress": [PY, "scripts/stress_trace.py", "--ip", a.ip, "--full", "--duration", t, *(["--lab-ok"] if a.lab_ok else [])],
         "host_iperf": ["iperf3", "-c", a.ip, "-B", a.bind, "-p", "5201", "--bidir", "-P", "4", "-t", t, "-J"],
     }
     if a.no_selftest:

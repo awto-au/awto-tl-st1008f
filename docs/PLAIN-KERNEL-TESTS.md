@@ -77,16 +77,8 @@ Legend: BB = BusyBox applet already in the image; NEW = added by the bench varia
 - Port is down on purpose: the hook needs a switch port in the bridge, not a link; no laser, no loop, lan1 (mgmt) untouched.
 - Verdict line: `VERDICT <tag> vlanproto#0: PASS|FAIL rc=0 <s>s extack ok|silent accept...`. Caps 10 s stall/total.
 
-## Changes made (2026-11-07)
-
-| File | Change |
-|---|---|
-| `scripts/mainline_initramfs.py` | `--bench` / env `ST1008F_INITRAMFS_BENCH=1`: ld-musl path, ed25519 host key at boot; output `st1008f-initramfs-bench.cpio.xz`; default unchanged |
-| `mainline/st1008f-v2-bench.config` | MODULES, DMA_ENGINE, KALLSYMS_ALL |
-| `scripts/mainline_build_check.py`, `dev.py` | `--bench`: merges the fragment + bench initramfs, out dir `tmp/build-mips-bench` |
-| `scripts/st1008_ramload.py` | `--mgmt`: `port-up` + ping on plain kernel boots |
-| `scripts/perf_push.py` | ssh-stream transport, `--dest`, `--perf-bin`, static perf preferred |
-| `scripts/plain_campaign.py` | the campaign driver |
+## Bench build notes
+- File-by-file change log (`--bench`, `--mgmt`, `perf_push.py`, `plain_campaign.py`): [history/PLAIN-KERNEL-TESTS-experiments-2026-12-07.md](history/PLAIN-KERNEL-TESTS-experiments-2026-12-07.md).
 
 - `build-kernel --bench` writes the same `tmp/tftp/mainline.bin` as a normal build (next base); rebuild without `--bench` to restore.
 - Note: the bench initramfs is selected through the generated `tmp/initramfs/initramfs.config`; a later non-bench build overwrites it.

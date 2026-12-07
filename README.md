@@ -32,32 +32,24 @@ Wiring and measurements: [docs/hardware.md](docs/hardware.md).
 
 | Area | Stock firmware | OpenWrt 25.12.4 | Ours |
 |---|---|---|---|
-| CPU / RAM | 800 MHz, DDR3 600, prefetch off | inherits U-Boot clocks | 1 GHz, DDR3 650, DRAM prefetch (RAM write +68 %, read +49 %) |
+| CPU / RAM | 800 MHz, DDR3 600, prefetch off | inherits U-Boot clocks | overclocked CPU and DDR, DRAM prefetch on |
 | Bootloader | 2011 U-Boot, no network | stock | mainline U-Boot: `rtk` parity incl. `network on`, SerDes eye/PRBS, LEDs, crypto test, boot fallback |
 | Kernel | Linux 3.18 (EOL) | 6.18 | mainline v7.4-rc1 (tested on 7.3), minimal config, 512 MiB with fixed highmem path |
-| NAT + flowtable (TCP) | none (unmanaged) | 243-248 Mbit/s | 365-370 Mbit/s; UDP 1400 B ~750 Mbit/s |
-| L3 offload | — | gateway routes only | + on-link hosts, default route v4/v6: 9.1-9.25 Gbit/s measured on 7.3 (opt-in, `300-17`, #59) |
+| NAT + flowtable (TCP) | none (unmanaged) | baseline | much faster (in-place fast path) |
+| L3 offload | — | gateway routes only | + on-link hosts, default route v4/v6, in the ASIC (opt-in, `300-17`, #59) |
 
-- IPv6 routed in the ASIC: 9.08 Gbit/s at 0 % CPU (#65). IPv4 NAT ceiling on this CPU ≈ 1 Gbit/s; 2.5G NAT not reachable (#65).
+- IPv4 and IPv6 routing run in the ASIC at ~0 % CPU (#65). IPv4 NAT is CPU-bound; 2.5G NAT not reachable (#65).
 - Also: LED snake/error/panic patterns, mode-switch driver, SerDes test tools, crypto engine (#62), automatic storm guard.
 - Full lists: [docs/NAT.md](docs/NAT.md), [docs/CLOCKS.md](docs/CLOCKS.md), [docs/MAINLINE-PORT.md](docs/MAINLINE-PORT.md), [docs/DECISIONS.md](docs/DECISIONS.md).
 
-## Speed and performance: where we are (2026-10-12)
+## Speed and performance
 
-| Area | Stock / OpenWrt | Now | State |
-|---|---|---|---|
-| CPU | 800 MHz | 1 GHz | default, every power-up |
-| DRAM | DDR3 600, prefetch off | DDR3 650, prefetch on | default; 675+ fails the memory bench |
-| IPv4 NAT, TCP | 248 Mbit/s (OpenWrt 6.18) | 365-370 Mbit/s | NIC path + HIGHMEM fixes |
-| IPv4 NAT, UDP 1400 B | ~445 Mbit/s | ~750 Mbit/s | no collapse under overload |
-| L3 routing v4/v6 | CPU, 330-560 Mbit/s | 9.1-9.25 Gbit/s in the ASIC, ~0 CPU | on-link + default routes offloaded (`300-17`, #59) |
-| Second CPU (VPE) | not used | on, NIC IRQ on CPU1 | no packet gain; keeps CPU0 free (#73) |
-| SPI flash reads | stock 25.5 MHz | stock | faster clock corrupts Linux reads; fast read path fails self-check (#61) |
-
-- **Ceiling:** IPv4 NAT: 544 Mbit/s TCP on the skb stack, 1.25 Gbit/s TCP and 1.66 Gbit/s UDP (1400 B) on the in-place fast path; 2.5 Gbit/s is not reached and there is no NAT hardware in the chip ([docs/NAT.md](docs/NAT.md)).
-- **Interrupt latency:** idle worst case 26 µs on one CPU, 43-95 µs with two; the CPU running the NIC reaches ms-scale under load ([docs/MAINLINE-PORT.md](docs/MAINLINE-PORT.md) §9).
-- **Next:** remaining #59 checks (MAC change, local /32, policy rule, source-specific v6 default, 120 s neighbour refresh, martian DIPs), fast flash reads (#61), NAT path review (#71), CPU-port 10G setting once the CPU path nears 1 Gbit/s.
-- Details: [docs/NAT.md](docs/NAT.md), [docs/CLOCKS.md](docs/CLOCKS.md), [docs/ROUTING-OFFLOAD.md](docs/ROUTING-OFFLOAD.md).
+- Clocks: overclocked CPU and DDR, DRAM prefetch on, SPI stock under Linux: [docs/CLOCKS.md](docs/CLOCKS.md), [docs/FASTEST-SETTINGS.md](docs/FASTEST-SETTINGS.md).
+- IPv4 NAT: CPU-bound; in-place fast path vs skb stack; 2.5 Gbit/s not reached, no NAT hardware in the chip: [docs/NAT.md](docs/NAT.md), controlled numbers [docs/NAT-STACK-RESULTS.md](docs/NAT-STACK-RESULTS.md).
+- L3 routing v4/v6: in the ASIC at ~0 % CPU: [docs/ROUTING-OFFLOAD.md](docs/ROUTING-OFFLOAD.md).
+- Second CPU (VPE): on, NIC IRQ on CPU1; keeps CPU0 free. Interrupt latency: [docs/MAINLINE-PORT.md](docs/MAINLINE-PORT.md) section 9.
+- SPI flash reads under Linux stay at stock clock; faster corrupts reads (#50, #61).
+- Open items: [docs/FINDINGS.md](docs/FINDINGS.md).
 
 ## Compared with TP-Link's managed firmware (TL-ST5008F v2, same chip)
 
@@ -65,9 +57,9 @@ Wiring and measurements: [docs/hardware.md](docs/hardware.md).
 |---|---|---|
 | Kernel / userspace | Linux 3.18 (EOL), uClibc, 2015 Buildroot | mainline v7.4-rc1 (+ OpenWrt userspace, in progress) |
 | Management UI | web UI, CLI, SSH, SNMP, Omada | SSH + shell today; LuCI/uci with OpenWrt on 7.3 |
-| CPU packet path | NIC driver in userspace; CPU port capped at 600 pps | kernel NAPI driver, ~65 kpps forwarded |
+| CPU packet path | NIC driver in userspace; CPU port capped at 600 pps | kernel NAPI driver (in-place fast path for NAT) |
 | Routing / NAT | L3 features in the SDK; no NAT | ASIC L3 incl. IPv6; CPU NAT + flowtable |
-| Clocks | 800 MHz, DDR 600 | 1 GHz, DDR 650 |
+| Clocks | 800 MHz, DDR 600 | overclocked CPU and DDR |
 
 - Better than managed: performance, modern kernel, IPv6 hardware routing exposed, NAT, open and patchable.
 - Managed still ahead: polished UI, SNMP/Omada integration, and a tested feature set. Ours closes the UI gap once OpenWrt runs on 7.3 (#73).

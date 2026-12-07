@@ -196,7 +196,7 @@ Picks, iperf3 TCP P4 through NAT, fast path, `--napi irq1`, 2026-11-06; forward 
 | Variant | Result | Conditions, date | Verdict | Evidence |
 |---|---|---|---|---|
 | 7.3 + `300-11` (gro-list on) vs OpenWrt 6.18 | TCP NAT +7-37 %, UDP +36-38 %, RX-only +41-44 %, TX-only level | 2026-10-12 | 7.3 | [Mainline 7.3](#mainline-73-2026-10-12) |
-| linux-next vs 7.3 | tcp-P4 358-360 vs 325 Mbit/s | sw2, 2026-10-12 | next | [MAINLINE-PORT.md](../MAINLINE-PORT.md#throughput-one-run-each) |
+| linux-next vs 7.3 | tcp-P4 358-360 vs 325 Mbit/s | sw2, 2026-10-12 | next | [MAINLINE-PORT-experiments-2026-12-07.md](MAINLINE-PORT-experiments-2026-12-07.md) |
 | SMP vs UP | 322-334 vs 346 | 2026-10-12 | UP a few % faster on throughput | [Ledger](#ledger-tcp-p4-nat--flowtable-unless-noted) |
 | OpenWrt 7.3 vs initramfs | 283-294 at 800 MHz vs 350 at 1000 MHz = the clock ratio | 2026-11-06 | no image gap; the old low OpenWrt numbers were fraglist GRO off | [Where we are (2026-11-06)](#where-we-are-2026-11-06) |
 
@@ -356,7 +356,7 @@ Conditions:
 
 ### NIC path (`300-12`, 2026-10-12)
 
-linux-next vs 7.3 on sw2 (2026-10-12): [MAINLINE-PORT.md](../MAINLINE-PORT.md#throughput-one-run-each) (next: tcp-P4 358-360 vs 325 Mbit/s).
+linux-next vs 7.3 on sw2 (2026-10-12): [MAINLINE-PORT-experiments-2026-12-07.md](MAINLINE-PORT-experiments-2026-12-07.md) (next: tcp-P4 358-360 vs 325 Mbit/s).
 
 Same boot and topology as above (DDR 600, CPU 1 GHz, HIGHMEM=y). `./dev.py nic-bench run`, 3 runs per step, one boot per step; rows tagged `nic-*` in `tmp/logs/nat_bench.jsonl`. Cells: min-max of 3. `fwd kpps` = eth0 TX. `ns/pkt` = busy VPE time per eth0 RX packet.
 
