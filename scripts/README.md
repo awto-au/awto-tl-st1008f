@@ -170,6 +170,10 @@ End-to-end workflow: [../README.md#workflow](../README.md#workflow).
 - Purpose: refuse a `dev.py` hardware flow unless the board is sw2 (#91). Called by `dev.py`; checks args, console log last boot, ARP. Exit 5 = refused.
 - Run: `scripts/board_guard.py <command> [args]`. Log: `tmp/logs/board_guard.log`. Detail: [../docs/hardware.md](../docs/hardware.md#unit-guard-91).
 
+### cabling_matrix.py
+- Purpose: one short list of what is cabled where (sw1/sw2 ports, speeds, far ends, unit-to-unit links, ports up with no partner, changes since the last scan), from awto-terminal's `cabling_map.py` output. Read-only; use it instead of reading the full map.
+- Run: `scripts/cabling_matrix.py [--scan] [--stp]`. `--scan` runs `cabling_map.py` first (LLDP, FDB, Omada, probe); `--stp` adds each port's bridge state over ssh. Log: `tmp/logs/cabling_matrix.log`.
+
 ### bench_identity.py
 - Purpose: which unit is on the serial console, and does each unit's eth0 MAC match `boards.py`. Writes `<0>bench-id-probe` to each unit's `/dev/kmsg` and looks for it in the console log; no reboot, no console input.
 - Run: `scripts/bench_identity.py`. Exit 0 = console unit is `boards.BENCH_UNIT` and MACs match, 1 = mismatch, 2 = no marker seen. Log: `tmp/logs/bench_identity.log`.
