@@ -19,22 +19,24 @@ CALL_S = 60
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ip", default="192.168.25.56")
-    ap.add_argument("--port", default="lan2")
+    ap.add_argument("--port", default="lan2",
+                    help="port, or comma list bounced together (boot-time load: several modules/lasers at once)")
     ap.add_argument("--watch", help="port whose module PHY is polled (default: --port)")
     ap.add_argument("--reads", type=int, default=400)
     ap.add_argument("--hold-s", type=float, default=0.0,
                     help="TX_DISABLE pulse length under test: port held down this long")
     a = ap.parse_args()
     p = a.port
-    w = a.watch or p
+    ports = p.split(",")
+    w = a.watch or ports[0]
     ssh = ["ssh", "-o", "ConnectTimeout=3", f"root@{a.ip}"]
-    pre = f"ip link set {p} down; "
+    pre = "".join(f"ip link set {x} down; " for x in ports)
     if a.hold_s:
         subprocess.run(ssh + [pre], timeout=CALL_S)
         time.sleep(a.hold_s)  # deliberate: the pulse length is the variable being tested
         pre = ""
     remote = (
-        f"{pre}ip link set {p} up; i=0; "
+        f"{pre}" + "".join(f"ip link set {x} up & " for x in ports) + "i=0; "
         f"while [ $i -lt {a.reads} ]; do "
         f"echo $(cut -d' ' -f1 /proc/uptime) "
         f"$(phytool read {w}/22/27 2>&1) $(phytool read {w}/22/0 2>&1); "
