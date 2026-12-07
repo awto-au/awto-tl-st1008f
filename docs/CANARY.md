@@ -50,6 +50,7 @@
 
 ## Baseline
 
+- `--update-baseline` also accepts a known-flake FAIL (`canary.KNOWN_FLAKES`: selftest `FAIL [sfp]`, #162) and records it as `known_fail` in the baseline file; any other FAIL/WARN/NOTRUN blocks it.
 - Machine-readable: `scripts/canary_baseline.json` (committed). Recorded 2026-11-07 (written by hand: selftest `sfp` FAILs, so no all-PASS run for `--update-baseline`).
 
 | Value | Baseline | Rule | Source |

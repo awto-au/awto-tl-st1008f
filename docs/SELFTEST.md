@@ -30,7 +30,7 @@
 | thermal | 2 s | never (WARN ≥ 90 °C raw) |
 | env | 2 s | `fw_printenv` fails; `ethaddr` missing, placeholder, not unicast |
 | flash | 2 s | chain env set and slot bad; loader CRC changed |
-| sfp | 2 s | never (WARN: module present, EEPROM unreadable) |
+| sfp | 0.4 s x lanN + 2 s (8 cages: 5 s); retried once like the fast items | never (WARN: module present, EEPROM unreadable) |
 | asic | 2 s | switch-core registers unreadable |
 | storm | 2 s | storm registers unreadable (WARN: meter off, trap off, port shut, storming, loop detect off) |
 | kmemtest | 2 s | dmesg `bad mem` |
@@ -73,6 +73,10 @@
 - Per lanN: `ethtool -m` A0/A2 → identifier, vendor, PN, SN; DDM (A0 92 bit 6) temperature, Vcc, bias, TX/RX power (0.1 µW), soft RX_LOS (A2 110 bit 1); presence pin (`PABCD_DAT` bit cage-1, low = present); carrier.
 - Logs the 300-06 driver power table (declared mW per cage, budget).
 - Read-only; unlike `st1008f-linkcheck` it never changes STP.
+- Limit (#162): per cage 0.4 s = max(measured per module) x 1.25; slack 2 s (BusyBox `sleep` 1 s resolution + the presence read).
+  - I2C: A0 + A2 = 512 B x 9 bit (8 + ACK) / 100 kHz = 46 ms per cage; the rest is `ethtool` + awk exec, CPU-bound.
+  - Measured per module: 0.04 s (sw2 idle, 8 cages 0.32 s), 0.07 s (sw1 load 1.4), 0.20 s at the picks (1410 ms / 7), >= 0.29 s at stock clocks (> 2 s / 7).
+  - Not the cause of the 2026-12-05 36 s FAIL: AQR113C attach holds the bus 44-57 s after boot; handled by the retry + `sfp_settle` (20 s cap).
 
 ### env, flash
 

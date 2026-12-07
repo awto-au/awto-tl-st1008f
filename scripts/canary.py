@@ -346,11 +346,24 @@ def summary(res: dict, ids: list[str]) -> tuple[str, str]:
     return overall, line + (" [" + ", ".join(bad) + "]" if bad else "")
 
 
+# check id -> detail regex of a known flake (#162): its FAIL is recorded in the baseline, not hidden, and does not block it
+KNOWN_FLAKES = {"selftest": r"FAIL \[sfp\]"}
+
+
+def known_flake(i: str, r: tuple) -> bool:
+    return r[0] == "FAIL" and i in KNOWN_FLAKES and re.search(KNOWN_FLAKES[i], r[1] or "") is not None
+
+
 def update_baseline(base: dict, met: dict, res: dict, ids: list[str], full: bool) -> tuple[dict | None, str]:
-    """(new baseline or None, message). Only after a full run with every check PASS."""
-    if not full or any(res.get(i, ("NOTRUN",))[0] != "PASS" for i in ORDER):
-        return None, "baseline NOT updated: needs a full run (no --only) with every check PASS"
+    """(new baseline or None, message). Only after a full run with every check PASS or a known-flake FAIL."""
+    notok = [i for i in ORDER if res.get(i, ("NOTRUN",))[0] != "PASS" and not known_flake(i, res.get(i, ("NOTRUN", "")))]
+    if not full or notok:
+        return None, "baseline NOT updated: needs a full run (no --only) with every check PASS (known flakes excepted)"
     new = json.loads(json.dumps(base))
+    new.pop("known_fail", None)
+    flaky = {i: res[i][1] for i in ORDER if known_flake(i, res[i])}
+    if flaky:
+        new["known_fail"] = flaky  # recorded as FAIL with its detail (#162)
     new["recorded"] = time.strftime("%Y-%m-%d")
     if "hang_reset_s" in met:
         new["hang_test"]["reset_s"] = met["hang_reset_s"]
@@ -361,7 +374,7 @@ def update_baseline(base: dict, met: dict, res: dict, ids: list[str], full: bool
         new["zc"]["kpps_1400"] = met["zc_kpps"]
     diff = [f"  {k}.{kk}: {base[k].get(kk)} -> {new[k].get(kk)}" for k in ("hang_test", "gdma", "zc") for kk in new[k]
             if base[k].get(kk) != new[k].get(kk)]
-    return new, "baseline diff:\n" + ("\n".join(diff) if diff else "  (no value changed)") + f"\n  recorded: {base['recorded']} -> {new['recorded']}"
+    return new, ("known FAIL recorded in baseline: " + ", ".join(f"{k} ({v})" for k, v in flaky.items()) + "\n" if flaky else "") + "baseline diff:\n" + ("\n".join(diff) if diff else "  (no value changed)") + f"\n  recorded: {base['recorded']} -> {new['recorded']}"
 
 
 def write_csv(res: dict, met: dict, overall: str, secs: float) -> None:
@@ -433,9 +446,13 @@ def selftest() -> int:
     full = {i: ("PASS", "", 0) for i in ORDER}
     eq(update_baseline(base, {"zc_kpps": 1}, full, ORDER, False)[0], None, "update needs full run")
     eq(update_baseline(base, {"zc_kpps": 1}, {**full, "zc": ("WARN", "", 0)}, ORDER, True)[0], None, "update needs all PASS")
+    eq(update_baseline(base, {}, {**full, "selftest": ("FAIL", "st1008f-selftest: FAIL [sfp] (2 s)", 0)}, ORDER, True)[0]["known_fail"],
+       {"selftest": "st1008f-selftest: FAIL [sfp] (2 s)"}, "update records known flake")
+    eq(update_baseline(base, {}, {**full, "selftest": ("FAIL", "FAIL [mem]", 0)}, ORDER, True)[0], None, "update blocks other FAIL")
     nb, msg = update_baseline(base, {"zc_kpps": 140.0, "gdma_ns_4096": 100000, "hang_reset_s": 7}, full, ORDER, True)
-    eq((nb is not None, "zc.kpps_1400: 143.3 -> 140.0" in msg, "hang_test.reset_s: None -> 7" in msg), (True, True, True), "update diff")
-    eq(base["zc"]["kpps_1400"], 143.3, "update does not mutate input")
+    eq((nb is not None, f"zc.kpps_1400: {base['zc']['kpps_1400']} -> 140.0" in msg, f"hang_test.reset_s: {base['hang_test']['reset_s']} -> 7" in msg),
+       (True, True, True), "update diff")
+    eq(base["zc"]["kpps_1400"] == 140.0, False, "update does not mutate input")
     ids = select("a", False)
     eq(ids, ["boot_link", "hang_test", "switch"], "select a")
     eq("plain_boot" in select("b", True), False, "select no-ramload")

@@ -79,6 +79,22 @@ import kernel_base  # noqa: E402  build-kernel writes mainline-<base>.bin, never
 IMAGES["mainline-kernel"] = (f"mainline-{kernel_base.selected()[1:]}.bin",) + IMAGES["mainline-kernel"][1:]
 FAIL_MARKERS = r"U-Boot 2011\.12|Kernel panic - not syncing|Oops|Unhandled exception|\$ra  "
 
+# exit codes: 0 ok; 1/2 = boot_log_check UNKNOWN/ERRORS (its own codes); 10+ = flow stages (docs/MAINLINE-NET-OPS.md)
+RC_OTHER, RC_CONSOLE_TIMEOUT, RC_CONSOLE_FAIL, RC_NET_NOT_READY = 10, 11, 12, 13
+
+
+def exit_rc(code) -> tuple[int, str]:
+    """SystemExit payload -> (rc, kind). A str payload used to exit 1, the same as boot_log_check UNKNOWN."""
+    if code is None or isinstance(code, int):
+        return int(code or 0), {0: "ok", 1: "boot_log_check UNKNOWN", 2: "boot_log_check ERRORS"}.get(int(code or 0), "int")
+    msg = str(code)
+    for prefix, rc, kind in (("TIMEOUT", RC_CONSOLE_TIMEOUT, "console-timeout"),
+                             ("FAIL during", RC_CONSOLE_FAIL, "console-fail-marker"),
+                             ("NOT READY", RC_NET_NOT_READY, "net-not-ready")):
+        if msg.startswith(prefix):
+            return rc, kind
+    return RC_OTHER, "other"
+
 
 def log(msg: str) -> None:
     line = f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {msg}"
@@ -461,6 +477,37 @@ def set_mgmt_ip(con: Console, ip: str) -> None:
     log(f"  WARN mgmt {ip} did not answer ping in 12 s (cage 1 uplink? STP still blocking?)")
 
 
+def net_ready(ip: str, what: str) -> None:
+    """ssh answers on `ip` (ping alone passes before dropbear is up). Local dropbear replies <0.5 s;
+    2 attempts x ConnectTimeout 2 s = 4 s. On expiry: NOT READY (rc 13), stage + limit + elapsed logged."""
+    t0 = time.monotonic()
+    for _ in range(2):
+        r = subprocess.run(["ssh", "-o", "ConnectTimeout=2", "-o", "BatchMode=yes", "-o", "LogLevel=ERROR",
+                            "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+                            f"root@{ip}", "true"], capture_output=True, timeout=6)  # connect 2 s + auth, x3
+        if r.returncode == 0:
+            log(f"  ok: ssh ready ({what}) ({time.monotonic() - t0:.1f}s)")
+            return
+    raise SystemExit(f"NOT READY: ssh root@{ip} ({what}) no answer in 2 x 2 s, elapsed {time.monotonic() - t0:.1f}s")
+
+
+def bootm_wait(con: Console, pattern: str, cap: float, mark: int, what: str) -> None:
+    """Wait for the boot-done line. A timeout is logged (stage, limit, elapsed, tail), then one Enter:
+    a garbled/missed one-shot prompt is re-printed at once (<1 s; 3 s names a dead console)."""
+    t0 = time.monotonic()
+    try:
+        con.expect(pattern, cap, mark, what)
+        return
+    except SystemExit as e:
+        if not str(e.code).startswith("TIMEOUT"):
+            raise
+        log(f"  STAGE bootm-wait: no match in {cap:g} s (elapsed {time.monotonic() - t0:.1f}s): {str(e.code)[-200:]}")
+    m = con.size()
+    con.send("")
+    con.expect(pattern + "|" + PLAIN_PROMPT + "|" + OW_PROMPT, 3, m, f"{what}: prompt after Enter")
+    log(f"  WARN {what}: boot-done line missed on the console, shell answered Enter")
+
+
 PLAIN_PROMPT = r"st1008f-linux # "
 
 
@@ -472,6 +519,7 @@ def plain_mgmt(con: Console, ip: str, cage: int) -> None:
     for _ in range(4):  # 4 x 3 pings = 12 s, as set_mgmt_ip
         if subprocess.run(["ping", "-c3", "-i1", "-W1", ip], capture_output=True).returncode == 0:
             log(f"  mgmt {ip} answers ping (plain kernel, lan{cage})")
+            net_ready(ip, f"plain kernel lan{cage}")
             return
     log(f"  WARN mgmt {ip} did not answer ping in 12 s (cage {cage} uplink?)")
 
@@ -663,14 +711,15 @@ def main() -> int:
         mark = con.size()
         bootm = f"bootm 0x{ow[1]:08x}"
         if a.linux_console_baud is None:
-            con.run(bootm, ow[3], cap, f"{a.then} via mainline bootm")
+            con.send(bootm)
+            bootm_wait(con, ow[3], cap, mark, f"{a.then} via mainline bootm")
         else:
             con.send(bootm)
             con.expect(r"Starting kernel \.\.\.", 5, mark, "Linux kernel handoff")
             _daemon_baud(a.linux_console_baud)
             (ROOT / "tmp/console-speed.json").write_text(json.dumps({"host": a.linux_console_baud, "rate": a.linux_console_baud}))
             log(f"  host console baud -> {a.linux_console_baud}")
-            con.expect(ow[3], cap, mark, f"{a.then} via mainline bootm")
+            bootm_wait(con, ow[3], cap, mark, f"{a.then} via mainline bootm")
         if a.then.startswith("openwrt"):
             openwrt_stp(con, mgmt_ip=SWITCH_IP, verbose_console=a.verbose_console,
                         bridge_cap=90 if a.then.endswith("-debug") else 45, procd_watch=a.procd_watch)
@@ -688,9 +737,13 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    detail = ""
     try:
         rc = main()
     except SystemExit as e:  # FAIL paths raise: a relay reboot (#84) is the first thing to rule out
-        rc = e.code
+        rc, detail = e.code, str(e.code)
+    rc, kind = exit_rc(rc)
+    if rc:
+        log(f"RESULT rc={rc} ({kind}){': ' + detail[:300] if detail else ''}")
     relay_check()  # flow end, >= 60 s after power-on for kernel/OpenWrt flows: a relay reboot shows here
     sys.exit(rc)

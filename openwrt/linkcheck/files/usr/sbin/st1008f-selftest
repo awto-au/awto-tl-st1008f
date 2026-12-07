@@ -31,7 +31,8 @@ STOCK="cpu=800,ddr=600,lx=175,sram=250"
 # Step bounds (s) = ceil(expected x 1.25) + 1 (the killer is a BusyBox `sleep`: 1 s resolution).
 # Expiry: TERM to the step's process group, item FAIL "timeout after N s".
 L_FAST=2	# /dev/mem + sysfs reads, one helper exec: < 0.2 s
-L_SFP=2		# 8 x (ethtool -m: I2C 512 B at 100 kHz ~ 55 ms + exec + one awk) ~ 0.7 s
+# sfp: per cage 0.4 s (I2C 512 B x 9 bit / 100 kHz = 46 ms + ethtool/awk exec; >= 0.29 s at stock clocks) + 2 s; docs/SELFTEST.md#sfp
+L_SFP=$(( $(ls -d /sys/class/net/lan* 2>/dev/null | wc -l) * 4 / 10 + 2 ))
 L_ASIC=3	# 8 cages of reg + netdev + bridge reads: 1.0 s sw2, 1.23-1.53 s sw1 (5 links up, load 2.3) x1.25 -> 2 s, +1 (sleep resolution)
 L_FLASH=2	# 512 KiB slot + 896 KiB loader at 25.5 MHz dual I/O ~ 6 MB/s = 0.25 s + CRC
 L_SRAM=2	# 12 passes over <= 64 KiB from debugfs: ms
@@ -615,7 +616,7 @@ run() {	# run ITEM LIMIT_S [retried]: step_ITEM in its own process group, TERM'd
 	ms=$(( ($(now_cs) - s0) * 10 ))
 	kv "$1" elapsed_ms $ms
 	if [ -e $W/$1.timeout ]; then
-		if [ -z "$3" ] && [ "$2" -le 3 ]; then
+		if [ -z "$3" ] && { [ "$2" -le 3 ] || [ "$1" = sfp ]; }; then
 			flash_settle
 			log "retry: $1 timed out after $2 s; flash idle after $stall_s s"
 			if [ "$1" = sfp ]; then

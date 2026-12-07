@@ -82,6 +82,15 @@ cat /sys/kernel/debug/sfp-p1/state   # tx_disable: 0 now
 
 - Results: [MAINLINE-PORT.md](MAINLINE-PORT.md) section 9.
 
+## ramload exit codes and readiness (#162)
+
+- `scripts/st1008_ramload.py` rc: 0 ok; 1 / 2 = `boot_log_check` UNKNOWN / ERRORS; 10 other FAIL; 11 console TIMEOUT; 12 console FAIL marker (panic, Oops, U-Boot banner); 13 ssh NOT READY.
+  - Before: every string `SystemExit` exited 1 = same as boot_log_check UNKNOWN. Now logged as `RESULT rc=N (kind): detail` in `tmp/logs/st1008_ramload.log`.
+- 2 of 15 failures (plain 7.4-rc1, LX 304, 2026-11-07/08) = console TIMEOUT at the `bootm` wait (cap 10 s; boot done 4.0 s in every PASS): boot 3 of `plain_final_boots` log shows the last ramload line 00:11:55, relay check 00:12:05 = 10 s cap. Kernel booted; the one-shot `st1008f-linux # ` line was lost to the garbled console (#159).
+- Fix: on a `bootm` wait timeout the stage/limit/elapsed/tail are logged, one Enter is sent, a prompt within 3 s (re-printed at once; 3 s names a dead console) continues the flow with a WARN. No prompt: rc 11.
+- Plain kernel `--mgmt`: after ping, `ssh root@BENCH_IP true` (2 x ConnectTimeout 2 s); fail = rc 13. The address is still set over the console (`port-up`), so the console cannot be skipped.
+- Host check: `python3 scripts/test_ramload_rc.py`. Hardware check pending: `./dev.py ramload uboot-mainline --stock-clocks --then mainline-kernel --cage 1 --mgmt --pre <turbo>` x N, count `WARN ... missed on the console`.
+
 ## Recover
 
 - Power-cycle via the relay: `./dev.py power off`, `./dev.py power on` (flash chain boots OpenWrt with STP). `./dev.py stock` to stop at the stock prompt.
