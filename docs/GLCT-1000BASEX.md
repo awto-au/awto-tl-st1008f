@@ -1,0 +1,65 @@
+# GLC-T: 1000BASE-X host mode instead of SGMII (#188)
+
+Question: run the cage SerDes in 1000BASE-X toward the GLC-T (88E1111 at I2C 0x56) so the module's power-on config matches and a PHY revert cannot kill the host link.
+Status: desk research 2026-12-07, nothing run on hardware. Experiment list: `tmp/c188-1000basex-run.md`.
+Kernel refs: Linux v7.4-rc6 tree `/mnt/1tnvme/git-mirrors/linux`; PCS ref: OpenWrt `target/linux/realtek/files-6.18/drivers/net/pcs/pcs-rtl-otto.c` (`/mnt/1tnvme/git-mirrors/openwrt/openwrt`).
+
+## Answer
+- Feasible in principle: power-on HWCFG `0x9088` is already "serial 1000BASE-X with 1000BASE-X AN to copper (GBIC mode)", which is what a 1000BASE-X host expects.
+- Not selectable today: no quirk, DT or sysfs path picks 1000BASE-X for a copper SFP; one small kernel patch is needed (below).
+- Cost: host side fixed 1 Gb/s full duplex (no 10/100 over the SerDes); copper side already advertises 1000 only in both modes.
+- Open: whether the copper side links from the power-on regs (BMCR `0x0140` = AN off, forced 1000) with a real partner. Only hardware can say; step 1 of the experiment list.
+
+## 1. Where the interface mode is chosen
+- `sfp-bus.c:165-177` (`sfp_parse_support`): `e1000_base_t` sets 1000baseT Half/Full and puts both `1000BASEX` and `SGMII` into `bus->caps.interfaces`.
+- `phylink.c:3703-3752` `phylink_sfp_config_phy()`: for a module with a PHY, interface = `phylink_sfp_select_interface(pl, phy->advertising)` (`phylink.c:2817`), not the caps mask (`pl->sfp_interfaces` is cleared at `:3710`).
+- `sfp-bus.c:340-377` `sfp_select_interface()`: any `1000baseT_Half|Full` in the advertisement returns `SGMII` (`:363-365`) before the `1000baseX_Full` test (`:367`). Hard-coded, no quirk consulted.
+- MAC-side limit only: `phylink.c:2831` rejects an interface the MAC does not list. Removing SGMII from `supported_interfaces` gives `-EINVAL` ("selection of interface failed"), no fallback to 1000BASE-X.
+- `sfp.c:2030-2038` comment: "Clause 22 copper SFP modules normally operate in Cisco SGMII mode ... but some may be in 1000base-X - which is for the PHY driver to determine." The PHY driver cannot influence the choice; `phylink_sfp_connect_phy` (`phylink.c:3920`) runs after the PHY is probed but never asks it.
+- Quirk table: `sfp.c:502-592` `sfp_quirks[]`; `.support` hook edits `caps->link_modes/interfaces` (e.g. `sfp_quirk_ubnt_uf_instant`, `sfp.c:478-495`: zeroes interfaces, sets only `1000BASEX`). Our `300-47` adds a `.fixup` entry for `CISCO-FINISAR`/`GLC-SX-MM`. Neither affects the PHY path today because `sfp_select_interface` ignores `bus->caps.interfaces`.
+- U-Boot twin: `docs/UBOOT-MAINLINE.md:177` "GLC-T -> SGMII (0x02)", media from `rtk_sfpmode.c`; `rtk sfp <cage> mode` prints it; `rtk 10g <port> fiber1g` sets 1000BASE-X by hand (`docs/RTK-COMMANDS.md:62`, `:192`).
+
+### Minimal kernel change (new patch, next free number after 300-54)
+- `sfp-bus.c sfp_select_interface()`: before the SGMII test, `if (1000baseT in link_modes && !test_bit(SGMII, bus->caps.interfaces) && test_bit(1000BASEX, bus->caps.interfaces)) return 1000BASEX;`
+- `sfp.c`: `SFP_QUIRK_S("CISCO-FINISAR", "GLC-T", sfp_quirk_1000basex_only)` with `.support` doing `__clear_bit(PHY_INTERFACE_MODE_SGMII, caps->interfaces)`.
+- Also the clone: GLC-T-TX reports vendor `CISCO-EQUIV` (`docs/hardware.md:52`); take the exact vendor/part strings from `ethtool -m` (part string not recorded in docs).
+- `marvell.c` needs nothing: `m88e1111_inband_caps` (`marvell.c:720-731`) and `m88e1111_config_inband` (`:734-758`) already take `1000BASEX`; `m88e1111_config_init_1000basex` (`:1000-1023`) only moves mode `0xc` -> `0x8`.
+- `300-53` `m88e1111_read_status` checks the HWCFG mode only when `phydev->interface == SGMII` (`300-53` hunk), so it goes inert by itself in 1000BASE-X.
+- U-Boot twin (same change, per `uboot-linux-in-sync`): default media for 88E1111 modules `0x04`, `m88e1111_sgmii` table in `shared/sfp-core/sfp_phy.c:45-55` not run, `sfp_phy_check` not needed.
+
+## 2. What HWCFG `0x9088` means (88E1111 datasheet MV-S100649-00 Rev. M, `/vendors/marvell/88e1111/sources/88E1111-datasheet.pdf`)
+- Reg 27 (Extended PHY Specific Status), Table 103, datasheet p.174-175. Bits of `0x9088`:
+  - bit 15 = 1: fibre/copper auto-selection disabled (module is copper only).
+  - bit 12 = 1: serial interface AN bypass enabled (default 1 in GBIC mode, p.174).
+  - bits 3:0 = `1000`: "1000BASE-X without clock with 1000BASE-X Auto-Neg to copper (GBIC)". Linux name `MII_M1111_HWCFG_MODE_COPPER_1000X_AN` (`marvell.c:85`). `1100` = same without 1000BASE-X AN (`:88`).
+- GBIC mode (datasheet p.64, section 2.3.1.6): "supports 1000 Mbps operation only"; the 1000BASE-X AN word from the host controls what the PHY advertises on copper; after copper AN completes the result (duplex, pause) is returned in the 1000BASE-X word. Differs from SGMII mode, where the PHY does all AN and reports speed/duplex.
+- Bypass (p.90-91, Table 41): if the host sends idles but no AN codes, after about 200 ms (timer starts after copper link) the link is declared up and copper AN is not restarted. So a host with 1000BASE-X AN off still gets a serial link.
+- SGMII mode (`0100`, Linux `SGMII_NO_CLK`): copper AN is by the PHY, 10/100/1000 reported via SGMII word; with bypass copper AN restarts "1000 Mbps only" (Table 41).
+- Power-on copper regs from our reads (`docs/UBOOT-MAINLINE.md:339`): reg 0 `0x0140` (1000, full duplex, AN off), reg 4 `0x0c01` (selector + pause, no 10/100 bits), reg 9 `0x0e00` (1000 full duplex, port type multi). So power-on copper is 1000-only too, with AN disabled. Datasheet p.? (copper AN text before Table 59): after hardware reset 0.12 enables/disables AN; AN-off = speed/duplex from regs 0.13/0.6/0.8, and the strap pins (ANEG, section 2.4) pick the default. Strap value of this module not known.
+- Copper link in the power-on state is evidenced: `300-53` commit text, "copper up, SGMII host link dead" in the lost-config state (2 of 4 boots). That used a real partner in Linux; not re-measured for the SGMII-free case.
+- Linux history: `1887023a5e96` (Finisar FCLF8520P2BTL) added `COPPER_1000X_AN/NOAN`; commit text: these modules default to no 1000BASE-X AN and Finisar FAQ AN-2036 covers the 1000BASE-X vs SGMII setup. `06b334f08b4f` fixes the opposite direction (module switched from 1000BASE-X to SGMII keeps fibre-page AN off), the area our SGMII path lives in.
+
+## 3. Upstream flows for 1000BASE-X copper SFPs
+- No quirk that forces 1000BASE-X for a PHY module exists in v7.4-rc6 (`sfp_quirks[]` `sfp.c:502-592` lists only 2500BASE-X, ignore-fault, RollBall fixups).
+- `sfp_quirk_ubnt_uf_instant` (`sfp.c:478-495`) is the template for a caps-edit quirk, but optical path only.
+- `sfp_fixup_rollball*` / `MDIO_I2C_ROLLBALL` (`sfp.c:396`, `:2058`) = a different I2C-MDIO protocol for 10G-T modules; unrelated to host mode.
+- `m88e1111_config_init_1000basex` + `m88e1111_config_aneg` copper-1000X branch (`marvell.c:773-776`) exist so a host that already runs 1000BASE-X works; nothing upstream steers a host into it. Upstream is stated in `sfp.c:2030-2038` as "for the PHY driver to determine", unimplemented.
+- phylink core: `phylink.c:1054` `INBAND_...` for 1000BASEX takes the AN bit into account (`pcs_inband_caps`), so inband enable/disable is negotiated with the PCS and `m88e1111_config_inband`.
+
+## 4. Our PCS (pcs-rtl-otto)
+- Both modes supported on RTL930x: `pcs-rtl-otto.c:742-754` maps `1000BASEX` and `SGMII` to HW modes `0x04` / `0x02`; `rtpcs_generic_sds_set_autoneg` (`:815-860`) programs ADVERTISE `1000XFULL`+pause and BMCR AN per `neg_mode`; with AN off forces speed 1000 (`:856`).
+- `rtpcs_pcs_get_state_c37` (`:4277-4295`) decodes the Clause 37 word for `SGMII`, `1000BASEX`, `2500BASEX` alike; with a PHY attached the carrier follows the PHY (MLO_AN_PHY).
+- RX reset/CMU handled for both (`:1098`, `:1133`; `shared/rtl930x-sds-rxcal/rtl930x_sds_rxcal.c:109,130`).
+- Already in use: fibre modules (GLC-SX-MM, PTB3370553) run 1000BASE-X (`docs/UBOOT-MAINLINE.md:177`, `docs/SDS-TOOLS.md:69`), so the SerDes path is proven on this board.
+- 10/100: in 1000BASE-X `phylink_get_capabilities` limits the MAC to 1000 full, so phylink drops 10/100 from the PHY's supported/advertised set on its own.
+
+## 5. What we lose
+- Speed negotiation over the SerDes: link is 1000/full only. Today already: `ANAR_1000TX_ONLY` (`shared/sfp-core/sfp_phy.c:21-23`) and the power-on reg 4/9 values advertise 1000 only; a 10/100 partner does not link either way.
+- Half duplex: gone (GBIC mode is full duplex only; datasheet p.64).
+- SGMII word as PHY-to-MAC link/speed signal: carrier then relies on phylink's PHY poll (about 1 s, `phy_read_status` over I2C) rather than the serial link; bypass can keep the serial link up while copper is down. Test: criterion C below.
+- Gains: no `300-53` / `sfp_phy_check` self-heal for this fault, no SGMII init sequence in U-Boot or Linux, a PHY revert becomes harmless for the host link (copper AN regs may still revert to power-on, see open point).
+
+## 6. Not known
+- Whether Linux's config_aneg (copper page write of advertisement + AN restart, `marvell.c:760-790`) on a 1000BASE-X host fully replaces the strap copper state, and whether a later revert (reg 0 back to `0x0140`) still links copper. Experiment steps 2 and 4.
+- Cause of the module's PHY reset itself (#188): unaffected by this change; only its effect is removed.
+- Datasheet section on CONFIG/ANEG strap table (p.68-72) not read in detail; power-on copper AN-off is as read from the module, not derived.
