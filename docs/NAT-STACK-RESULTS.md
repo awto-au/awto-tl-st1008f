@@ -152,6 +152,26 @@ Not part of the A/B/C comparison: different generator, different path, no NAT. S
 - Cause attribution: the sysctl is the only variable, but each block is a single set and the 1000 blocks vary 125-919 (-P1); the direction is consistent across both 1000 blocks.
 - Not tried: setting 0 permanently (not persisted), no-XPS driver patch (not applied; draft `tmp/mlx4_en-fix/0001-net-mlx4_en-no-default-XPS-map.diff` compiles against 7.3.6 headers, `tmp/logs/mlx4_en_build.log`), repeats.
 
+#### Sender CPU cost of `txq_reselection_ms` 0 vs 1000 (#199, 2026-12-07 17:28-17:35 +10:00)
+
+- Tool: `scripts/retr_cpu_ab.py --run` (summary `scripts/retr_cpu_ab_report.py`; json `tmp/logs/retr_cpu_ab-20261207-172811.json`). Order 1000, 0, 1000, 0; per block -P1 -R and -P2 -R, 3 x 15 s each. Same path as above; only the sysctl differs; ended at 0 (readback `sysctl` = 0).
+- Conditions: Selwyn 16 CPUs, normal desktop load (idle reference 4.4-6.3 % busy over 3 s per block, not subtracted); CPU window = 12.5 s inside each 15 s run from `/proc/stat` deltas (all 16 cores), iperf3 server threads and `ksoftirqd/*` from `/proc/<pid>/task` ticks, bytes from `enp8s0` `tx_bytes`. Values are mean (min-max) of 3 runs.
+
+| Block | Mbit/s | Busy % (all cores) | Busiest core % | Softirq % | cpu-s/GB |
+|---|---:|---:|---:|---:|---:|
+| -P1, 1000 | 9393 | 5.59 (5.33-5.99) | 13.8 (12.6-14.7) | 0.62 | 0.728 |
+| -P1, 0 | 9395 | 5.66 (4.95-6.71) | 13.0 (12.4-13.9) | 0.61 | 0.738 |
+| -P1, 1000 again | 9392 | 5.62 (5.35-5.84) | 15.7 (14.1-17.5) | 0.57 | 0.732 |
+| -P1, 0 again | 9395 | 5.38 (4.97-5.92) | 12.8 (11.1-13.7) | 0.55 | 0.701 |
+| -P2, 1000 | 9397 | 5.67 (5.32-5.91) | 15.4 (11.4-20.9) | 0.69 | 0.738 |
+| -P2, 0 | 9397 | 5.69 (5.23-6.11) | 12.4 (10.7-14.2) | 0.75 | 0.742 |
+| -P2, 1000 again | 9397 | 5.29 (4.87-5.54) | 11.6 (10.6-12.8) | 0.76 | 0.689 |
+| -P2, 0 again | 9398 | 5.63 (5.27-6.00) | 10.8 (9.0-12.3) | 0.77 | 0.733 |
+
+- Retransmits per run: -P1 at 1000: 0 / 7288 / 1977, then 400-2874; at 0: 0 in all 6 runs. -P2 at 1000: 0-3483, then 2030-3225; at 0: 5 (one run), 0 otherwise.
+- iperf3 busy thread 10.7-12.3 % of one core (-P1) and 5.6-6.2 % per run total (-P2) in every block; `ksoftirqd` 0.00-0.08 % everywhere. Receiver woomera CPU 64.6-71.3 % (-P1), 69.6-89.9 % (-P2), no pattern with the sysctl.
+- Result: no CPU difference beyond the run-to-run spread. Total busy %, softirq %, iperf thread %, cpu-s/GB and core % per Gbit/s differ by less between 0 and 1000 than between the two 1000 blocks (busy 5.59 vs 5.62 / 5.67 vs 5.29; cpu-s/GB 0.689-0.742 across all). Busiest core is lower with 0 in both pairs (13.0 / 12.8 vs 13.8 / 15.7 at -P1), within the 1000-vs-1000 spread of ~2 points. Not measurable here: a difference below roughly 0.3 points of total busy % (3 runs, 4-6 % background load).
+
 ## Separate set: openwrt-ours-zcdef, boot defaults as shipped (#158 slice 1, sw2, 2026-12-07)
 
 Not part of the A/B/C comparison and not gated CONTROLLED: one stack (B image `openwrt-ours-zcdef`, 7.4-rc4, kernel with 300-54 and the boot defaults of [NAT.md](NAT.md#defaults)), no A/C snapshots, no `stack_compare` result file.
