@@ -45,7 +45,7 @@
 
 ## What works
 - Stack path: TCP, UDP, ICMP and fragments follow normal Linux forwarding; TCP and UDP benchmarked.
-- Fast path: IPv4 TCP and UDP NAT with kernel-fed flows, both directions. IPv6 is not in the fast path.
+- Fast path: IPv4 TCP and UDP NAT with kernel-fed flows, both directions. Routed IPv6 TCP and UDP (`300-63`, rc6i, #158): flowtable `flags offload` rules with ip6 addresses fill the same table (MAC, VLAN, egress port; hop limit - 1, no checksum change); IPv6 NAT rewrites are refused, ICMPv6 and fragments stay in the stack. Results: [NAT-STACK-RESULTS.md](NAT-STACK-RESULTS.md#ipv6-in-the-zc-path-rc6i-2026-12-09-158).
 - Routing offload (`300-17`, 7.4 base, #59): checks a-g and i pass (neighbour delete / MAC change, covering prefix, local `/32`, `ip rule`, source-specific `::/0`, 120 s run, all params 0); v4 `rt_offload` clears when `l3_default_v4` goes 1 -> 0. Check h fails: DIP `0.0.0.1` is forwarded (needs a trap row for `0.0.0.0/8`).
 - ASIC-routed traffic bypasses nftables (#66): `300-37` offloads tc flower `tcp_flags`, a stateless SYN drop on lan1 ingress works.
 - Big-endian flowtable issue: `nf_flow_table_offload.c` builds the 16-bit Ethernet address pieces from host-order constants, byte-correct on little-endian only. The driver decodes the four Ethernet entries by numeric value for both byte orders. Candidate upstream report (#85).

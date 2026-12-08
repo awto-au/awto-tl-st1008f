@@ -80,6 +80,7 @@ IMAGES = {
     "openwrt-ours-rc6c": ("openwrt-ours-bump35f-rc6c-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6b + 300-60 module PHY never advertises/links 10/100 (#205); needs ST1008F_UBOOT_BIN=uboot-mainline.bin
     "openwrt-ours-rc6e": ("openwrt-ours-bump35f-rc6e-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6d + 300-59 SPI exec_op fast read (now in the series) (#50, #61); needs ST1008F_UBOOT_BIN=uboot-mainline.bin
     "openwrt-ours-rc6h": ("openwrt-ours-bump35f-rc6h-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6g + 300-62 per-SerDes rx_cal_stats debugfs (#171); needs ST1008F_UBOOT_BIN=uboot-mainline.bin
+    "openwrt-ours-rc6i": ("openwrt-7.4-bump35f-rc6i-flash-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6h + 300-63 zc forward carries routed IPv6 TCP/UDP (#158); needs ST1008F_UBOOT_BIN=uboot-mainline.bin
     "openwrt-ours-glct": ("openwrt-ours-glct-rc6-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6 series + parked 300-57 (GLC-T 1000BASE-X, #188)
     "openwrt-7.4-sw": ("openwrt-7.4-sw-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # 7.4 without the 300-17 fixes? (#59)
     "openwrt-ours-clean": ("openwrt-ours-clean-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # l3fix2 tree, no PERF/PROFILING/DYNAMIC_DEBUG (NAT-STACK-TESTS.md)

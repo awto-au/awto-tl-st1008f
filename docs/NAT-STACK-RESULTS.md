@@ -231,6 +231,22 @@ Not part of the A/B/C comparison and not gated CONTROLLED: one stack (B image `o
   - New flows during a TCP P4 run (300 connections x 4 KiB, SHA-256 trailer): 300/300 intact, 0 timeouts; the P4 run beside them 1817 Mbit/s.
   - `dmesg`: no oops / `ring busy` (the pattern `oops` also matches the `ramoops` boot lines: 4 before and after). `tx0_pending` 1, `tx1_pending` 0 at idle.
 
+## IPv6 in the zc path (rc6i, 2026-12-09, #158)
+
+- Conditions: sw2 flash image rc6i (`300-63` on rc6h, 7.4-rc6; slot b, flashed via `openwrt-sysupgrade-ssh`, selftest PASS, clocks cpu 1325 / ddr 663 / lx 304 / sram 500 as booted), generator Selwyn behind sw2 lan8 (`NAT_SW_PORT=lan8`), load1 3.9 on 16 CPUs (flagged uncontrolled), one run per cell, `scripts/c158_zc_func.py --v6 --secs 15`, log `tmp/logs/c158_zc_func.log`.
+- Config: on-link v6 (fd99:1::2 -> fd99:2::2, trapped to the CPU; gateway-routed far /64s are ASIC-forwarded and never reach zc); `nat-bench mode route` with zc 0 (stack) vs `mode route-hw` (flowtable `flags offload`) with zc 1, same boot.
+
+| Cell | Stack (zc 0) | zc (flowtable) | Unit |
+|---|---:|---:|---|
+| v6 TCP P4 fwd | 107.5 | 1631 | Mbit/s |
+| v6 TCP P4 rev | 114.9 | 1636 | Mbit/s |
+
+- zc cells: `zc_flowtable_fwd` = `zc_fwd` (+3.52 M fwd / +3.52 M rev), `zc_flows` 10 / 20, `zc_miss` 141 / 278, `zc_busy` 3800 / 3725; retrans 1865 / 1790 (stack 177 / 254). iperf bytes tx / rx fwd 3058696192 / 3058302976, rev 3068264448 / 3068002304.
+- ICMPv6 echo 56 / 1400 / 4000 B x10 (4000 B = IPv6 fragments): 10/10 each on both paths; `zc_fwd` +0 (stack, `zc_miss` only).
+- `dmesg` oops / `ring busy` count 4 before and after (`ramoops` boot lines).
+- v4 flowtable-fed zc on the same kind of run: 1803 / 1816 Mbit/s (block above); v6 headers are 20 B larger, other cost equal.
+- Not run: v6 UDP, v6 TCP through the stack with a software flowtable, hop limit 1 frames, VLAN push/pop cases.
+
 ## History
 
 - Shared-host run (VOID) and local-generator run: [history/NAT-STACK-RESULTS-shared-host-2026-11.md](history/NAT-STACK-RESULTS-shared-host-2026-11.md).
