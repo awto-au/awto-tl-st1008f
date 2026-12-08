@@ -349,3 +349,13 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 - Order: both slots carry 300-59, then the U-Boot with `spi=122` in the chain slot; flash boots read at 114.1 MHz (swcore 608 profile). Results: [SPI-LINUX.md](SPI-LINUX.md#end-to-end-result-2026-12-08).
 - lan4 (copper module) flaps 1G up/down about every 80 s; never below 1000 Mb/s when up; cause not investigated (seen on rc6f boots at 25.5 MHz SPI too: coordinator saw a down/up).
 
+
+### rc6h: per-SerDes RX calibration counters (sw2 slot a, 2026-12-09, #171)
+- rc6h = rc6g + `300-62` (`openwrt/patches-bump35f/`, copy in `openwrt/patches/`). Per lane: `runs` (attempts), `fails` (attempts < 0), `final_fails` (after 3 attempts), `last_err`; `realtek_otto_serdes/serdes.N/rx_cal_stats`, read-only, one line. Files are added from the PCS probe into the dirs the SerDes mdio driver creates. Logging unchanged.
+- Image `tmp/openwrt-7.4-bump35f-rc6h-flash-sysupgrade.bin` 11,272,880 B, md5 `e9ce986f1da1effd08592b6dc0d6bd7a` (795 s, rc6b recipe env); ramload key `openwrt-ours-rc6h`. Flashed via `openwrt-sysupgrade-ssh --image` onto idle slot a, config kept; `good a, trial -`; boot selftest PASS (27 s).
+- Counts after the sysupgrade boot, no cage changes, no extra reboot (2026-12-09T09:00+11:00):
+  - serdes 2-4: all 0 (no RX calibration run on those lanes)
+  - serdes 5: runs=2 fails=1 final_fails=0 last_err=-67 (first attempt -67, retry passed)
+  - serdes 6-9: runs=1 fails=0 final_fails=0
+  - dmesg: no `RX calibration did not pass` line
+- U-Boot twin not needed: debug counter only, no hardware behaviour change.
