@@ -149,8 +149,8 @@ Notifiers:
 Proposal for #66; nothing here is implemented beyond the TCP SYN drop above. Decisions are the owner's.
 
 Inputs:
-- PIE: 2048 entries (16 blocks x 128), 2048 log counters (DS §7.13; [SDK-FEATURE-MAP.md](SDK-FEATURE-MAP.md)). Entries used per rule (template width: v6 128-bit address + `TCP_INFO`) and per-rule hit cost: not measured.
-- Match keys available through `tc flower` + `300-37`: eth, vlan, ipv4/ipv6 addrs, ports, `tcp_flags`. No ranges, no conntrack, no ICMP type/code key (not in `tc.c`; ICMPv6 type match unverified).
+- PIE: 2048 entries (16 blocks x 128), 2048 log counters (DS §7.13; [SDK-FEATURE-MAP.md](SDK-FEATURE-MAP.md)). Rules until full on an otherwise idle port: v4 1024, v6 512 (see Measured 2026-12-09 below); per-rule hit cost not measured.
+- Match keys available through `tc flower` + `300-37`: eth, vlan, ipv4/ipv6 addrs, ports, `tcp_flags`. No ranges, no conntrack, no ICMP type/code key (refused, measured 2026-12-09), no `pass` action.
 - Rules attach per ingress port (clsact on `lanN`); a WAN side spread over several cages needs one rule set per port.
 - A matching `drop` is counted in hardware only; nftables never sees it.
 
@@ -159,7 +159,7 @@ Inputs:
 | TCP, SYN=1 ACK=0 (`tcp_flags 0x2/0x12`) to LAN prefixes | drop (done, `300-37`) | 1 rule per prefix per family per WAN port |
 | TCP, other flags | permit (cannot start a connection; non-SYN to a closed port gets RST from the host) | stateless: a crafted ACK/RST reaches the host stack |
 | UDP | open: see decision U | no connection state in the ASIC |
-| ICMPv6 | permit (RFC 4890 minimum: PMTUD type 2, time exceeded 3, parameter problem 4, ND 135/136 on-link, echo 128/129 optional) | needs a type match: unverified in PIE/`tc` |
+| ICMPv6 | permit (RFC 4890 minimum: PMTUD type 2, time exceeded 3, parameter problem 4, ND 135/136 on-link, echo 128/129 optional) | not expressible: no type match, no `pass` action (measured); whole-ICMPv6 drop or trap only |
 | ICMPv4 | permit (PMTUD, echo) | same |
 | Per-host inbound permit (e.g. TCP 22 to one v6 host) | permit rule placed above the SYN drop (rule order = priority) | 1 rule per host x port; capacity not measured |
 | LAN -> WAN, any | permit (no rule) | return TCP is non-SYN, unaffected (measured) |
@@ -172,12 +172,23 @@ Open decisions:
 - **R (host rows)**: rule order against `300-17` on-link host rows; a host row matches after PIE, so drops take priority (expected, not tested).
 - **S (scope)**: stateless drop as the only protection, or keep WAN->LAN v6 as `trap` (firewall applies, downstream cost).
 
-Missing measurements (need hardware):
-- UDP drop/permit rule offloads (`in_hw`) and counters.
-- ICMPv6 type match: does `tc flower` + PIE accept `icmpv6` type/code?
-- Entries per rule (v4, v6, with `tcp_flags`) and the failure at the capacity limit (error path in `tc`).
-- Rule priority/order for permit-above-drop.
-- Behaviour with the `300-17` host rows active.
+Measured 2026-12-09 (sw2, flash image rc6h, 7.4-rc6, `tc ... flower skip_sw` on lan1 ingress, no traffic; `scripts/pie_capacity_probe.py`, log `tmp/logs/pie_capacity_probe.log`):
+- UDP drop (v4 /24, v6 /64 + `dst_port`) and UDP `action trap`: offload, `in_hw`.
+- ICMP: `ip_proto icmp|icmpv6` + addrs + `action drop` offloads; a `type`/`code` match is refused (`FLOW_DISSECTOR_KEY_ICMP` not in `otto_tc_parse_flow_rule()` supported keys, "unsupported TC keys: used_keys = 0x40"). Whole-protocol ICMPv6 only: no per-type allow.
+- `action pass` (`FLOW_ACTION_ACCEPT`) is refused (EOPNOTSUPP, shown as -122 on MIPS) for every match, as is `goto chain`; supported actions: drop, trap, redirect, mirred, vlan push/pop. An offloaded permit-above-drop rule (per-host permit, ICMPv6 allow) cannot be written today.
+- Capacity, distinct /32 or /128 destinations, same prio, add until tc fails (`-ENOSPC` path, tc prints "Not supported"; teardown restores the full count on the next class):
+
+| Rule class | Rules until failure |
+|---|---|
+| v4 UDP dst /32 | 1024 |
+| v4 TCP SYN (`tcp_flags 0x2/0x12`) dst /32 | 1024 |
+| v6 UDP dst /128 | 512 |
+| v6 TCP SYN dst /128 | 512 |
+| v6 TCP SYN dst /128 + `dst_port 22` | 512 |
+
+  - `tcp_flags` and `dst_port` add no entries; v6 costs 2x v4 (2048 entries: v4 2 each, v6 4 each, if the whole PIE were free: not verified, 300-17 rows and other users share it).
+  - Per-port or global pool: not tested (one port only).
+- Still open (needs traffic / a peer on the port): rule order / priority, behaviour with `300-17` host rows active.
 
 ## Kernel visibility of offloaded traffic (switchdev model)
 
