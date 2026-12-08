@@ -79,6 +79,29 @@ Conditions: sw2, RAM-booted `openwrt-ours-rc6e` (rc6d + 300-59) via `./dev.py sp
 - `check-log` CLEAN (0 UNKNOWN, 0 ERROR) on fresh boots of slot a and b; ESC window (`uboot-chain-env prompt`) stops our autoboot; at the prompt clocks are stock (profile applies at autoboot only).
 - `SerDes N powered down` (upstream `dev_info`, printed on every port disable) is `dev_dbg` in 300-61.
 
+## Boot time at SPI 25.5 vs 114.1 MHz
+
+- Measured 2026-12-08, sw2, flash slot b (good b), image rc6g, profile `cpu=1325,ddr=662,sram=500,swcore=608`, same U-Boot; n=3 per condition, interleaved A B A B A B, software `reboot` at uptime >= 150 s, nothing else running.
+- A (SPI 25.5) = `st1008f_turbo` = profile + `spi=25`; B (SPI 114.1) = profile only (default). Switched with `./dev.py uboot-chain-env turbo set PROFILE --ssh --ip 192.168.25.56` before each reboot; boot line `spi 25` / `spi 122` confirmed on every boot.
+- Times from the console ts log, s since the stock U-Boot banner (reset to banner is not in the log). Tool: [scripts/boot_ab.py](../scripts/boot_ab.py) (`run`, `table`); raw per-boot data `tmp/boot-ab/boots.json`.
+
+| Stage | A median | B median | Delta | % |
+|---|---|---|---|---|
+| stock banner -> our U-Boot (stock SPI in both) | 1.27 | 1.27 | 0.00 | 0 |
+| our U-Boot -> kernel start | 12.63 | 5.73 | -6.90 | -54.6 |
+| - kernel read + checksum | 2.00 | 0.53 | -1.47 | -73.3 |
+| - uncompress | 8.17 | 2.57 | -5.61 | -68.6 |
+| kernel start -> init | 2.02 | 1.99 | -0.03 | -1.6 |
+| init -> procd init | 6.02 | 5.59 | -0.43 | -7.2 |
+| init -> first lan up | 25.13 | 21.93 | -3.20 | -12.7 |
+| init -> bridge up | 30.25 | 27.13 | -3.13 | -10.3 |
+| stock banner -> bridge up (total) | 46.17 | 36.09 | -10.08 | -21.8 |
+
+- Spread (min-max, s): total A 44.82-47.28, B 36.01-36.49; U-Boot -> kernel A 12.62-12.63, B 5.73; init -> bridge up A 28.96-31.36, B 27.02-27.47. Host-side reboot -> ssh up: A 63.4 / 69.0 / 69.4 s, B 60.8 / 57.5 / 60.7 s.
+- Bulk read, md5 of firmware_a + firmware_b (29 MiB, cold page cache, once per condition): A 12.76 s, B 5.52 s (-57 %). firmware_a md5 equal in both; firmware_b differs (JFFS2 overlay written between the two boots).
+- 6.9 of the 10.1 s gain is in U-Boot (the LZMA decompress reads the compressed image through the SPI window); 3.1 s is Linux userland flash reads (init -> bridge up).
+- Not measured: sysupgrade write time (write path unchanged by the read clock).
+
 ## Fallback
 
 - `spi_set` read-back (above) covers a bad window at speed; the U-Boot DT also has `m25p,fast-read` so its PIO `sf read` uses 0Ch.
