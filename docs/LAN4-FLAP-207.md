@@ -16,7 +16,7 @@ Result: the flaps are the partner (woomera) rebooting, not a sw2 fault. Capture 
 - PHY (smbussfpp411 temp1_input): 59.5-66.5 C. Mean 63.1 C at down samples, 65.8 C at up samples; downs happen at the cooler readings. No coincidence with the 65-70 C range, not thermal.
 
 ## Partner
-- woomera is not reachable from the lab (enp0s1 only via lan4; .41 off).
+- woomera unreachable from the lab during the sweep (enp0s1 only via lan4; .41 off); reachable at .40 once it stayed up.
 - awto-unvr `ddr-boot-sweep` (#393) was running: power-cycle, stock U-Boot, TFTP chainload (U-Boot NIC init), `ddrtrain: eth0 adapter disabled`, Linux boot (al_eth_1g link-up). ~100 s per cycle, 3-4 link changes per cycle.
 - Every lan4 Down/Up in the window lies within 0-4 s of a woomera event (power cut before the 2015.07 U-Boot banner, `TFTP from server`, enp0s1 `Link is Up`). Source: `awto-unvr/tmp/logs/unvr-console.log`.
 
