@@ -64,10 +64,20 @@ Conditions: sw2, RAM-booted `openwrt-ours-rc6e` (rc6d + 300-59) via `./dev.py sp
 | VCO | Fast code | NOR | SPI |
 |---|---|---|---|
 | 2450 (swcore 245/306/408) | 3 | 245 | 122.5 |
-| 3650 (swcore 608) | 6 | 228.1 | 114.1 |
+| 3650 (swcore 608) | 6 | 228.1 | 114.1 (read live under Linux 2026-12-08) |
 
 - swcore 608 re-codes NOR to 11 (stock: 3650/26/6 = 23.4 MHz); without its own code SFCR D 0 would give 70 MHz and the old guard refused it. `swc_set` drops SPI to stock D around the VCO change (no transient above target) and restores it.
 - Self-check: sample of two 128 KiB window regions at stock, again after the change; any difference -> stock SPI, boot goes on (`clocks: SPI stays at 25.5 MHz`), the profile is not reverted.
+
+## End-to-end result (2026-12-08, sw2, flash boots)
+
+- Conditions: chained U-Boot with `spi=122` (default), env profile `cpu=1325,ddr=662,sram=500,swcore=608`; flash image rc6g (300-59 + 300-61), both slots; software reboots; SPI read back by `st1008f-selftest` from SFCR/e220 on Linux: 114.062 MHz.
+- U-Boot `spi_set` self-check: no `differs` line on any boot (fast taken); boot line `spi 122`, result `spi 122 MHz`.
+- Linux: `fastread` Y, JFFS2 overlay mounts, no CRC / squashfs errors in dmesg.
+- Reads at 114.1 MHz, first 0xAB0000 bytes (kernel + squashfs, before the overlay) of `firmware_a` and `firmware_b`, 3 reads each: md5 equal to the same bytes of the sysupgrade image on the host (rc6f `aa128ddc...`, rc6g `192f5f64...`), both slots.
+- `st1008f-selftest` PASS (clocks, flash); its SPI limit is now 122.6 MHz (was 25.6, which failed the clocks check and skipped flash).
+- `check-log` CLEAN (0 UNKNOWN, 0 ERROR) on fresh boots of slot a and b; ESC window (`uboot-chain-env prompt`) stops our autoboot; at the prompt clocks are stock (profile applies at autoboot only).
+- `SerDes N powered down` (upstream `dev_info`, printed on every port disable) is `dev_dbg` in 300-61.
 
 ## Fallback
 

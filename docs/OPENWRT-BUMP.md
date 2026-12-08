@@ -343,3 +343,9 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 - Image: `tmp/openwrt-7.4-bump35f-rc6d-flash-sysupgrade.bin` 11,272,880 B, md5 `b7a9c82a6da5108eb0161dd1bd68dc73`; build tree `patches-7.4` holds 300-58 + dbg 300-60. `openwrt-sysupgrade-ssh --image` onto idle slot b, config kept.
 - Checks: `good b, trial -`; modes 1000/2500/5000/10000 full only; lan2 1000, lan4 1000, lan5-8 10000, lan1/lan3 no link (no cable); flowtable `flags offload` over lan1-8 loaded; sfpwatch running.
 - `check-log` on a software-reboot boot of slot b: ok 434, UNKNOWN 0, ERROR 0 (CLEAN). The flash boot itself was not captured (console daemon was not running; `./dev.py console-restart` first).
+
+### rc6f / rc6g: SPI fast read promoted (sw2, 2026-12-08, #50, #61)
+- rc6f = rc6d + 300-59 (0Ch + 8 dummy, `fastread` default on); rc6g = rc6f + 300-61 (`SerDes N powered down` is `dev_dbg`) + selftest SPI limit 122.5 MHz. Image `tmp/openwrt-7.4-bump35f-rc6g-flash-sysupgrade.bin` 11,272,880 B, md5 `857fafd69a8e3852f150353a68cb7d78` (rc6f `71939c3e975b1dd304b417dddf5b8446`).
+- Order: both slots carry 300-59, then the U-Boot with `spi=122` in the chain slot; flash boots read at 114.1 MHz (swcore 608 profile). Results: [SPI-LINUX.md](SPI-LINUX.md#end-to-end-result-2026-12-08).
+- lan4 (copper module) flaps 1G up/down about every 80 s; never below 1000 Mb/s when up; cause not investigated (seen on rc6f boots at 25.5 MHz SPI too: coordinator saw a down/up).
+
