@@ -362,3 +362,11 @@ Open items needing an owner decision:
 - After one software reboot: bootstate good a, trial -, cmdline `st1008f.mode=m1 st1008f.slot=a st1008f.boot=good` (set by our U-Boot), BogoMIPS 875.72 (fast profile, same as sw2), SPI dirmap SFCR2 0xbbc14a00 (same as sw2), firmware reads back intact at the fast clock, switch-check rc 0.
 - Boot selftest init not enabled on sw1 (no `/etc/rc.d/*selftest`), selftest not run (lab-unit guard). Env `st1008f_turbo=cpu=1325,ddr=662,sram=500,swcore=608`; the U-Boot note prints built-in cpu 1350.
 
+
+## State 2026-12-09, rc6i on both units (#202)
+
+- Standing rule (owner 2026-12-09): both units run the latest Linux in every A/B slot and the latest chained U-Boot.
+- Both units carry Linux 7.4-rc6 rc6i (r38814-35f268a4d4, image md5 2e52d095170a94833477908d36871c70, adds 300-63 IPv6 zc forward) in slot a and slot b. First 11,000,000 B of firmware_a and firmware_b read back on each unit = image prefix (md5 9a70b0987adacb9c1f9b9912c8ed16c3).
+- Chained U-Boot 960 KiB slot (jffs2-log) md5 9cbccd89cb1c60cc55f33358b81546f5 on both units; nothing in 0x0-0xDFFFF written.
+- sw2 (bench): rc6i slot b then slot a (booted a); selftest PASS, switch-check rc 0.
+- sw1 (lab): rc6i slot b then slot a (`--pull`, booted a); bootstate good a, BogoMIPS 875.72, switch-check rc 0 (the in-script check hit one SSH timeout right after boot, re-run rc 0).
