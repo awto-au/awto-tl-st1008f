@@ -100,6 +100,8 @@ Conditions: sw2, RAM-booted `openwrt-ours-rc6e` (rc6d + 300-59) via `./dev.py sp
 - Spread (min-max, s): total A 44.82-47.28, B 36.01-36.49; U-Boot -> kernel A 12.62-12.63, B 5.73; init -> bridge up A 28.96-31.36, B 27.02-27.47. Host-side reboot -> ssh up: A 63.4 / 69.0 / 69.4 s, B 60.8 / 57.5 / 60.7 s.
 - Bulk read, md5 of firmware_a + firmware_b (29 MiB, cold page cache, once per condition): A 12.76 s, B 5.52 s (-57 %). firmware_a md5 equal in both; firmware_b differs (JFFS2 overlay written between the two boots).
 - 6.9 of the 10.1 s gain is in U-Boot (the LZMA decompress reads the compressed image through the SPI window); 3.1 s is Linux userland flash reads (init -> bridge up).
+- A runs at 23.397 MHz, not 25.5, with swcore=608 (nor 140.384 MHz / 6; `spi=25` = stock SFCR divider). A selftest line `SPI 23.397` is A-condition data.
+- Anomaly (selftest printed SPI 23.397 on the B3 boot, 20 s after the bulk read): no clock drop. The boot-time init.d selftest still held the lock, so `st1008f-selftest` exited "already running" and `scripts/selftest.py` fell back to `/etc/st1008f-selftest.last.json`, the previous (A3) boot's persisted result (JSON time 15:49:28, uptime 79.7 s, before the B3 reboot at 15:50:40). Selftest after the lock cleared: 114.062. Fixed: selftest.py discards the fallback when the run did not start.
 - Not measured: sysupgrade write time (write path unchanged by the read clock).
 
 ## Fallback

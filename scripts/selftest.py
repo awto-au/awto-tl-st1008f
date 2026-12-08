@@ -107,6 +107,10 @@ def main() -> int:
         head, _, text = r.stdout.partition("@@JSON@@")
         for ln in head.strip().splitlines():
             log(ln)
+        if not a.last and "already running" in head:
+            # the JSON fallback is the previous boot's persisted file: stale, not this run
+            log("FAIL boot-time selftest still running; no fresh result (stale persisted JSON discarded)")
+            return 2
     data = save(a.ip if not a.console else "console", text.strip()) if text.strip() else None
     if not data:
         log("no result JSON on the target")
