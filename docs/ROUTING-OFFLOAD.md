@@ -188,7 +188,10 @@ Measured 2026-12-09 (sw2, flash image rc6h, 7.4-rc6, `tc ... flower skip_sw` on 
 
   - `tcp_flags` and `dst_port` add no entries; v6 costs 2x v4 (2048 entries: v4 2 each, v6 4 each, if the whole PIE were free: not verified, 300-17 rows and other users share it).
   - Per-port or global pool: not tested (one port only).
-- Still open (needs traffic / a peer on the port): rule order / priority, behaviour with `300-17` host rows active.
+- Rule order (2026-12-09, same image family: RAM-booted `openwrt-ours-zcdef` 7.4-rc4, lan8 ingress, 100 UDP datagrams natlan -> natwan, `scripts/pie_order_probe.py`, log `tmp/logs/pie_order_probe.log`): lowest `prio` wins, first match only.
+  - prio 1 `trap` + prio 2 `drop` (same dst): hardware counter 100 / 0. prio 1 `drop` + prio 2 `trap`: 100 dropped / 0.
+  - A trapped frame reaches the CPU (`switch.991` rx +20 frames per 20 datagrams) but is not forwarded to the destination: 0 of 100 delivered, also with `zc` 0 (without the rule the same traffic is delivered). Cause not examined: `trap` is not a usable permit for routed traffic today.
+- Still open: behaviour with `300-17` host rows active.
 
 ## Kernel visibility of offloaded traffic (switchdev model)
 
