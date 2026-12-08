@@ -30,7 +30,7 @@ Legend: HW = already in hardware.
 - src RFC1918 / 100.64/10 from WAN: spoof. uRPF strict on the WAN port, or PIE on the WAN ingress port only (test LAN is 10.99.x).
 - src 169.254/16: PIE rule. HW no.
 - dst 127/8: `BAD_DIP_ACT` drop, chip default, HW yes (check h). Pin the register in the driver, add a counter.
-- dst 0.0.0.0/8: not covered by `BAD_DIP_ACT` (0.0.0.1 forwarded 2/2). Trap row exists only while `l3_default_v4=1` (`otto_l3_martian_sync()`). Replace with a hardware drop (#195, in test).
+- dst 0.0.0.0/8: not covered by `BAD_DIP_ACT` (0.0.0.1 forwarded 2/2). Trap row exists only while `l3_default_v4=1` (`otto_l3_martian_sync()`). Hardware drop works as a PIE rule `tc flower skip_sw dst_ip 0.0.0.0/8 action drop` per ingress port (#195, check h; [ROUTING-OFFLOAD.md](ROUTING-OFFLOAD.md)); not yet installed by default.
 - dst 240/4, 255.255.255.255 in a unicast frame: not tested. Extend `l3_offload_h.py`.
 - dst 169.254/16, RFC1918 toward WAN: ASIC cannot tell WAN from LAN except by ingress port; PIE per LAN port.
 - dst 224/4 routed: MC routing not offloaded; rate cap only (storm MC 20000 pps). 224.0.0.0/24 must stay open for the CPU (IGMP, mDNS).

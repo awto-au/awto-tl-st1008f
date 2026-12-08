@@ -3,11 +3,13 @@
 
 - Needs the bench set up as by l3_offload_ab.py (netns natlan/natwan, offload params applied here: all 1).
 - natlan sends raw UDP frames to the switch SVI MAC with DIP 127.0.0.2, 0.0.0.1, ::1; natwan sniffs. Control: DIP 10.99.2.2.
-- PASS = control seen and the DIPs seen with offload on equal those seen on the CPU path (offload off); the Linux CPU path forwards 0.0.0.0/8 (measured 2026-12-07). Raw AF_PACKET (no scapy). sw2 only. Log tmp/logs/l3_offload_h.log.
+- Offload-on run has a PIE drop `dst_ip 0.0.0.0/8` on the ingress port (`tc flower skip_sw`, #195); the CPU-path run (offload off) has none: Linux forwards 0.0.0.0/8 (measured 2026-12-07).
+- PASS = control seen; 0.0.0.1 absent with offload on and the rule's hardware counter +1 (software 0); 127.0.0.2/::1 equal to the CPU path. Raw AF_PACKET (no scapy). sw2 only. Log tmp/logs/l3_offload_h.log.
 """
 from __future__ import annotations
 
 import argparse
+import re
 import socket
 import struct
 import subprocess
@@ -118,8 +120,17 @@ def main() -> int:
     me = [sys.executable, str(Path(__file__).resolve())]
     ns = lambda n, *c: ["sudo", "-n", "ip", "netns", "exec", n, *c]  # noqa: E731
 
-    def frames(params):
-        """Offload set to params, frames sent from natlan, DIPs seen at natwan."""
+    port = nb.SW_PORT
+    hw_pkts = None
+
+    def frames(params, rule=False):
+        """Offload set to params (+ 0/8 PIE drop if rule), frames sent from natlan, DIPs seen at natwan."""
+        nonlocal hw_pkts
+        nb.sw(f"tc qdisc del dev {port} clsact 2>/dev/null; true", check=False)
+        if rule:
+            nb.sw(f"tc qdisc add dev {port} clsact && tc filter add dev {port} ingress protocol ip flower skip_sw dst_ip 0.0.0.0/8 action drop")
+            st = nb.sw(f"tc -s filter show dev {port} ingress", check=False)
+            log(f"h: 0/8 drop rule installed, in_hw={'in_hw' in st}")
         nb.offload(*params)
         subprocess.run(ns(nb.NS_LAN, "ping", "-c", "1", "-W", "1", nb.H_WAN), capture_output=True, timeout=10)
         nei = subprocess.run(ns(nb.NS_LAN, "ip", "neigh", "show", nb.SW_LAN), capture_output=True, text=True, timeout=10).stdout.split()
@@ -136,17 +147,24 @@ def main() -> int:
         log(f"tx rc {tx.returncode} {tx.stdout.strip()} {tx.stderr.strip()[-200:]}")
         out, _ = rx.communicate(timeout=RX_WAIT_S + 3)
         seen = sorted(ln.split()[1] for ln in out.splitlines() if ln.startswith("seen"))
+        if rule:
+            st = nb.sw(f"tc -s filter show dev {port} ingress", check=False)
+            hw_pkts = [int(x) for x in re.findall(r"Sent hardware \d+ bytes (\d+) pkt", st)]
+            sw_pkts = [int(x) for x in re.findall(r"Sent software \d+ bytes (\d+) pkt", st)]
+            log(f"h: rule counters hardware {hw_pkts} software {sw_pkts}")
+            nb.sw(f"tc qdisc del dev {port} clsact", check=False)
         log("rows after the frames: " + " | ".join(nb.sw("grep -E '0\\.0\\.0\\.0/(0|8) ' /sys/kernel/debug/realtek_otto_l3/routes").split("\n")))
         return seen
 
     # the Linux CPU path forwards 0.0.0.1 (measured), so the check is differential: offload on must match offload off
     base = frames((0, 0, 0))
-    seen = frames(tuple(int(x) for x in a.params.split(","))) if base is not None else None
+    seen = frames(tuple(int(x) for x in a.params.split(",")), rule=True) if base is not None else None
     nb.offload(0, 0, 0)
     if seen is None:
         return 1
-    ok = nb.H_WAN in seen and seen == base
-    log(f"check h: {'PASS' if ok else 'FAIL'} (seen at natwan offload on: {seen}; offload off (CPU path): {base}; control {nb.H_WAN} seen={nb.H_WAN in seen})")
+    rest = [d for d in seen if d != "0.0.0.1"]
+    ok = nb.H_WAN in seen and "0.0.0.1" not in seen and rest == [d for d in base if d != "0.0.0.1"] and hw_pkts == [1]
+    log(f"check h: {'PASS' if ok else 'FAIL'} (seen at natwan offload on+drop: {seen}; CPU path: {base}; control {nb.H_WAN} seen={nb.H_WAN in seen}; rule hw pkts {hw_pkts})")
     return 0 if ok else 1
 
 if __name__ == "__main__":
