@@ -1,6 +1,6 @@
 # SPI-NOR under Linux above 25.5 MHz (#50, #61)
 
-Status: cause hypothesised from code and datasheet (2026-12-07), not bench-confirmed. No rule forbids fast SPI under Linux; the failure is a bug to fix. Controller / flash facts: [SPI-NOR.md](SPI-NOR.md). Measured ladders: [CLOCKS.md](CLOCKS.md#spi-nor-read-path).
+Status: cause confirmed on the bench (2026-12-08, RAM-booted rc6e on sw2): 13h at 102.1 / 122.5 MHz corrupts small reads; 0Ch + 8 dummy clocks (300-59) and the mmio window read clean at 122.5 MHz. Fix parked, not in the shipped series. No rule forbids fast SPI under Linux; the failure is a bug to fix. Controller / flash facts: [SPI-NOR.md](SPI-NOR.md). Measured ladders: [CLOCKS.md](CLOCKS.md#spi-nor-read-path).
 
 ## Facts
 
@@ -8,7 +8,7 @@ Status: cause hypothesised from code and datasheet (2026-12-07), not bench-confi
 |---|---|---|---|
 | U-Boot / Linux dirmap, mmio window | BBh dual I/O (SFCR2 `bbc14a00`), mode + 4 dummy clocks | 133 MHz | U-Boot whole-chip CRC at 122.5 MHz |
 | Linux PIO (`transfer_one`), spi-nor default | 13h (4-byte Read), 0 dummy | **50 MHz** | 87.5 MHz; 102.1 bulk md5 only; 122.5 fails |
-| Linux PIO + `m25p,fast-read` / patch 300-59 | 0Ch, 8 dummy clocks | 133 MHz | not tested |
+| Linux PIO + `m25p,fast-read` / patch 300-59 | 0Ch, 8 dummy clocks | 133 MHz | 122.5 MHz (ladder below) |
 
 - Flash W25Q256JVFIQ: every read opcode except 03h/13h is rated 133 MHz ([SPI-NOR.md](SPI-NOR.md#flash-w25q256jvfiq-ds)).
 - Linux failures (#50) ran flash OpenWrt 25.12.4: PIO driver only, no dirmap, 13h. Symptoms: 122.5 MHz = SQUASHFS errors, wget I/O error, bulk md5 mismatch; 102.1 MHz = bulk md5 pass, JFFS2 node CRC errors.
@@ -33,20 +33,38 @@ Status: cause hypothesised from code and datasheet (2026-12-07), not bench-confi
 |---|---|---|
 | `openwrt/patches/300-07` | spi-mem dirmap through the window (stock SFCR2, BBh) | in series; active on 7.4 (2026-10-12), self-check falls back to PIO on failure |
 | `openwrt/patches/300-50` | no unaligned u32 on transfer buffers | in series |
-| `openwrt/patches-parked/300-59` | spi-mem `exec_op`: 03h/13h -> 0Bh/0Ch + 8 dummy clocks (param `fastread`, default 1); `sfcr2` param (window read mode, e.g. quad I/O, kept only if the self-check passes); `sfrdr` param (sample delay) | compiled (`scripts/spi_objcheck.py`, 7.4 flags, 0 warnings), `git apply --check` OK, not booted |
+| `openwrt/patches-parked/300-59` | spi-mem `exec_op`: 03h/13h -> 0Bh/0Ch + 8 dummy clocks (param `fastread`, default 1); `sfcr2` param (window read mode, e.g. quad I/O, kept only if the self-check passes); `sfrdr` param (sample delay) | compiled (`scripts/spi_objcheck.py`, 7.4 flags, 0 warnings); RAM-booted in rc6e (2026-12-08), ladder passes to 122.5 MHz; not in the flash series |
 
 - `fastread`, `dirmap` are runtime parameters (`/sys/module/spi_realtek_rtl/parameters/`); `sfcr2`, `sfrdr` are read-only at runtime (set on the kernel command line `spi_realtek_rtl.sfcr2=0x...`).
-- Promote 300-59 into `openwrt/patches/` only after the ladder passes at one clock above 25.5 MHz with `pio0c` or `win`.
+- Ladder passed (122.5 MHz, `pio0c` and `win`). Promotion into `openwrt/patches/`, the flash image and the U-Boot `clocks fast` SPI setting go together, on the owner's go.
 - Default on for every flash (owner 2026-12-07); opt-out `realtek,no-fast-read;` in the flash node or `fastread=0`. `m25p,fast-read;` gives the same 0Ch.
 
-## Ladder (not yet run)
+## Ladder result (2026-12-08)
+
+Conditions: sw2, RAM-booted `openwrt-ours-rc6e` (rc6d + 300-59) via `./dev.py spi-linux 2:6 0:5 0:4 0:3 --image openwrt-ours-rc6e`, our U-Boot sets SFCR D / NOR code, `turbo cpu=1325,ddr=662,lx=306,sram=500` (switch-core VCO stays 2450 MHz: the D:CODE clocks assume it; `swcore=608` re-codes NOR and the turbo refuses SPI above stock). Read-only; reference md5 = `pio13` at 25.5 MHz. Tests per mode: md5 of firmware_a + firmware_b (29 MiB, page cache dropped), 65536 x 64 B and 102400 x 13 B reads from the end of firmware_b (the slot's JFFS2 overlay area), compared with the 25.5 MHz reference.
+
+| SPI MHz (D:code) | pio13 (13h) | pio0c (0Ch + 8 dummy) | win (mmio) |
+|---|---|---|---|
+| 25.5 (2:6) | ref | pass | pass |
+| 87.5 (0:5) | fail: 13 B reads | pass | pass |
+| 102.1 (0:4) | fail: 13 B reads | pass | pass |
+| 122.5 (0:3) | fail: md5, 64 B, 13 B | pass | pass |
+| 25.5 restore | - | pass | pass |
+
+- Fastest viable = **122.5 MHz** (rated 133; 153.1 corrupts the window in U-Boot, not retried). Bisection skipped 38.3 / 76.6 (87.5 passes).
+- Cause 1 confirmed: only the 13h path fails, and small reads fail first (13 B at 87.5 MHz, bulk md5 only at 122.5). `pio0c` = same PIO engine and handshake with 0Ch, so cause 2 is ruled out; sample delay / drive (causes 3, 4) not needed at 122.5.
+- Read throughput, md5 of 29 MiB: pio13 18.6 s at 25.5 -> 11.1 s at 122.5 (PIO-bound); pio0c 6.9 s; win 3.1 s.
+- Not covered: JFFS2 mount at speed (the overlay lives inside firmware_b, a RAM boot has no split partition to mount). Identical md5 of the overlay area stands in; the real mount test is one flash-slot boot after the owner's go.
+- Not set anywhere yet: `clocks fast` (U-Boot) leaves SPI alone and Linux flash images carry no 300-59. Setting 122.5 MHz in the chain before the flash series has 300-59 would reintroduce #50 on every flash boot.
+
+## Ladder tool
 
 - `./dev.py spi-linux [D:CODE ...]` ([scripts/spi_linux_ladder.py](../scripts/spi_linux_ladder.py)): steps 25.5 / 38.3 / 76.6 / 87.5 / 102.1 / 122.5 MHz, then the baseline clock again.
-- Per step three read modes: `pio13` (dirmap 0, fastread 0), `pio0c` (dirmap 0, fastread 1), `win` (dirmap 2). Per mode: md5 of the 29 MiB firmware mtdblock; md5 of 4 MiB as 65536 x 64 B reads; md5 of 1.3 MB as 100000 x 13 B reads (mtd char device, one flash command per read).
+- Steps default 25.5 / 38.3 / 76.6 / 87.5 / 102.1 / 122.5 MHz; `--ramload-arg` passes ramload options (cage, `--pre`); `--gate` = modes that stop the ladder (default `pio0c,win`).
+- Per step three read modes: `pio13` (dirmap 0, fastread 0), `pio0c` (dirmap 0, fastread 1), `win` (dirmap 2). Per mode: md5 of the firmware_a + firmware_b mtdblocks; md5 of 4 MiB as 65536 x 64 B reads; md5 of 1.3 MB as 102400 x 13 B reads (mtd char device, one flash command per read).
 - References = the first mode at the stock clock. The ladder stops after the first failing step and prints every mismatching test.
 - Read-only on the flash (RAM-loaded kernel); the doc-level backup is `./dev.py backup`. Exact run order: [CLOCKS-OPS.md](CLOCKS-OPS.md#spi-nor-leads-50).
 - Reading the result:
   - `pio13` fails, `pio0c` and `win` pass -> cause 1; ship the upgrade, run Linux at the window's limit.
   - `pio0c` fails too, `win` passes -> cause 2; fix the PIO handshake or keep reads on the window.
   - everything fails above one clock -> cause 3/4; sweep `sfrdr`, then SR3 drive.
-- Not covered: a JFFS2 mount at speed (needs a flash-resident OpenWrt; the 64 B / 13 B reads stand in). Do it once after a pass, on sw2 only.
