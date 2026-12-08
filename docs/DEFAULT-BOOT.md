@@ -93,7 +93,7 @@ Chosen 2026-10-14 (#117, owner): two full slots. Replaces option A (22 MiB prima
 |---|---|---|---|---|
 | u-boot, u-boot-env, u-boot-env2 | 0x0000000 | 1 MiB | stock | - |
 | jffs2-cfg | 0x0100000 | 1 MiB | stock data | - |
-| jffs2-log | 0x0200000 | 960 KiB | our U-Boot (960 KiB slot on sw2; sw1 512 KiB until migrated, #155) | `uboot-chain-install` |
+| jffs2-log | 0x0200000 | 960 KiB | our U-Boot (960 KiB slot, both units since 2026-11-27, #155) | `uboot-chain-install` |
 | bootstate | 0x02f0000 | 64 KiB | good + trial slot | Linux (`st1008f-slot`) |
 | firmware_a | 0x0300000 | 14.5 MiB | uImage + squashfs + overlay | sysupgrade |
 | firmware_b | 0x1180000 | 14.5 MiB | uImage + squashfs + overlay | sysupgrade |
@@ -353,3 +353,12 @@ Open items needing an owner decision:
 - STP roles can be stale after a topology change while off: bounded by storm control (CPU-independent) until Linux STP runs (~20 s).
 - Hitless handover needs DSA changes (rtl83xx probe resets the switch); until then one short drop.
 - Hardware tests (after the sw2 session): M1 boot with a cage loop cabled and a saved "blocked" role: no storm in `storm_watch`; M2 window still answers ESC; restore skipped with one cage moved.
+
+## sw1 state 2026-12-09 (#202)
+
+- Installed on sw1 (lab unit, 192.168.25.48), owner request:
+  - Linux 7.4-rc6 rc6h (r38814-35f268a4d4, image md5 e9ce986f1da1effd08592b6dc0d6bd7a) in both slots; first 11,000,000 B of firmware_a and firmware_b read back = image (md5 c83476fa9b452eac214f3343781baf3a). Both carry 300-59.
+  - Chained U-Boot 20261208-140104: 960 KiB slot md5 9cbccd89cb1c60cc55f33358b81546f5 (CRC32 5bf73ca1) in jffs2-log, read-back PASS. Nothing in 0x0-0xDFFFF written.
+- After one software reboot: bootstate good a, trial -, cmdline `st1008f.mode=m1 st1008f.slot=a st1008f.boot=good` (set by our U-Boot), BogoMIPS 875.72 (fast profile, same as sw2), SPI dirmap SFCR2 0xbbc14a00 (same as sw2), firmware reads back intact at the fast clock, switch-check rc 0.
+- Boot selftest init not enabled on sw1 (no `/etc/rc.d/*selftest`), selftest not run (lab-unit guard). Env `st1008f_turbo=cpu=1325,ddr=662,sram=500,swcore=608`; the U-Boot note prints built-in cpu 1350.
+
