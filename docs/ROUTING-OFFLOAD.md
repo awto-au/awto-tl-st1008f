@@ -190,7 +190,11 @@ Measured 2026-12-09 (sw2, flash image rc6h, 7.4-rc6, `tc ... flower skip_sw` on 
   - Per-port or global pool: not tested (one port only).
 - Rule order (2026-12-09, same image family: RAM-booted `openwrt-ours-zcdef` 7.4-rc4, lan8 ingress, 100 UDP datagrams natlan -> natwan, `scripts/pie_order_probe.py`, log `tmp/logs/pie_order_probe.log`): lowest `prio` wins, first match only.
   - prio 1 `trap` + prio 2 `drop` (same dst): hardware counter 100 / 0. prio 1 `drop` + prio 2 `trap`: 100 dropped / 0.
-  - A trapped frame reaches the CPU (`switch.991` rx +20 frames per 20 datagrams) but is not forwarded to the destination: 0 of 100 delivered, also with `zc` 0 (without the rule the same traffic is delivered). Cause not examined: `trap` is not a usable permit for routed traffic today.
+  - Earlier "trapped frame not forwarded" result (0 of 100) was a probe error, withdrawn: the probe never ran `nat_bench mode route`, so fw4 `forward` (policy drop, no zone for `switch.991/992`) rejected every routed datagram (`Ip:ForwDatagrams` +20, `Icmp:OutDestUnreachs` up, `switch.992` tx 0). The no-rule baseline gave 0 too.
+  - With `mode route` (2026-12-09, same image, lan8, `scripts/pie_trap_diag.py`, `scripts/pie_order_probe.py`): no rule 100/100; prio 1 `trap` (+ prio 2 `drop`) 100/100, hardware counter 100 / 0; prio 1 `drop` 0/100.
+  - So `action trap` is a working permit above a drop: PIE redirect-to-CPU (`tc.c` `PIE_ACT_REDIRECT_TO_PORT`, bypass-all) delivers the frame to the CPU port; the kernel routes it (`Ip:ForwDatagrams` +N, `switch.991` rx +N, `switch.992` tx +N).
+  - Cost: trapped frames take the CPU path (netfilter forward hook sees them), so a trap-permit means no ASIC forwarding for that flow; it permits through nftables, not around it.
+  - Not a permit that keeps ASIC forwarding: `action pass` stays unsupported (above). Smallest fix for that: accept `FLOW_ACTION_ACCEPT` in `otto_tc_validate_flow_actions()`/`otto_tc_add_flow()` as a PIE rule with no drop/redirect action (frame continues to the L3 lookup); untested, not written.
 - Still open: behaviour with `300-17` host rows active.
 
 ## Kernel visibility of offloaded traffic (switchdev model)

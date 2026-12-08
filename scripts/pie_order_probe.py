@@ -5,6 +5,7 @@
 - Case A: prio 1 = trap (udp dst natwan, dport 5301), prio 2 = drop (udp dst natwan). Case B: prio 1 = drop, prio 2 = trap.
 - Per case: 100 datagrams of 1000 B (SHA-256 trailer, scripts/c158_zc_peer.py); delivered count + per-rule hardware counters.
   Delivered = trap rule won; 0 = drop won.
+- `mode route` first (nft accept for the test SVIs); a no-rule baseline case precedes A/B.
 - Rules are removed afterwards (clsact deleted) and the bench torn down. Log tmp/logs/pie_order_probe.log. Bench unit only.
 Usage: NAT_SW_PORT=lan8 scripts/pie_order_probe.py
 """
@@ -51,7 +52,10 @@ def send(n):
 def main():
     port = nb.SW_PORT if hasattr(nb, "SW_PORT") else "lan8"
     nbrun("setup", tmo=120)
+    nbrun("mode", "route", tmo=60)  # fw4 forward policy drops switch.99x otherwise: even the no-rule baseline gets 0 (#66)
     try:
+        nb.sw(f"tc qdisc del dev {port} clsact 2>/dev/null; true", check=False)
+        log(f"case baseline (no rule): delivered {send(100)}/100")
         for case, (a1, a2) in {"A trap prio1, drop prio2": ("trap", "drop"), "B drop prio1, trap prio2": ("drop", "trap")}.items():
             nb.sw(f"tc qdisc del dev {port} clsact 2>/dev/null; tc qdisc add dev {port} clsact", check=False)
             m = f"protocol ip flower skip_sw ip_proto udp dst_ip {WANIP}/32"
