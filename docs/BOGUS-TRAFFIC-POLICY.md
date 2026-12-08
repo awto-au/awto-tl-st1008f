@@ -1,0 +1,98 @@
+# Bogus-traffic policy set in the ASIC (#209)
+
+Review of what is not legitimate to leave the LAN via NAT / routing, and what the chip can drop today.
+Source: read-only repo review 2026-12-09; "inferred" = reading, not stated in the repo; "verify" = needs SDK or hardware.
+
+## Chip facts that bound the design
+- L3 exception controls: `L3_IPUC_ROUTE_CTRL` 0xAB4C, `L3_IP6UC_ROUTE_CTRL` 0xAB50, `L3_IPMC_ROUTE_CTRL` 0xAB54, `L3_IP6MC_ROUTE_CTRL` 0xAB58, `L3_IP_ROUTE_CTRL` 0xAB44 (DATASHEET-AUDIT.md:73, #39).
+  - Fields in repo (`scripts/sw_defaults_gen.py:203-231`): `DMAC_MISMATCH_ACT`, `ZERO_SIP_ACT`, `BAD_SIP_ACT`, `HDR_OPT_ACT`, `HBH_ERR_ACT`, `HBH_ACT`, `HDR_ROUTE_ACT`, `IP_HDR_ERR_ACT`, `IP6_HDR_ERR_ACT`.
+  - `BAD_DIP_ACT` named only in ROUTING-OFFLOAD.md:80. Action-code encoding (3, 6) and the UC field list: not in repo, verify via `scripts/sdk_regdump.py`.
+  - Our driver patches never write these registers; 127/8 and ::1 drop is a chip/OpenWrt default (check h).
+- Per-reason drop counters: `scripts/drop_counters.py` (85 global read-clear counters at 0x1B00B5B8). Not per class.
+  - Relevant: 1 UC_RPF, 12 BPDU, 13 LACP, 14 LLDP, 15 EAPOL, 16 XX_RMA, 18 IP header error, 19 L3_BAD_IP, 20 DIP/DMAC mismatch, 21 IP option, 31/32 TTL fail, 37 ND, 38 IP_MC_RESERVED, 39 IP6_HBH, 48 ATTACK_PREVENT, 53 ACL_DROP, 60 STORM, 84 IP6 routing ext header.
+- Trap-to-CPU reasons (`QM_RSN2CPUQID_CTRL_0..8`, REGISTERS.md:475-520) are a queue map, not a drop control.
+- RMA (`RMA_CTRL_0..` 0x9E60): per-address lookup/drop/trap for 01-80-C2-00-00-00..2F plus 4 user entries; ours sets none.
+- Storm control (STORM-PROTECTION.md, 300-26): rate limiter, not a class filter; BPDU/RMA/RTKPKT bypass on.
+- Attack prevention: `ATK_PRVNT_PORT_EN` 0xA1A8, `ATK_PRVNT_CTRL` 0xA1AC, `ATK_PRVNT_STS` 0xA1C4; 19 checks (DA=SA, LAND, blat, POD, smurf, SYN+FIN, NULL, XMAS, IPV4_INVLD, ARP_INVLD, ...), per port, drop or trap; stock off, ours unused.
+- uRPF: `L3_PORT_IP_ROUTE_CTRL` 0xAB7C, `L3_PORT_IP6_ROUTE_CTRL` 0xABF0, `URPF_BASE_SEL`; unused.
+- Per-route HW counters `L3_ENTRY_COUNTER_CTRL` 0xAC64 / `_DATA` 0xAC74: 4 sets, 64-bit; unused.
+- PIE / tc flower (ROUTING-OFFLOAD.md:127-198, 300-37):
+  - Keys: control, basic, eth addrs, vlan, ipv4/ipv6 addrs, ports, tcp flags. No ICMP type/code, TTL/hop-limit, IP options, fragment flags, ranges.
+  - Actions: drop, trap, redirect, mirred, vlan; `pass` and `goto` refused.
+  - Capacity 1024 v4 / 512 v6 distinct /32 or /128 rules; rules per ingress port; lowest prio wins; trap works as a permit (100/100 with `nat_bench.py mode route`).
+  - Hit counters via tc stats (hardware).
+- NAT mode: `l3_default_v4` stays 0, the chip L3 forwards nothing, every packet reaches the CPU. Whether the L3 exception controls act in NAT mode (router-MAC lookup) is inferred yes, verify on hardware.
+
+## IPv4 classes
+Legend: HW = already in hardware.
+- src 0.0.0.0/8: invalid. `ZERO_SIP_ACT` exists on MC; UC unknown. HW no. Test UC ZERO_SIP/BAD_SIP, else PIE.
+- src 127/8, 224/4, 240/4, 255.255.255.255: martian source. `BAD_SIP_ACT`, UC value unknown. HW unknown. Read 0xAB4C live, else PIE.
+- src RFC1918 / 100.64/10 from WAN: spoof. uRPF strict on the WAN port, or PIE on the WAN ingress port only (test LAN is 10.99.x).
+- src 169.254/16: PIE rule. HW no.
+- dst 127/8: `BAD_DIP_ACT` drop, chip default, HW yes (check h). Pin the register in the driver, add a counter.
+- dst 0.0.0.0/8: not covered by `BAD_DIP_ACT` (0.0.0.1 forwarded 2/2). Trap row exists only while `l3_default_v4=1` (`otto_l3_martian_sync()`). Replace with a hardware drop (#195, in test).
+- dst 240/4, 255.255.255.255 in a unicast frame: not tested. Extend `l3_offload_h.py`.
+- dst 169.254/16, RFC1918 toward WAN: ASIC cannot tell WAN from LAN except by ingress port; PIE per LAN port.
+- dst 224/4 routed: MC routing not offloaded; rate cap only (storm MC 20000 pps). 224.0.0.0/24 must stay open for the CPU (IGMP, mDNS).
+- dst 255.255.255.255 / directed broadcast: BC storm meter 10000 pps. DHCP discover must reach the CPU, so scope the rule by dst_mac = router MAC.
+- TTL <= 1: do NOT drop; traceroute and ICMP time-exceeded need the CPU (trap).
+- IP options: chip option action, reason 21; set drop for source-route at least (register write; tc cannot match options).
+- Malformed header: `IP_HDR_ERR_ACT` = 3 at construct, HW yes (inferred drop; verify encoding, read counter 18).
+- Fragments: legitimate, NAT handles them; do not drop generally.
+- DMAC != router MAC: `DMAC_MISMATCH_ACT`, reason 20, HW yes.
+- LAND, smurf, blat, POD, SYN+FIN, XMAS, NULL: set all 19 ATK checks to drop on WAN ports. Highest value, lowest effort.
+
+## IPv6 classes
+v6 is routed, not NATed: the ASIC forwards it and nftables does not see it (ROUTING-OFFLOAD.md:129), so any bogus v6 not dropped is delivered. Only `DMAC_MISMATCH_ACT` is written on `L3_IP6UC_ROUTE_CTRL`; `IP6_HDR_ERR_ACT` = 3.
+- src ::: legal only in DAD (on-link, bridged). Drop when routed (dst_mac = router MAC).
+- dst :: and ::1 src/dst: `BAD_DIP_ACT` drop for ::1 dst verified (check h); add :: and src tests.
+- ::ffff:0:0/96, 2002::/16, fec0::/10: PIE drop, never on the wire / deprecated.
+- 64:ff9b::/96: drop unless NAT64 is run; opt-out class.
+- 100::/64: discard prefix; PIE dst drop.
+- 2001:db8::/32 documentation: **conflict** — `nat_bench.py:70` `FAR6 = 2001:db8:22::5` is the v6 default-route test destination (`FAR4 198.51.100.5` for v4). Opt-out class.
+- fe80::/10 routed off-link: kernel needs link-local for ND/RA, so only drop when dst_mac = router MAC; verify the kernel drops it anyway.
+- fc00::/7 ULA leaving the WAN: scope by ingress port or WAN prefix; test LAN uses fd99:1::/fd99:2:: and must pass LAN to LAN.
+- ff01::/16, ff02::/16 routed: PIE drop with dst_mac = router MAC; ND (ff02::1:ffxx) and MLD (ff02::16) stay on-link and open.
+- hop limit <= 1: keep trap (ICMPv6 time exceeded).
+- Hop-by-hop header: set UC action to drop; keep MLD alive.
+- Routing header type 0: UC routing-header action to drop (verify the field exists on 0xAB50), reason 84.
+- Rogue RA (LAN or WAN side): no chip mechanism (no ICMP type key); needs `FLOW_DISSECTOR_KEY_ICMP` in `otto_tc.c` or nftables on the CPU.
+- ICMPv6 PMTUD (type 2), time exceeded (3), param problem (4), ND: must stay open (RFC 4890). No blanket `ip_proto icmpv6` drop; a per-type allow cannot be written without a `pass` action and the ICMP key.
+- v6 PIE budget is 512; per-port installs multiply the set (rules attach per ingress port).
+
+## L2 and other
+- STP BPDU 01-80-C2-00-00-00: keep (kernel bridge STP; test image uses it).
+- LACP ...02: drop if no LAG (we have none). LLDP ...0E: trap or drop (no lldpd on our images, inferred). EAPOL ...03: drop if unused. Other ...01..2F: per-address RMA table.
+- RLDP/RLPP 0x8899: keep trapped (`RLDP_RLPP_CTRL` 0xA250, 300-26); loop detection depends on it.
+- Non-IP frames to router MAC: chip drops (reason 17). Unknown-unicast flood: storm UC meter.
+
+## Unused chip controls
+- ATK checks, RMA table, uRPF, L3 exception action fields (UC/MC/v6), `L3_ENTRY_COUNTER_*`, PIE log counters (2048), per-protocol storm meters (DHCP 0x98A4, BPDU 0x9920, IGMP 0x999C, ARP 0x9A18), `QM_RSN2CPUQID` CPU queue limits, ACL policers.
+- Missing in `otto_tc.c`: `pass`/`goto` actions (proposal ROUTING-OFFLOAD.md:197, untested); ICMP type/code, TTL, options, fragment keys, ranges.
+
+## Per-class list, counters, opt-out (proposal)
+- Follow the existing pattern: module parameters (300-17) + debugfs (`realtek_otto_l3/`, `rtl838x/storm`).
+- One table in the driver (new `otto_policy.c`): name, family, mechanism, enable, installed, in_hw, counter source.
+  - Register classes (exception controls, ATK, RMA, uRPF): enable flag plus saved original value, restored on disable.
+  - PIE classes: driver-owned rules via the internal `otto_tc.c` path, not userspace `tc` (no prio collisions).
+- Query: debugfs `policy`, one line per class: name, family, rule/register, in_hw, hits.
+  - PIE hits: hardware rule counter. ATK: reason 48 plus `ATK_PRVNT_STS` (global / status only). L3 and RMA classes: global drop reasons, attributable only when one class is active (limitation).
+- Switch: write `<class> 0|1` or `all 0|1` to the same file; boot state via module parameter. Disable deletes PIE rules or restores the register.
+- Harness: helper in `scripts/nat_bench.py` reads the list, takes a "needs open" set, disables, logs it. `drop_counters.py` (`snap()`/`delta()`) tells policy drops from loss. Add "class counter moved" to `l3_offload_h.py`.
+- Constraints: PIE drops come before the L3 lookup, so they win over 300-17 host rows (expected, not tested); v4 1024 / v6 512 budget needs owner decision P (ROUTING-OFFLOAD.md:171).
+
+## Classes that must stay open for existing tests
+- `nat_bench.py:64-70`: LAN 10.99.1.0/24, WAN 10.99.2.0/24 (RFC1918), v6 fd99:1::/fd99:2:: (ULA), `FAR4 198.51.100.5` (documentation), `FAR6 2001:db8:22::5` (documentation).
+  - Four direct conflicts: RFC1918 rule, v4 documentation ranges, v6 2001:db8::/32, v6 ULA fc00::/7.
+  - Also open: ICMP echo v4/v6, ND, ARP, TTL <= 1 handling.
+- Tests use TCP/UDP iperf3 (`-P 4`); no fragment or option class needed open. The pktgen path (`nat_bench.py:651`) builds its own frames: check before enabling broadcast/multicast classes (inferred risk).
+- Check h (127.0.0.2, 0.0.0.1, ::1) and check k (0/8 trap row while `l3_default_v4=1`) test the set; check k must be rewritten if the row becomes a drop.
+- `selftest.py`: management SSH, ARP/ND and bridge STP must stay open (partly inferred; only function names read).
+- PIE capacity probes (`pie_capacity_probe.py`, `pie_order_probe.py`, `pie_trap_diag.py`) assume an empty PIE; run them with the set disabled.
+
+## Open items
+1. Encoding of the `*_ACT` fields and the UC field list: read from the SDK (`scripts/sdk_regdump.py`).
+2. Live values of 0xAB4C, 0xAB50, 0xAB44, 0xAB7C, 0xA1AC, 0x9E60 on a booted image (read-only).
+3. Do the L3 exception controls act in NAT mode (`l3_default_v4=0`)? If not, PIE is the only v4 option on a NAT box.
+4. RA guard and the ICMPv6 allow list need the ICMP flower key or `pass`; until then only ICMP-type-independent classes go in.
+5. Owner decisions U/I/H/P/R/S (ROUTING-OFFLOAD.md:167-173) gate the v6 rules.
