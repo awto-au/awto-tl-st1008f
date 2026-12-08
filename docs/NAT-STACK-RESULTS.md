@@ -220,10 +220,16 @@ Not part of the A/B/C comparison and not gated CONTROLLED: one stack (B image `o
 | on-link offload UDP 1400 | 800 | 793-805 | kpps |
 | TCP P4 fwd, offload on / off | 9247 / 146 | 9242-9265 / 146-147 | Mbit/s |
 
-- Against the controlled B column above: nat-ft P4 607 / 618 (was 524 / 665), zcnat P4 1839 / 1828 (was 1674 / 1670). The zcnat cells set the static rule pair (`stack_compare` zc cell); a flowtable-fed-only cell (`zc_dmac_n=0`) was not run.
+- Against the controlled B column above: nat-ft P4 607 / 618 (was 524 / 665), zcnat P4 1839 / 1828 (was 1674 / 1670). The zcnat cells set the static rule pair (`stack_compare` zc cell); the flowtable-fed-only cell is in the 2026-12-09 block below.
 - Soak (`scripts/c158_soak.py --secs 60`, nat-ft + zc 1, `-P 4`): fwd 1829 Mbit/s, rev 1819 Mbit/s; iperf bytes tx / rx fwd 13716888340 / 13716259080, rev 13640966880 / 13640096720 (within 0.005 %); zc_fwd +14.6 M / +14.5 M, zc_miss +181 / +182, zc_busy +26435 / +23848; `tx0_pending` 1, `tx1_pending` 0 at idle; dmesg: no oops, no `ring busy`.
 - Checksums: `tcpdump -vv -Q in` 20 frames at natwan: fwd 19 correct / 1 incorrect, rev 20 / 0 (10 s runs; the incorrect frame not examined).
 - tx_by_cpu reclaim (300-54, `scripts/txbycpu_repro.py`, zc 0, threaded NAPI split, `taskset 2 iperf3` sw2 -> Selwyn 20 s): `tx_by_cpu=1` 144 Mbit/s, 3 retransmits, `tx1_pending` max 5, `foreign_reclaims` 467 / 13 (ring 0 / 1) at the end, pending back to 0-1; control `tx_by_cpu=0` 148 Mbit/s, 0 retransmits. No `ring busy` lines. The "before" run on `openwrt-ours-l3fix3` (no counters) was not made.
+- Flowtable-fed zc, functional cells (2026-12-09, same image `openwrt-ours-zcdef` RAM-booted the same way as above, `ramload ... --pre turbo --cage 8`, `scripts/c158_zc_func.py --secs 15`, log `tmp/logs/c158_zc_func.log`; Selwyn load1 4.0 on 16 CPUs: flagged uncontrolled, single run per cell). `nat-bench mode nat-hw` (fw4-style flowtable `flags offload`, no static rule pair), `zc` 1:
+  - TCP P4 fwd 1803 / rev 1816 Mbit/s (static-pair cells above: 1839 / 1828); `zc_flowtable_fwd` = `zc_fwd` (+3.74 M / +3.81 M), `zc_flows` 10 / 20, `zc_miss` 423 / 609, `zc_busy` 4582 / 4534; retrans 2060 / 2198.
+  - ICMP echo through NAT, 56 / 1400 / 4000 B x10: 10/10 each, `zc_fwd` +0 (stack path, `zc_miss` only).
+  - IPv4 fragments (UDP 4000 B x100, SHA-256 trailer): 100/100 intact, `zc_fwd` +0.
+  - New flows during a TCP P4 run (300 connections x 4 KiB, SHA-256 trailer): 300/300 intact, 0 timeouts; the P4 run beside them 1817 Mbit/s.
+  - `dmesg`: no oops / `ring busy` (the pattern `oops` also matches the `ramoops` boot lines: 4 before and after). `tx0_pending` 1, `tx1_pending` 0 at idle.
 
 ## History
 
