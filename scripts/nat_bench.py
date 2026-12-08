@@ -327,11 +327,9 @@ def setup() -> int:
         host(["ip", "-n", ns, "link", "set", sub, "address", f"02:99:00:00:{vid // 100:02d}:{vid % 100:02d}"])
         host(["ip", "-n", ns, "link", "set", sub, "mtu", "1500", "up"])
     host(["ip", "-n", NS_LAN, "route", "add", "default", "via", SW_LAN])
-    status()  # natwan has no return route until `mode`: the end-to-end ping cannot pass here (#159)
-    r = host_run(["ip", "netns", "exec", NS_LAN, "ping", "-c", "2", "-W", "1", SW_LAN],
-                 check=False, timeout=10)  # 2 pings x 1 s wait + margin
-    log(f"ping {NS_LAN} -> {SW_LAN} (switch SVI): {'OK' if r.returncode == 0 else 'FAIL'}")
-    return 0 if r.returncode == 0 else 1
+    status()  # no ping here: fw4 input policy drops the SVI until `mode route`, natwan has no return route (#159)
+    log(f"setup done; connectivity is checked by `mode` ({NS_LAN} -> {H_WAN})")
+    return 0
 
 
 def set_mode(mode: str) -> int:
@@ -591,10 +589,10 @@ def run(args, local: bool) -> int:
 
 
 # ---- l3.c offload knobs (300-17, #59) ---------------------------------------
-# l3.c applies a parameter change at its next poll, one DELAY_PROBE_TIME (5 s default) apart.
-# Wait 1.25x that, polling once a second, for the tables to show it; expiry logs and returns 1.
+# l3.c shows a parameter change after 1-2 polls of DELAY_PROBE_TIME (5 s) (docs/ROUTING-OFFLOAD.md).
+# Worst case 2 polls, wait 1.25x that, polling once a second; expiry logs and returns 1.
 L3_POLL_S = 5
-L3_SETTLE_S = L3_POLL_S * 1.25
+L3_SETTLE_S = 2 * L3_POLL_S * 1.25
 
 
 def routes() -> str:
