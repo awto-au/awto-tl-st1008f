@@ -272,7 +272,13 @@ static const struct { u16 mhz, vco; u8 code, lx, nor; bool xp; } swc_pts[] = {
 
 #define PLL_E214	0xbb00e214
 #define SPI_SFCR	0xb8001200
-#define SPI_STOCK_KHZ	25521	/* 153125 / 6: SPI never above stock, Linux must not run fast SPI (#50) */
+/* SPI = NOR / 2(D + 1), D = SFCR 31:29; NOR = sw vco / 2(code + 2), code = e220 16:13 (docs/CLOCKS.md).
+ * Stock: D 2, code of the swc_pts row (VCO 2450: 25.5 MHz). Fast: D 0, lowest code with SPI <= 122.5 MHz
+ * (rated 133; 153.1 corrupts the window; Linux reads clean with 300-59, docs/SPI-LINUX.md, #50, #61). */
+#define SPI_D_STOCK	2
+#define SPI_FAST_KHZ	122500
+#define SPI_WIN		0xb4000000	/* flash window, KSEG1 */
+#define SPI_CHK_WORDS	(32 * 1024)	/* 128 KiB per probe region */
 #define SWC_LOCK_US	1000	/* SW PLL ready after the relock; unmeasured for VCO steps; expiry = revert */
 
 struct swc_plan {
@@ -304,7 +310,7 @@ static u32 swc_live(void)
 	return 0;
 }
 
-/* register words for point i, or why not: LX within 1 % of an lx_pts rate, SPI <= stock */
+/* register words for point i, or why not: LX within 1 % of an lx_pts rate, SPI <= stock at stock D */
 static const char *swc_plan(int i, u32 lx_want, struct swc_plan *pl)
 {
 	u32 vco = swc_pts[i].vco * 1000, lx = swc_pts[i].lx, best = ~0U, d, k, ok = 0;
@@ -331,8 +337,8 @@ static const char *swc_plan(int i, u32 lx_want, struct swc_plan *pl)
 		ok |= abs((int)(lx_khz - lx_pts[k] * 1000)) * 100 <= lx_pts[k] * 1000;
 	if (!ok)
 		return "LX would leave the allowed set (175 204 245 306 +-1 %)";
-	spi_khz = vco / (2 * (swc_pts[i].nor + 2)) / (2 * (F(R(SPI_SFCR), 31, 29) + 1));
-	if (spi_khz > SPI_STOCK_KHZ)
+	spi_khz = vco / (2 * (swc_pts[i].nor + 2)) / (2 * (SPI_D_STOCK + 1));	/* swc_set runs at stock D */
+	if (spi_khz > 25521)
 		return "NOR/SPI clock would exceed stock 25.5 MHz";
 	pl->e214 = (pl->e214 & ~GENMASK(11, 4)) | (swc_pts[i].vco / 50 - 2) << 4;
 	pl->e220 = (pl->e220 & ~(GENMASK(16, 13) | GENMASK(12, 9))) | swc_pts[i].nor << 13 | lx << 9;
@@ -360,7 +366,68 @@ static int swc_write(u32 e220, u32 e214)
 	       (R(PLL_E200) & BIT(16)) ? 0 : -EIO;
 }
 
-static int swc_set(u32 mhz, bool xp, u32 lx_want)
+static bool spi_is_fast(void)
+{
+	return F(R(SPI_SFCR), 31, 29) < SPI_D_STOCK;
+}
+
+/* NOR code for this VCO, ~0 = VCO not in swc_pts (stock) */
+static u32 spi_code(u32 vco_khz, bool fast)
+{
+	int i;
+
+	if (fast)	/* SPI = vco / (4 (code + 2)) <= SPI_FAST_KHZ */
+		return max(DIV_ROUND_UP(vco_khz, 4 * SPI_FAST_KHZ), 5U) - 2;
+	for (i = 0; i < ARRAY_SIZE(swc_pts); i++)
+		if (swc_pts[i].vco * 1000 == vco_khz)
+			return swc_pts[i].nor;
+	return ~0U;
+}
+
+/* order-sensitive sample of the window: two 128 KiB regions (kernel slot a, mid chip), word reads */
+static u32 spi_sample(void)
+{
+	static const ulong base[] = { SPI_WIN + 0x300000, SPI_WIN + 0x1000000 };
+	u32 h = 0, i, k;
+
+	for (k = 0; k < ARRAY_SIZE(base); k++)
+		for (i = 0; i < SPI_CHK_WORDS; i++)
+			h = (h << 5 | h >> 27) ^ __raw_readl((void __iomem *)(base[k] + 4 * i));
+	return h;
+}
+
+/* SPI to the stock or the fast clock; slower first when lowering. Fast is read back against a sample
+ * taken at stock: any difference -> stock again, -EIO (the boot goes on at 25.5 MHz) */
+static int spi_set(bool fast)
+{
+	struct otto_clocks c;
+	u32 sfcr = R(SPI_SFCR), code, ref = 0;
+
+	otto_clocks_read(&c);
+	code = spi_code(c.sw_vco_khz, fast);
+	if (code == ~0U) {
+		printf("clocks: spi: VCO %u kHz not in the table, SPI unchanged\n", c.sw_vco_khz);
+		return -EINVAL;
+	}
+	if (fast == spi_is_fast() && code == F(R(PLL_E220), 16, 13))
+		return 0;
+	if (fast)
+		ref = spi_sample();
+	if (!fast)
+		__raw_writel((sfcr & 0x1fffffff) | SPI_D_STOCK << 29, (void __iomem *)SPI_SFCR);
+	__raw_writel((R(PLL_E220) & ~GENMASK(16, 13)) | code << 13, (void __iomem *)PLL_E220);
+	if (fast)
+		__raw_writel((sfcr & 0x1fffffff), (void __iomem *)SPI_SFCR);
+	__asm__ __volatile__("sync");
+	if (fast && spi_sample() != ref) {
+		puts("clocks: spi: flash window differs at the fast clock, back to stock\n");
+		spi_set(false);
+		return -EIO;
+	}
+	return 0;
+}
+
+static int swc_set_raw(u32 mhz, bool xp, u32 lx_want)
 {
 	u32 o214 = R(PLL_E214), o220 = R(PLL_E220);
 	struct swc_plan pl;
@@ -388,6 +455,20 @@ static int swc_set(u32 mhz, bool xp, u32 lx_want)
 	printf("clocks: swcore now %u kHz (code %u, vco %u), e220 %08x e214 %08x\n",
 	       c.sw_vco_khz / (2 * (swc_pts[i].code + 2)), swc_pts[i].code, swc_pts[i].vco, R(PLL_E220), R(PLL_E214));
 	return 0;
+}
+
+/* the NOR code is re-coded with the VCO: SPI at stock D meanwhile, fast again after */
+static int swc_set(u32 mhz, bool xp, u32 lx_want)
+{
+	bool fast = spi_is_fast();
+	int ret;
+
+	if (fast)
+		spi_set(false);
+	ret = swc_set_raw(mhz, xp, lx_want);
+	if (fast)
+		spi_set(true);
+	return ret;
 }
 
 /*
@@ -653,8 +734,7 @@ static int mem_set(const struct mem_req *q)
 	return 0;
 }
 
-/* `clocks fast` = CPU 1000 MHz (/3) only. SPI 122.5 MHz is U-Boot-only: Linux reads flash
- * through the PIO path and got SQUASHFS errors with it (#50) */
+/* `clocks fast` = CPU 1000 MHz (/3), DDR, SPI 122.5 MHz (Linux needs 300-59 for it, #50) */
 #define FAST_E208	0x3a8
 #define FAST_E210	0x6b439e13
 
@@ -720,6 +800,7 @@ void otto_turbo_live(struct otto_turbo *t)
 	t->lx = c.lx_khz / 1000;
 	t->sram = sram_live();
 	t->swcore = swc_live();
+	t->spi = spi_is_fast() ? 122 : 25;
 }
 
 /* Profile check without touching hardware: NULL = every value is supported; 0 = keep */
@@ -741,6 +822,8 @@ const char *otto_turbo_check(const struct otto_turbo *t)
 		return "lx: 175 204 245 306 only";
 	if (t->sram && t->sram != 250 && t->sram != 500)
 		return "sram: 250 or 500";
+	if (t->spi && t->spi != 25 && t->spi != 122)
+		return "spi: 25 (stock 25.5 MHz) or 122 (122.5 MHz)";
 	if (t->swcore && t->swcore != l.swcore) {
 		struct swc_plan pl;
 		const char *why;
@@ -845,7 +928,6 @@ static int turbo_apply(const struct otto_turbo *t, const struct otto_turbo *l)
 		ret = sedram_set(t->sedram);
 	if (ret)
 		return ret;
-	/* SPI stays stock: Linux JFFS2 writes at 102.1 MHz left CRC errors (#50) */
 	__asm__ __volatile__("sync");
 	/* swcore before LX: a VCO point re-codes LX itself (wanted lx = profile lx); never in the SRAM routines */
 	if (t->swcore && t->swcore != l->swcore)
@@ -854,6 +936,9 @@ static int turbo_apply(const struct otto_turbo *t, const struct otto_turbo *l)
 	for (i = 2; !ret && t->lx && t->lx != cl.lx_khz / 1000 && cl.sw_vco_khz == 2450000 && i <= 5; i++)
 		if (lx_pts[i] == t->lx)	/* the console follows */
 			ret = lx_set(i);
+	/* SPI last, after the VCO settled; a failed check leaves stock SPI and does not fail the profile */
+	if (!ret && t->spi && t->spi != l->spi && spi_set(t->spi == 122))
+		puts("clocks: SPI stays at 25.5 MHz\n");
 	return ret;
 }
 
@@ -880,19 +965,19 @@ int otto_turbo(const struct otto_turbo *t)
 			puts("clocks: revert FAIL too: clocks as listed below\n");
 	}
 	otto_turbo_live(&now);
-	printf("clocks: turbo %s = cpu %u MHz, mem %u MHz, lx %u MHz, sram %u MHz, swcore %u MHz, MCR %08x, spi unchanged\n",
-	       ret ? "reverted" : "OK", now.cpu, now.ddr, now.lx, now.sram, now.swcore, R(MCR_REG));
+	printf("clocks: turbo %s = cpu %u MHz, mem %u MHz, lx %u MHz, sram %u MHz, swcore %u MHz, MCR %08x, spi %u MHz\n",
+	       ret ? "reverted" : "OK", now.cpu, now.ddr, now.lx, now.sram, now.swcore, R(MCR_REG), now.spi == 122 ? 122 : 25);
 	return ret;
 }
 
 static int fast_set(void)
 {
-	struct otto_turbo t = { .cpu = 1000, .ddr = FAST_MEM_MHZ };
+	struct otto_turbo t = { .cpu = 1000, .ddr = FAST_MEM_MHZ, .spi = 122 };
 	int ret = otto_turbo(&t);
 
 	if (!ret)
 		printf("clocks: fast = cpu 1000 MHz, mem %u MHz, tREFI 4608 clk, dram prefetch on (MCR %08x), "
-		       "spi unchanged\n", FAST_MEM_MHZ, R(MCR_REG));
+		       "spi %s\n", FAST_MEM_MHZ, R(MCR_REG), spi_is_fast() ? "122.5 MHz" : "25.5 MHz");
 	return ret;
 }
 
@@ -1108,7 +1193,7 @@ static int do_clocks(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv
 
 U_BOOT_CMD(clocks, 24, 0, do_clocks, "show CPU/LX/SPI/MEM clocks and DDR3 timings; set CPU/MEM PLL",
 	   "\n  rates decoded from the PLL registers; docs/CLOCKS.md\n"
-	   "clocks fast  - CPU 1000 MHz, DDR 650 MHz, tREFI 7.1 us, DRAM controller prefetch (SPI left alone)\n"
+	   "clocks fast  - CPU 1000 MHz, DDR 650 MHz, tREFI 7.1 us, DRAM controller prefetch, SPI 122.5 MHz\n"
 	   "clocks membench - ns per access, on-chip SRAM vs DRAM (#103)\n"
 	   "clocks set sram 250|500 force - SRAM clock (PLL_SRAM_CTRL) via a CPU PLL re-lock at the live rate\n"
 	   "clocks set cpu <e208> <e210> [relock 0|1] force\n"

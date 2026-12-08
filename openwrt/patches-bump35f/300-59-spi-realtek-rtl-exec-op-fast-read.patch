@@ -9,8 +9,30 @@ Subject: [PATCH] spi: realtek-rtl: spi-mem exec_op with Fast Read upgrade; SFCR2
 - Also applies to the PIO self-check and dirmap=0.
 - sfcr2 parameter: window read mode override (quad I/O), kept only if the dirmap self-check passes.
 - sfrdr parameter: SFRDR read sample delay for all four IOs (default untouched).
+- Binding: `realtek,no-fast-read` documented in realtek,rtl-spi.yaml (flash@ child).
 - Applies after 300-07 and 300-50.
 ---
+diff --git a/Documentation/devicetree/bindings/spi/realtek,rtl-spi.yaml b/Documentation/devicetree/bindings/spi/realtek,rtl-spi.yaml
+--- a/Documentation/devicetree/bindings/spi/realtek,rtl-spi.yaml
++++ b/Documentation/devicetree/bindings/spi/realtek,rtl-spi.yaml
+@@ -34,6 +34,17 @@
+       - const: regs
+       - const: dirmap
+ 
++patternProperties:
++  "^flash@[0-9a-f]+$":
++    type: object
++    properties:
++      realtek,no-fast-read:
++        type: boolean
++        description:
++          Keep spi-nor reads as plain Read (03h/13h, no dummy clocks, rated
++          50 MHz). Default: the driver sends them as Fast Read (0Bh/0Ch with 8
++          dummy clocks, rated 133 MHz), which is needed above 25.5 MHz.
++
+ required:
+   - compatible
+   - reg
 diff --git a/drivers/spi/spi-realtek-rtl.c b/drivers/spi/spi-realtek-rtl.c
 --- a/drivers/spi/spi-realtek-rtl.c
 +++ b/drivers/spi/spi-realtek-rtl.c

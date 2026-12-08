@@ -5,7 +5,7 @@ How to run and verify clock changes. Facts (registers, formulas, measured result
 ## Defaults
 
 - `clocks fast` (our U-Boot) = CPU 1000 MHz (`PLL_CPU_CTRL0` e208 `0x3a8`, /3) + DDR 650 (`nosr`) + tREFI 4608 clk (7.09 µs) + DRAM controller prefetch (MCR bits 23/22, #52); SPI unchanged. Runs on every power-up (chain, #47) and in `./dev.py ramload uboot-mainline`.
-- `ramload` also sets SPI 122.5 MHz (SFCR /2, NOR code 3) in U-Boot-only sessions; before Linux only for the #50 ladder (13h PIO path corrupts; 300-59 passes 122.5 MHz in a RAM boot), see [SPI-LINUX.md](SPI-LINUX.md). Ladder: `./dev.py spi-linux [D:CODE ...]` (first = baseline). `--stock-clocks` keeps 800 MHz / 25.5 MHz.
+- SPI 122.5 MHz is part of `turbo` / `clocks fast` / `bootsel fast` (`spi=122`, default; `spi=25` = stock); Linux images carry 300-59 (Fast Read), see [SPI-LINUX.md](SPI-LINUX.md). `ramload` sets it by hand for the ladder. Ladder: `./dev.py spi-linux [D:CODE ...]` (first = baseline). `--stock-clocks` keeps 800 MHz / 25.5 MHz.
 - LX stays 175 MHz (204 MHz works in U-Boot, no measured gain; garbles the Linux console because the kernel DTB/UART rate stays 175). DDR stays 650 MHz (675+ unstable, #48).
 - Stock U-Boot alone (`./dev.py stock`, `--stock-clocks`) runs stock clocks; every unattended power-up runs `clocks fast` through the chain (#47).
 
@@ -62,7 +62,7 @@ Leads and sources: [SPI-NOR.md](SPI-NOR.md#settings-to-try-highest-first).
 - Quick test per point: U-Boot first (no Linux): whole-chip `crc32` of the window and `sf read` of the same range (PIO 13h, or 0Ch with `m25p,fast-read`); then Linux `./dev.py spi-linux` md5 plus a small-read test (JFFS2 mount or random 16-64 B reads).
 - Configuration order:
   1. Discriminator: `sf read` (13h) vs window CRC at 102.1 and 122.5. `sf read` fails + window passes = opcode cause.
-  2. `m25p,fast-read` in the DTs (0Ch).
+  2. `m25p,fast-read` in the DTs (0Ch); Linux gets it from 300-59 without a DT change.
   3. SR3 DRV = 100 % (volatile).
   4. SFRDR `b8001218` coarse 0, 4, 8, 16, 31 (io0-3 together), then fill around the edge.
   5. Linux reads via dirmap quad I/O (ECh class).

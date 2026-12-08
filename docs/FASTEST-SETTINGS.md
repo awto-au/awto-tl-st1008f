@@ -13,7 +13,7 @@ Owner decision 2026-11-07 (CPU 1325 by owner choice 2026-11-08): go with what wo
 | DDR | 600 | 662 | 675 / 700 pass only with `ddr-retrain --write` and give no gain beyond noise |
 | LX | 175 | ~304 | follows the SW VCO; 204 panics on the 7.3 image (#149); codes above 306 need a clocks.c change |
 | SRAM | 250 | 500 | already the maximum; no measurable effect on the NAT rate |
-| SPI (Linux) | 25.5 MHz | 23.4 (follows core 608) | fast SPI corrupts reads under Linux (#50) |
+| SPI (Linux) | 25.5 MHz | 114.1 (core 608, NOR code 6) | [SPI-LINUX.md](SPI-LINUX.md) |
 
 - Result: [FINDINGS.md](FINDINGS.md).
 

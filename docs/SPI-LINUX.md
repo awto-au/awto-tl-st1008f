@@ -1,6 +1,6 @@
 # SPI-NOR under Linux above 25.5 MHz (#50, #61)
 
-Status: cause confirmed on the bench (2026-12-08, RAM-booted rc6e on sw2): 13h at 102.1 / 122.5 MHz corrupts small reads; 0Ch + 8 dummy clocks (300-59) and the mmio window read clean at 122.5 MHz. Fix parked, not in the shipped series. No rule forbids fast SPI under Linux; the failure is a bug to fix. Controller / flash facts: [SPI-NOR.md](SPI-NOR.md). Measured ladders: [CLOCKS.md](CLOCKS.md#spi-nor-read-path).
+Status: cause confirmed on the bench (2026-12-08, RAM-booted rc6e on sw2): 13h at 102.1 / 122.5 MHz corrupts small reads; 0Ch + 8 dummy clocks (300-59) and the mmio window read clean at 122.5 MHz. Fix = 300-59 in the series (owner go 2026-12-08); U-Boot sets 122.5 MHz in the fast profile. Controller / flash facts: [SPI-NOR.md](SPI-NOR.md). Measured ladders: [CLOCKS.md](CLOCKS.md#spi-nor-read-path).
 
 ## Facts
 
@@ -33,10 +33,10 @@ Status: cause confirmed on the bench (2026-12-08, RAM-booted rc6e on sw2): 13h a
 |---|---|---|
 | `openwrt/patches/300-07` | spi-mem dirmap through the window (stock SFCR2, BBh) | in series; active on 7.4 (2026-10-12), self-check falls back to PIO on failure |
 | `openwrt/patches/300-50` | no unaligned u32 on transfer buffers | in series |
-| `openwrt/patches-parked/300-59` | spi-mem `exec_op`: 03h/13h -> 0Bh/0Ch + 8 dummy clocks (param `fastread`, default 1); `sfcr2` param (window read mode, e.g. quad I/O, kept only if the self-check passes); `sfrdr` param (sample delay) | compiled (`scripts/spi_objcheck.py`, 7.4 flags, 0 warnings); RAM-booted in rc6e (2026-12-08), ladder passes to 122.5 MHz; not in the flash series |
+| `openwrt/patches-bump35f/300-59` (also `openwrt/patches/`: applies after 300-07 + 50, not built there) | spi-mem `exec_op`: 03h/13h -> 0Bh/0Ch + 8 dummy clocks (param `fastread`, default 1); `sfcr2` param (window read mode, e.g. quad I/O, kept only if the self-check passes); `sfrdr` param (sample delay) | in series; `scripts/spi_objcheck.py` 7.4 flags 0 warnings; RAM ladder passes 122.5 MHz (rc6e); flash image rc6f |
 
 - `fastread`, `dirmap` are runtime parameters (`/sys/module/spi_realtek_rtl/parameters/`); `sfcr2`, `sfrdr` are read-only at runtime (set on the kernel command line `spi_realtek_rtl.sfcr2=0x...`).
-- Ladder passed (122.5 MHz, `pio0c` and `win`). Promotion into `openwrt/patches/`, the flash image and the U-Boot `clocks fast` SPI setting go together, on the owner's go.
+- DT opt-out `realtek,no-fast-read` is documented in `realtek,rtl-spi.yaml` (hunk inside 300-59, `flash@` child).
 - Default on for every flash (owner 2026-12-07); opt-out `realtek,no-fast-read;` in the flash node or `fastread=0`. `m25p,fast-read;` gives the same 0Ch.
 
 ## Ladder result (2026-12-08)
@@ -55,7 +55,25 @@ Conditions: sw2, RAM-booted `openwrt-ours-rc6e` (rc6d + 300-59) via `./dev.py sp
 - Cause 1 confirmed: only the 13h path fails, and small reads fail first (13 B at 87.5 MHz, bulk md5 only at 122.5). `pio0c` = same PIO engine and handshake with 0Ch, so cause 2 is ruled out; sample delay / drive (causes 3, 4) not needed at 122.5.
 - Read throughput, md5 of 29 MiB: pio13 18.6 s at 25.5 -> 11.1 s at 122.5 (PIO-bound); pio0c 6.9 s; win 3.1 s.
 - Not covered: JFFS2 mount at speed (the overlay lives inside firmware_b, a RAM boot has no split partition to mount). Identical md5 of the overlay area stands in; the real mount test is one flash-slot boot after the owner's go.
-- Not set anywhere yet: `clocks fast` (U-Boot) leaves SPI alone and Linux flash images carry no 300-59. Setting 122.5 MHz in the chain before the flash series has 300-59 would reintroduce #50 on every flash boot.
+
+## SPI clock per profile
+
+- Set by U-Boot only (`spi_set` in `clocks.c`, last step of `turbo` / `clocks fast` / `bootsel fast`); Linux has no clock provider yet and never writes it. Key `spi=122` (default) / `spi=25` (stock).
+- SPI = NOR / 2(D+1), NOR = sw VCO / 2(code+2) (e220 16:13). Fast: D 0, lowest code with SPI <= 122.5 MHz = ceil(VCO / 490 MHz) - 2.
+
+| VCO | Fast code | NOR | SPI |
+|---|---|---|---|
+| 2450 (swcore 245/306/408) | 3 | 245 | 122.5 |
+| 3650 (swcore 608) | 6 | 228.1 | 114.1 |
+
+- swcore 608 re-codes NOR to 11 (stock: 3650/26/6 = 23.4 MHz); without its own code SFCR D 0 would give 70 MHz and the old guard refused it. `swc_set` drops SPI to stock D around the VCO change (no transient above target) and restores it.
+- Self-check: sample of two 128 KiB window regions at stock, again after the change; any difference -> stock SPI, boot goes on (`clocks: SPI stays at 25.5 MHz`), the profile is not reverted.
+
+## Fallback
+
+- `spi_set` read-back (above) covers a bad window at speed; the U-Boot DT also has `m25p,fast-read` so its PIO `sf read` uses 0Ch.
+- Attempt record >= 2 (2nd unconfirmed trial boot, good-slot fallback after it): `bootsel fast` runs `spi=25`. The stock-SPI boot then confirms or not like any boot; the next boot is fast again.
+- A slot image without 300-59 (rc6d and older) corrupts at 122.5 MHz: both slots must carry 300-59 before the U-Boot with `spi=122` is installed. M2 and `st1008f_turbo=...,spi=25` (stock env) stay at 25.5 MHz.
 
 ## Ladder tool
 

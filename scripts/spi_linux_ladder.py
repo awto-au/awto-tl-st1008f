@@ -82,7 +82,7 @@ def main() -> int:
     ap.add_argument("steps", nargs="*", default=STEPS, help="D:CODE, first = baseline")
     ap.add_argument("--modes", default=",".join(MODES), help="read modes in order (default all)")
     ap.add_argument("--image", default="mainline-kernel", help="--then image; needs the spi_realtek_rtl params "
-                    "(300-07; fastread = 300-59 built in). Default: plain 7.4 initramfs")
+                    "(300-07; fastread = 300-59, in the series). Default: plain 7.4 initramfs")
     ap.add_argument("--gate", default="pio0c,win", help="modes whose mismatch stops the ladder (pio13 = the "
                     "unfixed 13h path, expected to fail first)")
     ap.add_argument("--ramload-arg", action="append", default=[], metavar="ARG",

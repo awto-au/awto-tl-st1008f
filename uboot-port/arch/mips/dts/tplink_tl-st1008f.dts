@@ -87,6 +87,7 @@
 				compatible = "jedec,spi-nor";	/* Winbond EF4019, 32 MiB; also mapped at 0xb4000000 */
 				reg = <0>;
 				spi-max-frequency = <50000000>;	/* ignored by the driver (no divider control) */
+				m25p,fast-read;	/* 0Ch + 8 dummy clocks: 13h corrupts above 25.5 MHz (#50) */
 
 				partitions {
 					compatible = "fixed-partitions";

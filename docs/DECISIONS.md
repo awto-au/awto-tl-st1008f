@@ -70,7 +70,7 @@ Index of owner decisions, newest first. One line each: date (AEDT), decision, li
 - Old `awto-st1008f` notes repo retired to the machine wastebasket; its web references moved to `sources/README.md`.
 - Cages 3 ↔ 7 are not cabled. [CLAUDE.md](../CLAUDE.md).
 - Bridge STP stays on, forward delay 2 s (owner questioned STP delay; loop risk outweighs 16 s). [CLAUDE.md](../CLAUDE.md), #43.
-- Linux SPI stays at stock 25.5 MHz (102.1 MHz broke JFFS2 reads); `clocks fast` leaves SPI unchanged. [CLOCKS.md](CLOCKS.md), #50.
+- SPI 122.5 MHz in the fast profile (U-Boot `spi=122` default, owner 2026-12-08), Linux reads with 300-59 Fast Read; 13h PIO corrupted above 25.5 MHz. [SPI-LINUX.md](SPI-LINUX.md), #50, #61.
 - DDR stays at 650 MHz: 675/700 pass CRC only after a read-tap shift and hang under bench writes; 725 hangs in the change; gain ≤ 2 %. A speed passes only if `bench` completes too. #48.
 - DRAM part = Zentel A3T4GF40BBF-HP (owner photo). DRAM tooling to be reusable on other boards/parts. #57.
 - Add a 24 h soak issue (#54) — **superseded by** 2026-10-12 "no long soaks".

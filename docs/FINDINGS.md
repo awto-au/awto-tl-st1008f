@@ -58,7 +58,7 @@ Controlled table (TCP, 4 connections, LAN to WAN, mean of 3 x 15 s, Mbit/s; B an
 | LX | ~304 MHz | follows the switch-core VCO |
 
 - Not default on the flash chain: stock clocks unless the M3 turbo profile is set (#109, #152).
-- Fast SPI never with Linux reading flash (#50).
+- SPI above 25.5 MHz under Linux needs 300-59 (Fast Read) (#50).
 
 ## Owner decisions (full list: [DECISIONS.md](DECISIONS.md))
 

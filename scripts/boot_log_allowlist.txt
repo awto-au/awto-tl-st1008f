@@ -193,7 +193,7 @@ init: - (preinit|watchdog) -  # OpenWrt preinit stage
 init: Console is alive  # OpenWrt preinit
 Press the \[1\], \[2\], \[3\] or \[4\] key and hit \[enter\] to select the debug level  # OpenWrt preinit prompt
 Press the \[f\] key and hit \[enter\] to enter failsafe mode  # OpenWrt preinit prompt
-procd: - (early|init|ubus|watchdog) -  # procd stages
+procd: - (early|init|ubus|watchdog|shutdown) -  # procd stages
 pinctrl core: initialized pinctrl subsystem  # pinctrl core
 urngd: v1\.0\.2 started\.  # OpenWrt RNG daemon
 kmodloader: (loading|done loading) kernel modules from /etc/modules(-boot)?\.d/\*  # kmodloader
@@ -458,11 +458,11 @@ wdt: 30000 ms over the maximum, clamped  # requested watchdog timeout above what
 Autoboot in 2 s, ESC for the prompt  # our countdown: ESC-only stop, 2 s (owner #46, #105)
 bootsel: M[02]: stock clocks \(turbo profile in M1 and M3\)  # mode switch picks clocks (#46): M2 and an invalid slider always stock
 bootsel: M[12]: stock clocks \(turbo profile only in M3\)  # older U-Boot slot text (#46)
-bootsel: M[13]: turbo cpu \d+ ddr \d+ lx \d+ sram \d+( swcore \d+)? \(0 = keep\)  # M1/M3: built-in default or st1008f_turbo override parsed and applied (#46)
+bootsel: M[13]: turbo cpu \d+ ddr \d+ lx \d+ sram \d+( swcore \d+)?( spi \d+)? \(0 = keep\)  # M1/M3: built-in default or st1008f_turbo override parsed and applied (#46)
 clocks: (5 us, clk_oe = 0x[0-9a-f]+, 200 us|canary \d+ words at [0-9a-f]+, revert to the current set on mismatch|locked after \d+ us \(routine \d+ us\), CPU_SRAM_ASY_TIMING [0-9a-f]{8} \(\d+ MHz\), PLL_SRAM_CTRL [0-9a-f]{8} \(SRAM \d+\)|mem \d+ -> \d+ MHz, refresh off \(DMCR bit 24\); DTR before the clock change|mem set OK|routine \d+ us, status 0x[0-9a-f]+, DMCR polls left \d+, MPMR0 in SR [0-9a-f]{8} exit [0-9a-f]{8})  # turbo change trace of our U-Boot at boot (#46)
 clocks: write 0x[0-9a-f]+.*  # turbo register writes, verbose trace (#46)
 MSPXDC  # stock SPL token on every chained boot (#105)
-clocks: turbo OK = cpu \d+ MHz, mem \d+ MHz, lx \d+ MHz, sram \d+ MHz(, swcore \d+ MHz)?, MCR [0-9a-f]{8}, spi unchanged  # M3 turbo result (#46); `reverted` is not allowlisted
+clocks: turbo OK = cpu \d+ MHz, mem \d+ MHz, lx \d+ MHz, sram \d+ MHz(, swcore \d+ MHz)?, MCR [0-9a-f]{8}, spi (unchanged|\d+ MHz)  # M3 turbo result, SPI 25 stock or 122 fast (#46, #50); `reverted` is not allowlisted
 clocks: swcore now \d+ kHz \(code [0-3], vco \d+\), e220 [0-9a-f]{8} e214 [0-9a-f]{8}  # turbo swcore= change, read back (#148)
 clocks: lx now \d+ kHz, uart clock updated  # manual `turbo lx=` / `clocks set lx` / swcore change; console follows (#159)
 clocks: 0xbb00e220\[12:9\] = \d+ via LXB_CLK_SEL; console follows  # our U-Boot swcore/LX change trace (#159)

@@ -122,7 +122,7 @@ static u32 rec_attempts(void)
 #define REC_CLK_MAGIC	0xc10cfa57
 
 /* Turbo profile (#46): built-in default, overridden by stock env `st1008f_turbo=cpu=1100,ddr=650,lx=175,sram=500,swcore=306`
- * (MHz, any subset; missing = keep/stock); spi accepted at stock 25 only (#50). Autoboot applies it in M1 and M3;
+ * (MHz, any subset; missing = keep/stock); `spi=25|122`, missing = 122 (docs/SPI-LINUX.md, #50, #61). Autoboot applies it in M1 and M3;
  * M2 (escape position) and an invalid slider stay stock. The `turbo` command works in any mode. */
 #define TURBO_VAR	"st1008f_turbo"
 #define TURBO_DEFAULT	"cpu=1350,ddr=662,lx=306,sram=500"	/* max the benches ran (docs/MODE-SWITCH.md) */
@@ -161,8 +161,10 @@ static const char *turbo_parse(char *s, struct otto_turbo *t)
 			t->sedram_set = 1;
 			t->sedram = n;
 		}
-		else if (strcmp(kv, "spi") || n != 25)
-			return "unknown key, or spi not at stock 25 (#50: Linux reads flash)";
+		else if (!strcmp(kv, "spi") && (n == 25 || n == 122))
+			t->spi = n;
+		else
+			return "unknown key, or spi not 25 or 122";
 	}
 	return NULL;
 }
@@ -220,8 +222,16 @@ static int clk_fast(void)
 		rtk_led_fallback("clocks");
 		return 0;
 	}
-	printf("bootsel: M%d: turbo cpu %u ddr %u lx %u sram %u swcore %u (0 = keep)\n", mode, t.cpu, t.ddr, t.lx,
-	       t.sram, t.swcore);
+	/* SPI 122.5 MHz unless the profile says 25; the 2nd unconfirmed trial boot and the good-slot
+	 * fallback after it (attempt record >= MAX_ATTEMPTS) run at stock SPI */
+	if (!t.spi)
+		t.spi = 122;
+	if (rec_attempts() >= MAX_ATTEMPTS && t.spi == 122) {
+		t.spi = 25;
+		puts("bootsel: earlier boot not confirmed: SPI stays at 25.5 MHz\n");
+	}
+	printf("bootsel: M%d: turbo cpu %u ddr %u lx %u sram %u swcore %u spi %u (0 = keep)\n", mode, t.cpu, t.ddr,
+	       t.lx, t.sram, t.swcore, t.spi);
 	/* KSEG1: in DRAM before the change; a reset in turbo_run keeps it -> next boot stock. If the
 	 * reset returns, the wdt armed above expires */
 	__raw_writel(REC_CLK_MAGIC, REC_CLK);
@@ -525,8 +535,8 @@ static int do_turbo(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[
 	if (argc == 2 && !strcmp(argv[1], "show")) {
 		otto_turbo_live(&l);
 		printf("turbo: " TURBO_VAR "=%s\n", st1008f_stock_env(TURBO_VAR, val, sizeof(val)) ?: "(unset = stock)");
-		printf("turbo: live cpu %u mem %u lx %u sram %u swcore %u MHz (stock 800 600 175 250 408)\n", l.cpu,
-		       l.ddr, l.lx, l.sram, l.swcore);
+		printf("turbo: live cpu %u mem %u lx %u sram %u swcore %u spi %u MHz (stock 800 600 175 250 408 25)\n", l.cpu,
+		       l.ddr, l.lx, l.sram, l.swcore, l.spi);
 		return 0;
 	}
 	if (argc == 1) {
@@ -557,4 +567,4 @@ static int do_turbo(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[
 U_BOOT_CMD(turbo, 8, 0, do_turbo, "clock profile now, any mode (#46, docs/DEFAULT-BOOT.md)",
 	   "            - apply the stored " TURBO_VAR " profile\n"
 	   "turbo show       - stored profile + live clocks\n"
-	   "turbo cpu=N [ddr=N] [lx=N] [sram=N] [swcore=N [swcore_xp=1]] - apply ad hoc (MHz; env untouched); FAIL = reverted");
+	   "turbo cpu=N [ddr=N] [lx=N] [sram=N] [swcore=N [swcore_xp=1]] [spi=25|122] - apply ad hoc (MHz; env untouched); FAIL = reverted");

@@ -5,7 +5,7 @@ Design only; no code. Status 2026-12-07. Prior art: #152 comments (nobody docume
 ## Today
 - Clock writes are U-Boot only: `clocks.c` (CPU PLL from SRAM, DDR, SRAM select, `swc_pts[]`, LX/NOR). Profile source: built-in `TURBO_DEFAULT` or stock-env `st1008f_turbo` ([MODE-SWITCH.md](MODE-SWITCH.md)), applied by `bootsel fast` in M1/M3.
 - Linux only reads: `300-05` (CPU from `0xbb00e208/e210`) and `300-23` (LX from `0xbb00e214/e220`) patch the DT fixed-clocks in `board-realtek.c` before drivers probe.
-- NOR rate is not read by Linux; SPI stays at or below stock 25.5 MHz (#50).
+- NOR rate is not read by Linux; SPI is set by U-Boot (122.5 MHz at VCO 2450, per-VCO code otherwise, [SPI-LINUX.md](SPI-LINUX.md)).
 - Formulas and fields: [CLOCKS.md](CLOCKS.md) (VCO/divider, `e220` [8:5] SWCORE, [12:9] LXB, [16:13] NOR).
 
 ## Goals and non-goals

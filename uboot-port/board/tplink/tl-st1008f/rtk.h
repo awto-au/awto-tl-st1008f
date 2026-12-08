@@ -166,6 +166,7 @@ char *st1008f_stock_env(const char *var, char *out, int len);
 /* clocks.c: turbo profile in MHz, 0 = keep (#46, #105); check = NULL when every value is supported */
 struct otto_turbo {
 	u32 cpu, ddr, lx, sram, swcore;	/* MHz, 0 = keep */
+	u32 spi;		/* 25 = stock 25.5 MHz, 122 = 122.5 MHz, 0 = keep */
 	u32 swcore_xp;		/* 1 = experimental swcore values allowed */
 	u32 sedram_set, sedram;	/* sedram=0|1: CMUCR_OC0 SE_DRAM (bit 9) written from SRAM after CPU/DDR (#160) */
 };

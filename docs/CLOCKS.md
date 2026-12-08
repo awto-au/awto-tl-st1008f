@@ -57,7 +57,7 @@ Source tags: **[SRC]** GPL file:line (`dms1250/` = `sources/rtk-dms1250/`, `xgs1
 - **245 / 306 / 408**: VCO 2450; e214 stock; e220 stock + code; LX 306 (recoded near live LX); NOR / SPI 153.1 / 25.5
 
   - 575 and 658: LX moves to 246/247 MHz; forwarding depends on LX (153 kpps vs 159-170 at LX 305).
-  - Refused in U-Boot: LX outside 175/204/245/306 +-1 %; NOR/SPI above stock 25.52 MHz (Linux must not run fast SPI, #50). 612 (code 0) only with `xp`: wedges forwarding.
+  - Refused in U-Boot: LX outside 175/204/245/306 +-1 %; NOR/SPI above stock 25.52 MHz at stock SFCR D (`swc_set` drops SPI to stock D around the VCO change and restores it). 612 (code 0) only with `xp`: wedges forwarding.
   - Table values compiled and host-selftested only; PLL ready wait 1 ms after the relock is unmeasured (#148).
 
 ### SoC `0xb8000000` — [SRC] `dms1250/system/include/soc/socdef/rtl9300_soc_reg.h`
@@ -191,7 +191,7 @@ Source tags: **[SRC]** GPL file:line (`dms1250/` = `sources/rtk-dms1250/`, `xgs1
 | LX | not stated; SPL accepts 133-204 MHz | UART divisor scales | 175 | stock default; 204 is inside the SPL window |
 | DDR3 clock | [DS] 8.3 "up to 800MHz (DDR3-1600)"; [DS] Table 25 fCK typ 600 MHz; SPL PLL table max 600, DTR/PHY to 650 | DRAM Zentel A3T4GF40BBF-HP = DDR3-1866 (933 MHz) | 600 power-on; 650 via `clocks fast`; 675-800 bins implemented (MRS): 675/700 unstable, 725 hangs (#48) | 800 = controller rating and field limit; above 650 needs MR0/MR2 (CL 11 / CWL 8) |
 | DDR3 timings | A3T4GF40BBF-HP: 13-13-13 at 933 MHz; tRCD/tRP 13.91 ns | — | stock bin (DRAM CL 9 CWL 7 tRCD/tRP 15 ns); `clocks fast`: 650 bin + tREFI 4608 clk = 7.09 us | tREFI 7.09 us = normal (≤ 85 °C) rate; DDR3 has no readable temperature |
-| SPI SCK | 133 MHz FAST_READ (W25Q256JV) | U-Boot bit-exact to 122.5 MHz (153.1 corrupts); Linux to 102.1 MHz | 25.5 MHz under Linux; 122.5 MHz in U-Boot without Linux | Linux JFFS2 CRC errors at 102.1 MHz (#50) |
+| SPI SCK | 133 MHz FAST_READ (W25Q256JV) | U-Boot bit-exact to 122.5 MHz (153.1 corrupts); Linux to 102.1 MHz | 122.5 MHz in U-Boot and Linux (`spi=122`; code per VCO, [SPI-LINUX.md](SPI-LINUX.md#spi-clock-per-profile)) | 13h PIO corrupts above 25.5 MHz, fixed by 300-59 (#50) |
 | UART | LX / 16 = 10.94 MBd | host adapter ([UART rates](#uart-rates-32)) | 115200 or `--fast` | host side |
 
 - DRAM part (owner, board photo 2026-10-11): **Zentel A3T4GF40BBF-HP**, 4 Gbit 256M x16, 96-ball FBGA, DDR3-1866 13-13-13, 1.35 V with 1.5 V backward compatibility (#48). OpenWrt commit `39b9b491bb` lists Samsung K4B4G1646E-BYMA: not this board. Matches DCR/DTR2 (4 Gbit x16). Board VDD (1.35 / 1.5 V) not measured.
@@ -269,7 +269,7 @@ Source tags: **[SRC]** GPL file:line (`dms1250/` = `sources/rtk-dms1250/`, `xgs1
 
 - `drivers/spi/spi-realtek-rtl.c` (v7.3 + OpenWrt 037/040, 207 lines): `transfer_one` only, no `spi_controller_mem_ops`, no dirmap. Every 1 or 4 bytes = SFCSR write + RDY poll + SFDR read, single-bit, generic SPI-NOR read (03h/0Bh). Throughput is PIO-bound (< 3.1 MB/s), not clock-bound (#61).
 - Linux ladder (md5 of the 29 MiB `firmware` mtdblock vs a stock-clock reference, #50): 102.1 MHz and below match, 122.5 MHz mismatches; with flash OpenWrt, 102.1 MHz breaks JFFS2 overlay reads (CRC errors, config lost): [history/CLOCKS-experiments-2026-12-07.md](history/CLOCKS-experiments-2026-12-07.md).
-- So Linux runs stock 25.5 MHz; fast SPI only in U-Boot-only sessions (#50, [DECISIONS.md](DECISIONS.md)).
+- Linux runs 122.5 MHz with 300-59 (Fast Read 0Ch, 8 dummy clocks): [SPI-LINUX.md](SPI-LINUX.md), #50.
 - Cause (code reading): Linux reads with 13h (4-byte Read Data, flash-rated 50 MHz, no dummy) because no DT has `m25p,fast-read`; U-Boot's window uses BBh/EBh (133 MHz). Details and settings to try: [SPI-NOR.md](SPI-NOR.md).
 - Dirmap (`openwrt/patches/300-07`): self-check fails on every 7.3 boot (2026-10-11/12), Linux stays on PIO. Ranked causes, fix and diag: [MAINLINE-PORT.md](MAINLINE-PORT.md#self-check-failure-61) (#61).
 - linux-next (SFCSR init fix): dirmap active, cached window (mode 2) is the default, faster than PIO (`./dev.py spi-dirmap-test`): [history/CLOCKS-experiments-2026-12-07.md](history/CLOCKS-experiments-2026-12-07.md).
