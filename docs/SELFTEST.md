@@ -154,3 +154,11 @@
 - `./dev.py selftest --console`: the JSON read back over the console is unreadable (3470 B); the summary and the log are fine.
 - Memory step: 401 MiB per pattern ~5-6 s at the picks, ~8.6 s at stock: the 12 s budget covers 1-2 of the 6 patterns.
 
+
+## sfp limit check on rc6g, sw2 (2026-12-09T07:50-07:54+11:00, #162)
+- Installed `/usr/sbin/st1008f-selftest` md5 = repo copy (scaled `L_SFP` = cages x 0.4 s + 2 s = 5 s for 8 cages).
+- 3 software reboots (`scripts/selftest_reboot_check.py`), `result: sfp` line in `/tmp/st1008f-selftest.log`:
+  - boot 1: PASS (1750 ms): 8 modules
+  - boot 2: PASS (1570 ms): 8 modules
+  - boot 3: PASS (1420 ms): 8 modules
+- `logread` carries only the summary line; the per-step `sfp` result is in the log file.

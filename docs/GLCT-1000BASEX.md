@@ -82,3 +82,8 @@ Conditions: one module, one boot per stack, PHY state EMULATED (not a true power
 - Side event: the following flash-image (SGMII) boot lost the config: `lost SGMII` at 32 s, reg 25 = 0 (module hard reset). One boot.
 - Open: true power-on state untested; whether the fault disappears needs several boots from a true power-on.
 - Side effect found: `rtk network on` in U-Boot left the host NIC on lan8 without carrier (switch showed lan8 10G up); `ip link set lan8 down; up` on sw2 restored it. sw2 restored 17:25 via `uboot-chain-env boot`; matrix equals the start except lan2 now 1000M (was 100M).
+
+## 8. Flap check, sw2-lan2 (MTC106627, partner EAP245), 2026-12-09T07:54+11:00 (#180)
+- `ethtool`: advertised 1000baseT/Full + 1000baseX/Full only; no 10/100 advertised. Partner advertises 10/100/1000.
+- 5 x `ip link set lan2 down/up` (`scripts/copper_flap_check.py`): 1000Mb/s Full every time, link back in 3.5-6.8 s.
+- Scope: sw2-lan2 only; the #180 report is sw1-lan1 (lab unit, not touched).
