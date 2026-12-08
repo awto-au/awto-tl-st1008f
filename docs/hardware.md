@@ -87,6 +87,12 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
 - No reset cap. Spacing per port = the detection time of the trigger (15 s): counters restart at zero after a reset. Each reset logs `link down/up #k since boot` (k = resets of that port; state `/tmp/st1008f-sfpwatch/<port>.nres`).
 - Skipped: admin-down ports; the management path (default-route port, or last carrier-up member of its bridge) while its carrier is up (logged once). ERR temperature does not block a reset.
 - Cannot: tell a dead partner from a failed module; power-cycle a module.
+- Light-but-no-carrier loop on a partner-down port (#208): sw2-lan6 (SR, partner woomera enp0s2 10G, MAC in FDB when up) while the partner cycled (awto-unvr ddr-boot-sweep), captures 2026-12-08 15:11-15:44 +11:00, rc6g:
+  - 56 SerDes 7 reconfigures in 1190 s (baseline), gaps 15.5-16.6 s (median 16.2); 55 of 56 follow `port 3(lan6) entered disabled` by 0.15-0.29 s (= `ip link down/up`); the other is boot. Cadence = 15 s detection + 5 s poll phase. sfpwatch log lines of the capture are lost (logread RAM, reboot 15:52); the timing match is the evidence.
+  - Link-up windows (partner booting, ~7 s each, ~80 s apart) end in `disabled` with no reconfigure (carrier loss); none is a reset.
+  - Harm: dmesg ~8 lines/min per such port; no STP change while carrier 0 (port stays disabled); no counter errors; reset never lands in a link-up window shorter than 15 s. lan4 flaps have no phase to it (#207).
+  - Quiet state 2026-12-08 06:01Z: partner up, lan6 10G forwarding, `lan6.nres` absent (no resets since boot), DDM tx 583 uW / rx 567 uW, 45.7 C.
+  - Options (owner pick, none applied): (a) keep; (b) reset only if the port was carrier-up since boot (no reset for a never-linked port; risk: a module that never links after insert is not recovered); (c) back-off spacing 15 s doubling to 300 s, restart on carrier-up (risk: a hung link recovers up to 5 min late); (d) both b and c.
 - GLC-T `0xffff` / `0x9088` config loss stays with 300-53 (#188). Ops: [MAINLINE-NET-OPS.md](MAINLINE-NET-OPS.md#sfp-watch-st1008f-sfpwatch).
 
 ## Network identity
