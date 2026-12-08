@@ -12,7 +12,7 @@ Facts and results: [NAT.md](NAT.md). Everything runs through `./dev.py nat-bench
 - Load generator (owner 2026-11-17: all NAT testing against selwyn): selwyn's 10G NIC (`boards.BENCH_NIC_MAC`, `enp8s0`, behind sw1 lan5). `natlan`/`natwan` are netns on selwyn, driven with `sudo -n`; `/tmp/<file>` helpers live in `tmp/nat-bench-gen/`. Needs passwordless sudo, `iperf3`, `musl-gcc` (udpblast).
 - `NAT_GENERATOR=truenas` now exits with an error: TrueNAS decommissioned 2026-12-07. Second partner after that: UNVR woomera (not wired in yet).
 - selwyn is a shared host: every result row in `tmp/logs/nat_bench.jsonl` carries `gen_load1` / `gen_ncpu`, and a run warns when load1 > ncpu/4. A busy host makes a rate uncontrolled (#165); check the warning before quoting a number.
-- Uplink: `NAT_SW_PORT=lanN` names sw2's port cabled to sw1 (default `lan1`). Setup fails fast if it has no carrier and lists the ports with link. 2026-11-17: sw2 lan5 <-> sw1 lan4 (LLDP: `lldpcli show neighbors` on sw2), so use `NAT_SW_PORT=lan5`.
+- Uplink: `NAT_SW_PORT=lanN` names sw2's port cabled to sw1 (default `lan1`). Setup fails fast if it has no carrier and lists the ports with link. Which sw2 port faces sw1: awto-terminal `network/st1008f-cabling.md` (or `lldpcli show neighbors` on sw2).
 - UDP tests upload `udpblast` as a static-musl executable for the app's runtime; the benchmark builds it automatically, or run `./dev.py nat-bench build-udpblast` explicitly.
 - `./dev.py` starts the storm guard automatically for hardware commands; do not start `storm_watch.py` by hand.
 

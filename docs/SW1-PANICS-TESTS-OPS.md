@@ -6,7 +6,7 @@ Facts, evidence and candidate list: [SW1-PANICS.md](SW1-PANICS.md). This file = 
 - sw1 = lab unit (`boards.LAB_IP`, .48): no serial, no relay. Every test is ssh-only. Driver refuses any other IP.
 - Panics are read back after the reboot: pstore (`/sys/fs/pstore`, 62 KiB, `scripts/ramlog_read.py --ip IP`) and blackbox `/sys/kernel/debug/st1008f-blackbox/last`. A power cut clears pstore.
 - A hang leaves no record and the SoC watchdog did not recover sw1 on 2026-11-23: needs owner hands (power-cycle).
-- Do not touch sw2 (iperf matrix) before the all-clear. sw1 lan8 is cabled to sw2 lan7: a sw1 reboot (panic or deliberate) drops that link; sequence reboots after the all-clear.
+- Do not touch sw2 (iperf matrix) before the all-clear. sw1 is cabled to sw2 (awto-terminal `network/st1008f-cabling.md`): a sw1 reboot (panic or deliberate) drops that link; sequence reboots after the all-clear.
 - Never push large files to sw1 over ssh without an md5 check (data corruption, SW1-PANICS.md 2026-11-23); the driver md5-checks the memtest push.
 
 ## Needs the all-clear vs not

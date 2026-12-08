@@ -12,7 +12,7 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
 - Saved env: `boardmodel=RTL9303_8XGE`, `bootcmd=boota`, `bootdelay=1`, `baudrate=115200`, `ipaddr=192.168.0.100`, `serverip=192.168.0.145`.
   - `ethaddr` is the Realtek OUI with placeholder NIC bytes (not a unique factory MAC). `printsys` → `Invalid system information`; no unique MAC location found.
 - UART: 115200 8N1, U-Boot and stock Linux alike.
-- SFP modules: no vendor lock found in SDK source, the loader, or the sibling `cli_server`. Which modules are fitted and where they are cabled is not recorded here: live view `rtk sfp` / `ethtool -m`; cabling map `./dev.py cabling-map` (awto-terminal `scripts/cabling_map.py`).
+- SFP modules: no vendor lock found in SDK source, the loader, or the sibling `cli_server`. Which modules are fitted and where they are cabled is not recorded here: live view `rtk sfp` / `ethtool -m`; cabling map (awto-terminal `scripts/network/cabling_map.py`; map of what is cabled where: awto-terminal `network/st1008f-cabling.md`).
 - Partition map: [stock-flash-layout.json](stock-flash-layout.json); `flshow` output: [../artifacts/uboot-flshow.txt](../artifacts/uboot-flshow.txt).
 - Board photos: [photos/README.md](photos/README.md). Component list (every identified part, rails, markings): [BOM.md](BOM.md).
 
