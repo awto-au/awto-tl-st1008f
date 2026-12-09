@@ -1,6 +1,7 @@
 #!/bin/sh
 # st1008f-optics: the one reader of hwmon sensors + SFP identity; snmp-pass and metricsd read its files (#79, docs/MONITORING.md).
 # DIR/snap: "# <uptime s>" then "<hwmon name> <attr> <value>" per line, atomic rename. DIR/ident.lanN: "vendor|pn|sn" (ethtool -m).
+# Slow dirs (PHY hwmon, MDIO over SMBus) are read every SLOWEVERY passes; snapshot is still rewritten every PERIOD.
 # Period: pass 1.05 s (sfp-hwmon, one I2C transfer per attribute, 9 hwmon, 2026-12-09) + sleep 1 = ~2 s; consumers treat > 3x PERIOD as stale.
 DIR=${ST1008F_OPTICS_DIR:-/var/run/st1008f-optics}
 PERIOD=2
@@ -8,14 +9,28 @@ IDPASSES=300	# SFP identity only changes on re-insert: ethtool -m (0.17 s/port) 
 ATTRS="temp1_input in0_input curr1_input power1_input power2_input"
 mkdir -p "$DIR"
 n=0
+SLOWCS=3	# hwmon dir whose input read takes >= 30 ms (sfp_p* 0-10 ms, PHY 60-120 ms, sw2 2026-12-09) (measured on pass 0 and each identity pass) is slow
+SLOWEVERY=5	# slow dirs are re-read every 5th pass (10 s): PHY temp/voltage move over tens of seconds; < the 15 s statsd gauge expiry
+cs() { read -r t _ < /proc/uptime; f=${t#*.}; f=${f#0}; echo $(( ${t%.*} * 100 + ${f:-0} )); }
 while :; do
 	out=
+	meas=$((n % IDPASSES))
 	for h in /sys/class/hwmon/hwmon*; do
 		read -r nm < "$h/name" || continue	# kernel hwmon names: [a-z0-9_]
+		if [ $meas -eq 0 ]; then
+			t0=$(cs); eval "last_$nm="; eval "slow_$nm="
+		elif eval "[ -n \"\$slow_$nm\" ]" && [ $((n % SLOWEVERY)) -ne 0 ]; then
+			eval "out=\"\$out\$last_$nm\""	# slow dir between its reads: last value
+			continue
+		fi
+		o=
 		for a in $ATTRS; do
-			[ -r "$h/$a" ] && read -r x < "$h/$a" && out="$out$nm $a $x
+			[ -r "$h/$a" ] && read -r x < "$h/$a" && o="$o$nm $a $x
 "
 		done
+		[ $meas -eq 0 ] && [ $(( $(cs) - t0 )) -ge $SLOWCS ] && eval "slow_$nm=1"
+		eval "last_$nm=\$o"
+		out="$out$o"
 	done
 	read -r up _ < /proc/uptime
 	printf '# %s\n%s' "${up%.*}" "$out" > "$DIR/snap.new" && mv "$DIR/snap.new" "$DIR/snap"

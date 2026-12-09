@@ -44,11 +44,13 @@
 
 - `st1008f-optics` (procd, always on, `START=98`) is the only reader of hwmon sensors and SFP identity (`ethtool -m`). `st1008f-metricsd` and `st1008f-snmp-pass` read its files; neither touches hwmon or forks `ethtool -m`.
 - Files in `/var/run/st1008f-optics/` (tmpfs, atomic rename): `snap` = `# <uptime s>` then `<hwmon name> <attr> <value>` lines (temp1/in0/curr1/power1/power2); `ident.lanN` = `vendor|pn|sn`, refreshed every 600 s (300 passes).
-- Period 2 s: one pass over the hwmon inputs, plus `sleep 1`.
+- Period 2 s: one pass over the hwmon inputs, plus `sleep 1`; the snapshot is rewritten every pass.
+- Slow dirs: a hwmon dir whose input read takes >= 30 ms (timed with `/proc/uptime`, 10 ms resolution, on pass 0 and every identity pass) is re-read every 5th pass (10 s); other passes reuse its last value (snapshot format unchanged, staleness = header time). 10 s: PHY temperature/voltage move over tens of seconds, and it stays under the 15 s gauge expiry. sw2 timing, 2026-12-09, shell reads: `sfp_p*` and `cpu_thermal` 0-10 ms, `smbussfpp311` 120 ms, `smbussfpp411` 60 ms per input set; the PHY dirs are the only slow ones.
 - `sfp-hwmon` reads one 22-byte A2h block per module per 1 s and serves every attribute from it (`300-65`, rc6l; was one I2C transfer per attribute).
 - Pass wall time (sw2, rc6k vs rc6l, 9 hwmon dirs, `scripts/hwmon_pass_time.py` on the box, 2026-12-09, optics/metrics/snmp pollers running): `*_input` median 0.51 s -> 0.45 s; all attributes median 1.69 s -> 1.49 s. An `sfp_*` dir cold-reads in 20-30 ms either way (fork-bound); the pass is dominated by the copper-module PHY hwmon dirs `smbussfpp311` (~0.30 s per input set) and `smbussfpp411` (~0.07 s), MDIO over SMBus (not changed by 300-65).
 - Stale = snapshot older than 6 s (3 x period) or missing: metricsd withholds sensor gauges, snmp-pass serves the chassis row only; each logs one line per episode (`logread`).
 - Cost (sw2, bench unit, rc6k 1000 MHz, 30 s idle window, `scripts/optics_cpu_bench.py`, 2026-12-09): metricsd 3.07 ticks/s before (1 s period, reads hwmon itself); after metricsd 1.43 + reader 1.87 ticks/s at 2 s. Gain is one reader instead of one per consumer, not CPU.
+- Slow-dir cadence (same bench, 2026-12-09, 30 s idle window): reader 1.67 -> 1.53-1.63 ticks/s (noise-level; run-to-run spread ~0.1). The PHY cost is SMBus wait, not CPU; the gain is ~180 ms less wall time in 4 of 5 passes (reader sleeps sooner, no change to CPU).
 - One full SNMP walk (10 roots, table TTL 5 s, same bench, 2026-12-09): 2.1 s CPU with the Rust helper (snmpd 1.24 s, helpers 0.87 s of which `bridge fdb show` ~0.4 s kernel ASIC dump). Shell-to-Rust comparison: #79. Detail: [SNMP-MIB-COMPARE.md](SNMP-MIB-COMPARE.md#measured-on-sw2-rc6k-2026-12-09-bench-idle-apart-from-lan4-traffic).
 
 - Total ~7.5 % of one VPE; userspace, so it runs on the VPE the NAT softirq leaves idle (#65).
