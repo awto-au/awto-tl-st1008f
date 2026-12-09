@@ -2,8 +2,14 @@
 # slot for the next boot. Called from platform.sh platform_do_upgrade.
 . /lib/st1008f-slot.sh
 
-# stage2 ramdisk = its default tool list + RAMFS_COPY_BIN; the bootstate record also needs head
-RAMFS_COPY_BIN="$RAMFS_COPY_BIN head"
+# stage2 ramdisk = its default tool list + RAMFS_COPY_BIN; the bootstate record needs head, the image trim fwtool
+RAMFS_COPY_BIN="$RAMFS_COPY_BIN head fwtool"
+
+# Image without the fwtool metadata trailer: the trailer (JSON) would land in the new overlay's 3rd block
+# and JFFS2 reports it as bad magic at the first boot. Falls back to the whole image if fwtool fails.
+st1008f_image() {
+	fwtool -q -T -i /dev/null "$ST1008F_IMG" 2>/dev/null || cat "$ST1008F_IMG"
+}
 
 st1008f_ab_upgrade() {
 	local cur next
@@ -11,7 +17,8 @@ st1008f_ab_upgrade() {
 	next=$(st1008f_slot_other "$cur")
 	PART_NAME=firmware_$next
 	v "A/B: running slot $cur, writing slot $next ($PART_NAME)"
-	default_do_upgrade "$1"
+	ST1008F_IMG="$1"
+	default_do_upgrade "$1" st1008f_image
 	st1008f_bootstate_write "$cur" "$next" && v "A/B: next boot tries slot $next, fallback slot $cur" ||
 		v "A/B: bootstate write FAILED: next boot stays on slot $cur"
 }
