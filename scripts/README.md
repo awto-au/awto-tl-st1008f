@@ -142,7 +142,8 @@ End-to-end workflow: [../README.md#workflow](../README.md#workflow).
 - Run: `./dev.py openwrt-hostname [--ip A.B.C.D]`. Log: `tmp/logs/openwrt_hostname.log`.
 
 ### openwrt_syslog.py
-- Purpose: REMOVED (TrueNAS decommissioned 2026-12-07): pointed a running OpenWrt's logd at the TrueNAS syslog receiver (uci, persistent) and verify a test line arrives (#115, docs/SYSLOG.md). Any unit (`NET_MANAGE`).
+- Purpose: point a running OpenWrt's logd at the lizard syslog sink (uci, persistent) and verify a test line arrives in the sink file (#115, docs/SYSLOG.md). Any unit (`NET_MANAGE`). Shared bits + tests: `syslog_sink.py`, `test_syslog_sink.py`.
+- `./dev.py syslog-fetch [--ip A.B.C.D]` (`syslog_fetch.py`): copy the sink's day files to `tmp/syslog/<ip>/` for `syslog_summary.py`.
 - Run: `./dev.py openwrt-syslog [--ip A.B.C.D]`. Log: `tmp/logs/openwrt_syslog.log`.
 
 ### boot_timeline.py

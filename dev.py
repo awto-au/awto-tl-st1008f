@@ -475,10 +475,16 @@ def cmd_openwrt_hostname(extra: list[str]) -> int:
     return _script("openwrt_hostname.py", extra)
 
 
-@command("REMOVED (TrueNAS syslog receiver decommissioned 2026-12-07): was uci log_ip + verify (#115)",
+@command("point a running OpenWrt's logd at the lizard syslog sink (uci, persistent) + verify a test line arrives (#115)",
          args="[--ip A.B.C.D]", kind="hardware")
 def cmd_openwrt_syslog(extra: list[str]) -> int:
     return _script("openwrt_syslog.py", extra)
+
+
+@command("fetch the switches' syslog day files from the lizard sink into tmp/syslog/<ip>/ (#115)",
+         args="[--ip A.B.C.D]", kind="check")
+def cmd_syslog_fetch(extra: list[str]) -> int:
+    return _script("syslog_fetch.py", extra)
 
 
 @command("full-flash backup of a RAM-booted OpenWrt over SSH (every MTD, sha256 both ends) to private/mtd-backup-<ts>/",

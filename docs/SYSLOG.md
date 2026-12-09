@@ -1,19 +1,22 @@
 # Remote syslog (#115)
 
-- **TrueNAS decommissioned 2026-12-07 (replaced by UNVR woomera): receiver gone, no replacement sink chosen. `openwrt-syslog`/`syslog-fetch` exit with an error. Text below is the retired design.**
+- Owner 2026-12-09: switch logs go to lizard so a reboot no longer loses them.
+- Sink host/IP: registry `lizard-eno1` ([ip-registry.toml](../../awto-terminal/network/ip-registry.toml)); ssh alias `lizard` (user `claudia`, passwordless sudo).
 
-Owner 2026-10-13: switch logs go to TrueNAS, so a reboot no longer loses them.
+## Receiver (lizard, set up 2026-12-09)
 
-## Receiver
-
-- TrueNAS (`192.168.25.64`, TrueNAS 27.0.0-RC.1), custom app `syslog`: `balabit/syslog-ng:4.11.0`, UDP 514 + TCP 601.
-- Definition: [truenas/syslog-app.json](../truenas/syslog-app.json) (`app.create` params; config inline as a Compose `configs:` entry).
-  - syslog-ng macros are written `$${...}` there: Compose interpolates `${...}` itself (the first deploy wrote `--.log`).
-- Files: dataset `p3/syslog`, `/mnt/p3/syslog/<sender IP>/<YYYY>-<MM>-<DD>.log`. Sender IP, not hostname: both switches report hostname `OpenWrt`. Dates follow the switch clock (UTC).
-- Rebuild: awto-terminal `scripts/truenas.py call app.create "$(cat truenas/syslog-app.json)"` (then `app.update` for changes). Stray `/mnt/p3/syslog/--.log` from the first deploy is harmless.
+- rsyslog 8.2604, existing house receiver `/etc/rsyslog.d/20-remote-receiver.conf` (UDP + TCP 514, other LAN devices go to `/var/log/remote/<ip>/`). Copy in [lizard/](../lizard/).
+- Our senders (`192.168.25.48`, `.56`) match an `if` in that ruleset and go to a daily file, then `stop`:
+  - `/var/log/awto-syslog/<sender IP>/<YYYY>-<MM>-<DD>.log`, root-only (0640/0750): read with `sudo`.
+  - Sender IP, not hostname. Date = lizard local clock (AEST), not the switch clock.
+- Disk cap: [lizard/awto-syslog.logrotate](../lizard/awto-syslog.logrotate) drops a day file over 50 MB (`size 50M`, `rotate 0`); [lizard/awto-syslog.tmpfiles](../lizard/awto-syslog.tmpfiles) deletes files older than 30 d (`systemd-tmpfiles-clean.timer`). Worst case 2 senders x 30 d x 50 MB.
+- Firewall: none active on lizard (firewalld off, iptables INPUT ACCEPT); nothing to open. If one is enabled, allow 514/udp (+tcp) from `192.168.25.0/24` only.
+- Rebuild (needs sudo on lizard): install `20-remote-receiver.conf` to `/etc/rsyslog.d/`, `awto-syslog.logrotate` to `/etc/logrotate.d/awto-syslog`, `awto-syslog.tmpfiles` to `/etc/tmpfiles.d/awto-syslog.conf`; `systemd-tmpfiles --create`, `rsyslogd -N1`, `systemctl restart rsyslog`.
 
 ## Senders
 
-- `./dev.py openwrt-syslog [--ip A.B.C.D]`: `system.@system[0].log_ip=192.168.25.64`, `log_port=514`, `log_proto=udp`, `uci commit`, `log` restart, test line, PASS when the receiver file grows (TrueNAS API `filesystem.stat`; the API has no file read).
-- Set on sw1 (`.48`) and sw2 (`.56`) 2026-10-14T09:07+11:00. Kept across sysupgrade (config kept); a `sysupgrade -n` install (sw2 `openwrt-install`) needs the flow again.
-- Not covered: U-Boot and the kernel before `logd` starts; those stay on the serial console (sw2) and in `logread` replay of the kernel ring after logd starts.
+- `./dev.py openwrt-syslog [--ip A.B.C.D]`: `system.@system[0].log_ip=<lizard>`, `log_port=514`, `log_proto=udp`, `uci commit system`, `log` restart, test line (re-sent each second until it lands), PASS when the token is in the sink file (read over ssh).
+- `./dev.py syslog-fetch [--ip A.B.C.D]`: copy day files to `tmp/syslog/<ip>/`; `scripts/syslog_summary.py` reads them.
+- Set on sw1 (`.48`) and sw2 (`.56`) 2026-12-09, both PASS. Config survives sysupgrade; a `sysupgrade -n` install needs the flow again.
+- Not covered: U-Boot and the kernel before `logd` starts (serial console on the bench unit).
+- Tests: `python -m unittest scripts/test_syslog_sink.py`.

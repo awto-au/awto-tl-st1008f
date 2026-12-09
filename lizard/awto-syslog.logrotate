@@ -1,0 +1,11 @@
+# per-file size cap: a day file over 50M is dropped (rotate 0); age cap 30 d in /etc/tmpfiles.d/awto-syslog.conf
+/var/log/awto-syslog/*/*.log {
+    size 50M
+    rotate 0
+    missingok
+    notifempty
+    sharedscripts
+    postrotate
+        /usr/bin/systemctl kill -s HUP rsyslog.service >/dev/null 2>&1 || true
+    endscript
+}
