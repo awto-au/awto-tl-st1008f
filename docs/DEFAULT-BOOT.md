@@ -379,3 +379,9 @@ Open items needing an owner decision:
 - sw1 (lab): slot b then slot a (`--pull`; the first slot-a attempt hit `sysupgrade -b` before `/tmp/sysupgrade.conffiles` existed, 1 min after boot, rerun fine); booted a, bootstate good a, selftest by hand over ssh PASS (storm warn), switch-check rc 0. The dst-0/8 drop rule is installed on sw1 lan7 ingress too (no traffic touched).
 - RAM key `openwrt-ours-rc6j` (initramfs md5 94486ec5973efad563ef8910b9206660).
 
+## State 2026-12-09, rc6k on both units (#210)
+
+- Both units carry Linux 7.4-rc6 rc6k (r38814-35f268a4d4, image md5 b72606b99f0de67091323449b5f612c3, rc6j + `300-64` AQR113C copper modes only) in slot a and slot b; chained U-Boot unchanged, nothing in 0x0-0xDFFFF written.
+- sw2 (bench): slot b then slot a (booted a), good a, selftest PASS (32 s), switch-check rc 0, `st1008f-policy list` unchanged. `ethtool lan3`/`lan4` supported and advertised: 1000/2500/5000/10000baseT/Full only; lan4 stays 10000 Mb/s.
+- sw1 (lab): slot b then slot a (`--pull`; no conffiles race this time), good a, selftest by hand over ssh PASS (21 s), switch-check rc 0, `list` unchanged.
+- RAM key `openwrt-ours-rc6k` (initramfs md5 6a2d226a42893c18d4dfd4a676d1f16d).

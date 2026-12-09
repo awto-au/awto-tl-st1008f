@@ -364,3 +364,7 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 - rc6i = rc6h + `300-63` (`openwrt/patches-bump35f/`, copy in `openwrt/patches/`). Image `tmp/openwrt-7.4-bump35f-rc6i-flash-sysupgrade.bin` 11,272,880 B, md5 `2e52d095170a94833477908d36871c70` (723 s, rc6b recipe env, 0 warnings in `rtl838x_eth.c`); ramload key `openwrt-ours-rc6i`.
 - Flashed via `openwrt-sysupgrade-ssh --image` onto idle slot b, config kept; `good b, trial -`; boot selftest PASS (26 s). Results: [NAT-STACK-RESULTS.md](NAT-STACK-RESULTS.md#ipv6-in-the-zc-path-rc6i-2026-12-09-158).
 
+
+### rc6k: AQR113C copper modes only (both units, slots a+b, 2026-12-09, #210)
+- rc6k = rc6j + `300-64` (`openwrt/patches-bump35f/`, copy in `openwrt/patches/`). Image `tmp/openwrt-7.4-bump35f-rc6k-flash-sysupgrade.bin` 11,272,880 B, md5 `b72606b99f0de67091323449b5f612c3` (903 s, rc6d recipe env, 0 warnings); ramload key `openwrt-ours-rc6k`.
+- Flashed via `openwrt-sysupgrade-ssh --image` to both slots on sw2 and sw1; `ethtool` lists only 1000/2500/5000/10000baseT/Full. State: [DEFAULT-BOOT.md](DEFAULT-BOOT.md).
