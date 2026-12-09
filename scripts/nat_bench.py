@@ -45,7 +45,7 @@ JSONL = ROOT / "tmp/logs/nat_bench.jsonl"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # `python -I ... _flood` drops the script dir from sys.path
 from boards import BENCH_IP, bench_nic  # noqa: E402
-LOCAL_10G_NIC = bench_nic()    # selwyn 10G NIC behind sw1 lan5 (boards.BENCH_NIC_MAC)
+LOCAL_10G_NIC = bench_nic()    # selwyn Realtek 10G copper NIC (boards.BENCH_NIC_MAC)
 # Generator = selwyn (owner 2026-11-17). The remote (ssh) paths below are dead code: TrueNAS box removed 2026-12-07.
 if os.environ.get("NAT_GENERATOR", "local") != "local":
     raise SystemExit("NAT_GENERATOR=truenas removed: TrueNAS decommissioned 2026-12-07 (generator = selwyn)")
@@ -57,7 +57,7 @@ GENERATOR_CONTAINER = "ix-nat-bench-nat-bench-1"
 GEN_DIR = Path(__file__).resolve().parent.parent / "tmp/nat-bench-gen"   # local generator's "/tmp/<file>" helpers
 SW_IP = BENCH_IP               # sw2 bench unit (scripts/boards.py)
 FT_EXTRA = os.environ.get("NAT_FT_EXTRA_DEVS", "")  # more flowtable devices, e.g. "lan7, lan5": several lan ports in one flowtable (#205)
-SW_PORT = os.environ.get("NAT_SW_PORT", "lan1")   # sw2 uplink toward sw1/selwyn: the cage that is cabled (2026-11-17: lan2)
+SW_PORT = os.environ.get("NAT_SW_PORT", "lan4")   # sw2 port the Realtek 10G copper NIC is cabled to (owner 2026-12-09); cabling facts: awto-terminal
 FT_DEVS = SW_PORT + (", " + FT_EXTRA if FT_EXTRA else "")
 LAN_VID, WAN_VID = 991, 992    # test-only VIDs, tagged on SW_PORT only
 SW_LAN, SW_WAN = "10.99.1.1", "10.99.2.1"

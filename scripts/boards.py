@@ -22,7 +22,7 @@ LAB_GUARDED = LAB_UNIT not in FREE_UNITS  # lab-unit refusals apply only to a un
 # the last one plugged (awto-unvr's console took ours, 2026-12-05). Host USB port 8.4 = the CH340 on sw2 (2026-12-05).
 BENCH_CONSOLE = "/dev/serial/by-path/pci-0000:00:14.0-usb-0:8.4:1.0-port0"
 
-BENCH_NIC_MAC = "00:02:c9:56:ff:e2"  # selwyn 10G NIC (bench cage 1, .30); its enpNs0 name moves between boots
+BENCH_NIC_MAC = "1c:86:0b:3a:96:ba"  # selwyn Realtek RTL8127 10G copper (r8169); the Mellanox optic (00:02:c9:56:ff:e2) is slow, owner 2026-12-09; enpNs0 name moves between boots
 
 
 def bench_nic(default: str = "enp7s0") -> str:
