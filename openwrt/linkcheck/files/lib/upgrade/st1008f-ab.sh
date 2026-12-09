@@ -6,9 +6,14 @@
 RAMFS_COPY_BIN="$RAMFS_COPY_BIN head fwtool"
 
 # Image without the fwtool metadata trailer: the trailer (JSON) would land in the new overlay's 3rd block
-# and JFFS2 reports it as bad magic at the first boot. Falls back to the whole image if fwtool fails.
+# and JFFS2 reports it as bad magic at the first boot. Also drops the 4-byte deadc0de end marker (#212).
+# Falls back to the whole image if fwtool fails.
 st1008f_image() {
-	fwtool -q -T -i /dev/null "$ST1008F_IMG" 2>/dev/null || cat "$ST1008F_IMG"
+	if fwtool -q -T -i /dev/null "$ST1008F_IMG" >/dev/null 2>&1; then
+		fwtool -q -T -i /dev/null "$ST1008F_IMG" 2>/dev/null | head -c -4
+	else
+		cat "$ST1008F_IMG"
+	fi
 }
 
 st1008f_ab_upgrade() {

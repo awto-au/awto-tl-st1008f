@@ -209,8 +209,9 @@ def main() -> int:
         cur = re.search(r"booted: (\w)", ssh(a.ip, "st1008f-slot")).group(1)
         idle = "b" if cur == "a" else "a"
         flash_guard.check_mtd(f"firmware_{idle}", "openwrt-sysupgrade-ssh overlay pre-erase")
-        # the box writes the image without its fwtool metadata trailer (st1008f-ab.sh), so the overlay starts there
-        trimmed = int(ssh(a.ip, "fwtool -q -T -i /dev/null /tmp/f.bin | wc -c").split()[0]) or len(raw)
+        # the box writes the image without the fwtool trailer and the 4-byte deadc0de marker (st1008f-ab.sh)
+        trimmed = int(ssh(a.ip, "fwtool -q -T -i /dev/null /tmp/f.bin | wc -c").split()[0]) or len(raw) + 4
+        trimmed -= 4
         off = -(-trimmed // BLOCK) * BLOCK
         n = (SLOT_SIZE - off) // BLOCK
         t0 = time.monotonic()

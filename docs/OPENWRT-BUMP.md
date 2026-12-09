@@ -376,3 +376,7 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 - `tmp/openwrt-7.4-bump35f-rc6l-flash-sysupgrade.bin` 11,535,024 B, md5 `c966efdf093c8b889259e3987b4b4fed` (121 s, rc6d recipe env); ramload key `openwrt-ours-rc6l`.
 - First 11,000,000 B of firmware_a and firmware_b on sw1 and sw2 = image prefix (md5 `9981ff802d3c84fb1e9a8b397f2b167e`).
 
+### rc6m: sysupgrade trailer trim + optics slow cadence (both units, slots a+b, 2026-12-09, #79, #212)
+
+- rc6m = rc6l + `3cf80fe` (`st1008f-ab.sh` fwtool trailer trim, fwtool in `RAMFS_COPY_BIN`) + `dd6e197` (`st1008f-optics` re-reads slow hwmon dirs every 5th pass) + `head -c -4` (drops the `deadc0de` end marker, #212). Same snmp helper overlay.
+- `tmp/openwrt-7.4-bump35f-rc6m-flash-sysupgrade.bin` 11,535,024 B, md5 `7ff86ccec61e934a429f7d952163658f` (417 s, rc6d recipe env); ramload key `openwrt-ours-rc6m`. State: [DEFAULT-BOOT.md](DEFAULT-BOOT.md).

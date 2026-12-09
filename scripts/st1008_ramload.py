@@ -83,6 +83,7 @@ IMAGES = {
     "openwrt-ours-rc6i": ("openwrt-7.4-bump35f-rc6i-flash-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6h + 300-63 zc forward carries routed IPv6 TCP/UDP (#158); needs ST1008F_UBOOT_BIN=uboot-mainline.bin
     "openwrt-ours-rc6k": ("openwrt-7.4-bump35f-rc6k-flash-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6j + 300-64 AQR113C copper modes only (#210); needs ST1008F_UBOOT_BIN=uboot-mainline.bin
     "openwrt-ours-rc6l": ("openwrt-7.4-bump35f-rc6l-flash-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6k + 300-65 sfp hwmon A2h block cache (#79); needs ST1008F_UBOOT_BIN=uboot-mainline.bin
+    "openwrt-ours-rc6m": ("openwrt-7.4-bump35f-rc6m-flash-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6l + sysupgrade trailer trim + optics slow cadence (#79, #212); needs ST1008F_UBOOT_BIN=uboot-mainline.bin
     "openwrt-ours-rc6j": ("openwrt-7.4-bump35f-rc6j-flash-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6i + st1008f-policy (ATK drops + dst-0/8 PIE drop, #209); needs ST1008F_UBOOT_BIN=uboot-mainline.bin
     "openwrt-ours-glct": ("openwrt-ours-glct-rc6-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6 series + parked 300-57 (GLC-T 1000BASE-X, #188)
     "openwrt-7.4-sw": ("openwrt-7.4-sw-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # 7.4 without the 300-17 fixes? (#59)
@@ -619,7 +620,7 @@ def main() -> int:
                     help="uboot-mainline: keep stock CPU 800 MHz + SPI 25.5 MHz (default: 1 GHz + SPI 122.5 MHz)")
     ap.add_argument("--spi", metavar="D:CODE",
                     help="with --then: SPI before bootm, SFCR D (0 = /2) and NOR code e220[16:13] (6 = stock)")
-    ap.add_argument("--then", choices=["openwrt", "openwrt-ours", "openwrt-ours-6.18", "openwrt-ours-6.18-debug", "openwrt-ours-l3fix", "openwrt-ours-l3fix2", "openwrt-ours-l3fix3", "openwrt-ours-zcdef", "openwrt-ours-glct", "openwrt-ours-rc6", "openwrt-ours-rc6b", "openwrt-ours-rc6c", "openwrt-ours-rc6e", "openwrt-ours-rc6l", "openwrt-ours-clean", "openwrt-7.4-sw", "openwrt-upstream", "openwrt-upstream-snapshot", "mainline-kernel"],
+    ap.add_argument("--then", choices=["openwrt", "openwrt-ours", "openwrt-ours-6.18", "openwrt-ours-6.18-debug", "openwrt-ours-l3fix", "openwrt-ours-l3fix2", "openwrt-ours-l3fix3", "openwrt-ours-zcdef", "openwrt-ours-glct", "openwrt-ours-rc6", "openwrt-ours-rc6b", "openwrt-ours-rc6c", "openwrt-ours-rc6e", "openwrt-ours-rc6l", "openwrt-ours-rc6m", "openwrt-ours-clean", "openwrt-7.4-sw", "openwrt-upstream", "openwrt-upstream-snapshot", "mainline-kernel"],
                     help="uboot-mainline: also TFTP that image (std magic) to 0x84f00000, bootm it from ours "
                          "(after `clocks fast`)")
     ap.add_argument("--linux-console-baud", type=int,
