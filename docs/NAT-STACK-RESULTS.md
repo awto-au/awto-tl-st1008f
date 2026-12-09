@@ -247,6 +247,33 @@ Not part of the A/B/C comparison and not gated CONTROLLED: one stack (B image `o
 - v4 flowtable-fed zc on the same kind of run: 1803 / 1816 Mbit/s (block above); v6 headers are 20 B larger, other cost equal.
 - Not run: v6 UDP, v6 TCP through the stack with a software flowtable, hop limit 1 frames, VLAN push/pop cases.
 
+## Stack-path runtime bisect on rc6m (#196, 2026-12-10)
+
+- Question: which runtime-settable factor explains normal NAT (zc off) 200 Mbit/s on the flashed image vs 374 Mbit/s on C?
+- Conditions: sw2 flash image rc6m (7.4-rc6, GCC 14.4, no rebuild, no RAM boot), clocks as booted (cpu 1325 / swcore 608), generator = selwyn RTL8127 on sw2 lan4 (`NAT_SW_PORT=lan4`), one NAT interface, `nat_bench mode nat` (masquerade only), iperf3 -P4 fwd, 10 s (omit 2 s), n=3 per point, selwyn load1 1.9-3.5 before every run (gate <= 4, no run flagged uncontrolled). Tool: `./dev.py nat-stack-bisect run` (`scripts/nat_stack_bisect.py`), raw `tmp/logs/nat_stack_bisect.json`.
+- Base: zc 0, rxq `l3_net_route 1` (image default), fw4 with `flow add @ft` (flowtable `flags offload`; with zc 0 it does not speed the stack path), fq_codel/mq on eth0, services running, eth0 IRQ affinity both CPUs (lands on CPU0), `nf_conntrack_acct` 1. Base 200.7 / base again 202.4.
+- Softirq at every point: the NIC CPU 93-95 %, the other VPE 0 %. `irq_cpu1` moves the 95 % to CPU1, rate unchanged.
+
+| Factor | Alone Mbit/s (3 runs) | Delta vs base | Cumulative Mbit/s |
+|---|---|---|---|
+| base | 222 / 186 / 194 (mean 200.7) | - | - |
+| `rxq rr` (documented zc-off rollback) | 145 / 144 / 141 (143.3) | -57 | 145.0 |
+| delete the fw4 `flow add` rule only | 196 / 193 / 214 (201.0) | +0 | - |
+| minimal fw4 (`nft delete table inet fw4`, one forward-accept table) | 241 / 248 / 209 (232.6) | +32 | 175.8 |
+| eth0 qdisc `noqueue` | 244 / 240 / 241 (241.8) | +41 | 205.4 |
+| stop services (optics, metricsd, sfpwatch, linkcheck, uhttpd, collectd, luci_statistics, lldpd, sysntpd, rpcd, cron, sysstat, log forward) | 242 / 199 / 236 (225.5) | +25 | 222.0 |
+| eth0 IRQ on CPU1 | 201 / 199 / 179 (192.9) | -8 | 218.5 |
+| `nf_conntrack_acct` 0 | 200 / 223 / 218 (213.7) | +13 | 228.4 |
+| sysctls of `stack_normalize` (printk, rmem/wmem_default, tcp_ecn, tcp_rmem/wmem, bpf_jit_kallsyms) | 179 / 187 / 209 (191.4) | -9 | 221.2 |
+
+- Cumulative order: rxq rr, fw4_min, qdisc, services, irq1, acct, sysctl. Cumulative best 228 (all factors), 1.9x short of C.
+- Spread per point is 20-40 Mbit/s (min-max), so deltas under about 25 are not distinguishable. Only `noqueue` (+41, 240-244) and `rxq rr` (-57, the stack path is faster on ring 1) stand out; fw4 minimal is +32 with a 209-248 spread.
+- Result: no runtime factor closes the gap; the best stack of all of them gives 228 vs 374 on C.
+- Tooling findings: `/etc/init.d/snmpd stop` takes the natlan-natwan path down (ping fails for 30 s+, reproduced 3 times; snmpd left running; cause not found). A 30 s path wait plus one retry guards a path blip (loop-detector probes, #111).
+- Restored after the run: zc 1, rxq `l3_net_route 1`, fw4 reloaded, qdisc mq, services started, IRQ mask 3, sysctls (kernel.printk 15 4 1 15 etc.) read back; nothing flashed, no reboot.
+- Not runtime-testable: compiler (GCC 14.4 vs 16.2), kernel config (netfilter modules vs built-in: vmalloc-mapped text, FORTIFY/LIST_HARDENED, cgroup scheduling, STACKPROTECTOR_STRONG), OpenWrt-only kernel patches.
+- Proposed rebuild test (not built): one kernel, config bisect in the order of [STACK-PATH-GAP-196.md](STACK-PATH-GAP-196.md): (1) netfilter `NF_CONNTRACK`/`NF_NAT`/`NF_TABLES`/`NF_FLOW_TABLE` built in on the OpenWrt kernel (B with C's built-in netfilter) at the same fw4/services state as the 228 point, (2) then hardening + cgroup options off, (3) then host GCC 16 vs 14.4. Measure with the same tool (`nat-stack-bisect run`, base only).
+
 ## History
 
 - Shared-host run (VOID) and local-generator run: [history/NAT-STACK-RESULTS-shared-host-2026-11.md](history/NAT-STACK-RESULTS-shared-host-2026-11.md).

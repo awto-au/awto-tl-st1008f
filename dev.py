@@ -581,6 +581,13 @@ def cmd_nat_knobs(extra: list[str]) -> int:
     return _script("nat_knobs.py", extra)
 
 
+@command("runtime bisect of the stack-path (zc off) NAT gap on the bench unit: base, one factor at a time, cumulative (#196)",
+         args="run [--n 3] [--secs 10] | list | restore | sysctl-diff",
+         kind="hardware")
+def cmd_nat_stack_bisect(extra: list[str]) -> int:
+    return _script("nat_stack_bisect.py", extra)
+
+
 @command("stress a switch over the network only and record where it fails: 1 Hz telemetry per VPE, ping, stage, post-mortem (#144)",
          args="[--ip A.B.C.D] [--cpu-secs N] [--mem-secs N] [--full] [--inject panic|hang --inject-at S] [--lab-ok]",
          kind="hardware")
