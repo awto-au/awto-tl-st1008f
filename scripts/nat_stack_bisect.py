@@ -31,7 +31,7 @@ WAIT_LOAD_S, POLL_S = 900, 5
 P = "/sys/module/rtl838x_eth/parameters"
 Q = "/sys/kernel/debug/rteth/rxq"
 SERVICES = "st1008f-optics st1008f-metricsd st1008f-sfpwatch st1008f-linkcheck uhttpd collectd luci_statistics lldpd sysntpd rpcd cron sysstat"
-# snmpd is left running: stopping it takes the natlan-natwan path down (reproduced, cause not found)
+# snmpd stays out of SERVICES to keep the #196 measurements comparable; stopping it is path-safe since #214 (nat_bench fw4 include)
 IRQ = "$(awk '/eth0/{print +$1}' /proc/interrupts)"
 # values from stack_normalize.SYSCTLS that differ on the flashed image (sysctl-diff); old values saved to /tmp/bisect-sysctl.old
 SYSCTL = {"kernel.printk": "1 4 1 7", "net.core.bpf_jit_kallsyms": "0", "net.core.rmem_default": "212992",

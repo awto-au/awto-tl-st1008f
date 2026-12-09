@@ -338,6 +338,13 @@ def set_mode(mode: str) -> int:
     ft = mode.endswith("-ft") or hw
     log(f"mode {mode}: masquerade={'on' if nat else 'off'} flowtable={'on' if ft else 'off'}")
     # mainline: fw4 ruleset staged at /etc/fw4-b.nft (mainline/fw4-b.nft, same hook chains as the OpenWrt image) when present
+    # Rules inserted at runtime vanish on any fw4 reload (snmpd stop/start reloads it, #214): also stage them as fw4 includes
+    # (/tmp file + symlink; a broken symlink after reboot is ignored by fw4).
+    inc = ("mkdir -p /usr/share/nftables.d/chain-pre/forward /usr/share/nftables.d/chain-pre/input; "
+           f"echo 'iifname {{ {svi(LAN_VID)}, {svi(WAN_VID)} }} accept comment nattest' > /tmp/nattest-fwd.nft; "
+           f"echo 'iifname {{ {svi(LAN_VID)}, {svi(WAN_VID)} }} meta l4proto icmpv6 accept comment nattest-nd' > /tmp/nattest-in.nft; "
+           "ln -sf /tmp/nattest-fwd.nft /usr/share/nftables.d/chain-pre/forward/05-nattest.nft; "
+           "ln -sf /tmp/nattest-in.nft /usr/share/nftables.d/chain-pre/input/05-nattest.nft; ")
     ins = ("nft list chain inet fw4 forward | grep -q nattest || "
            f"nft insert rule inet fw4 forward iifname '{{ {svi(LAN_VID)}, {svi(WAN_VID)} }}' accept comment nattest; "
            "nft list chain inet fw4 input | grep -q nattest-nd || "
@@ -350,7 +357,7 @@ def set_mode(mode: str) -> int:
                + ins + "; }; true; }")
     else:
         fw4 = ("true" if sw("nft list table inet fw4 >/dev/null 2>&1 && echo y || echo n", check=False).strip() == "n"
-               else ins)
+               else inc + ins)
     sw("nft delete table inet nattest 2>/dev/null; " + fw4)
     if not has_nft() and (nat or ft):
         raise SystemExit("FAIL: mode nat/ft needs nf_tables; this kernel has none")
@@ -401,7 +408,8 @@ def teardown(generator_only: bool = False) -> int:
         is_mainline = mainline()
         if not is_mainline:
             stop_pktgen()
-        sw("nft delete table inet nattest 2>/dev/null; nft delete table netdev rxdrop 2>/dev/null; "
+        sw("rm -f /usr/share/nftables.d/chain-pre/forward/05-nattest.nft /usr/share/nftables.d/chain-pre/input/05-nattest.nft "
+           "/tmp/nattest-fwd.nft /tmp/nattest-in.nft; nft delete table inet nattest 2>/dev/null; nft delete table netdev rxdrop 2>/dev/null; "
            "ip -6 route del 2000::/3 2>/dev/null; "
            f"ip route del default via {H_WAN} 2>/dev/null; ip -6 route del default via {V6[WAN_VID][1]} 2>/dev/null; "
            f"for p in l3_onlink l3_default_v4 l3_default_v6; do echo 0 > {L3_PARAMS}/$p 2>/dev/null; done; "
