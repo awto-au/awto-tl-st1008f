@@ -47,7 +47,7 @@
 - Period 2 s: one pass over 9 hwmon takes 1.05 s (one I2C transfer per attribute, sfp-hwmon has no cache), plus `sleep 1`.
 - Stale = snapshot older than 6 s (3 x period) or missing: metricsd withholds sensor gauges, snmp-pass serves the chassis row only; each logs one line per episode (`logread`).
 - Cost (sw2, bench unit, rc6k 1000 MHz, 30 s idle window, `scripts/optics_cpu_bench.py`, 2026-12-09): metricsd 3.07 ticks/s before (1 s period, reads hwmon itself); after metricsd 1.43 + reader 1.87 ticks/s at 2 s. Gain is one reader instead of one per consumer, not CPU.
-- One full SNMP walk (10 roots, table TTL 5 s): 6.52 s CPU before, 6.15 s after (snmpd + helpers, same conditions); cost is shell forks in the table build (`dbm` awk, FDB), not hwmon.
+- One full SNMP walk (10 roots, table TTL 5 s, same bench, 2026-12-09): 2.1 s CPU with the Rust helper (snmpd 1.24 s, helpers 0.87 s of which `bridge fdb show` ~0.4 s kernel ASIC dump). Shell-to-Rust comparison: #79. Detail: [SNMP-MIB-COMPARE.md](SNMP-MIB-COMPARE.md#measured-on-sw2-rc6k-2026-12-09-bench-idle-apart-from-lan4-traffic).
 
 - Total ~7.5 % of one VPE; userspace, so it runs on the VPE the NAT softirq leaves idle (#65).
 - Never poll faster than 1 s; sw1 gets nothing heavier than ifXTable.

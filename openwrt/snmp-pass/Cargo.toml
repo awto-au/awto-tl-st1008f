@@ -1,0 +1,15 @@
+[package]
+name = "st1008f-snmp-pass"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "snmpd pass_persist helper for the TL-ST1008F: ENTITY, ENTITY-SENSOR, BRIDGE/Q-BRIDGE, RMON etherStats, LAG-MIB"
+
+[dependencies]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

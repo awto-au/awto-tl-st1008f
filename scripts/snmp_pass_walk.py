@@ -18,7 +18,7 @@ from openwrt_snmp import community  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "tmp/logs/snmp_pass_walk.log"
-WALK_S = 5  # worst measured walk 3.81 s (.17 bridge+FDB, 344 rows, 2026-12-09) x1.25; see docs/SNMP-MIB-COMPARE.md
+WALK_S = 2  # worst measured walk 1.16 s (.17 bridge+FDB, 334 rows, 2026-12-09) x1.25; see docs/SNMP-MIB-COMPARE.md
 ROOTS = ["1.3.6.1.2.1.99", "1.3.6.1.2.1.47.1.1.1", "1.3.6.1.2.1.31.1.1.1.6", "1.3.6.1.2.1.31.1.1.1.10",
          "1.3.6.1.2.1.2.2.1.14", "1.3.6.1.2.1.2.2.1.19", "1.3.6.1.2.1.17", "1.3.6.1.2.1.16.1.1",
          "1.2.840.10006.300.43.1", "1.0.8802.1.1.2"]

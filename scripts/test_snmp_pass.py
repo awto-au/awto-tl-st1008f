@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Host test for st1008f-snmp-pass: mock sysfs + fake ethtool/bridge, driven through the pass_persist protocol. No hardware."""
+"""Host test for the Rust st1008f-snmp-pass (openwrt/snmp-pass): mock sysfs + fake ethtool/bridge, driven through the pass_persist protocol. No hardware.
+Builds the native release binary first (cargo, x86); ST1008F_SNMP_PASS_BIN overrides the binary."""
 import os
 import shutil
 import subprocess
@@ -7,9 +8,9 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-HELPER = ROOT / "openwrt/linkcheck/files/usr/libexec/st1008f-snmp-pass"
+CRATE = ROOT / "openwrt/snmp-pass"
+HELPER = Path(os.environ.get("ST1008F_SNMP_PASS_BIN", CRATE / "target/release/st1008f-snmp-pass"))
 LOG = ROOT / "tmp/logs/test_snmp_pass.log"
-SH = shutil.which("busybox") and ["busybox", "sh"] or ["sh"]
 ENT, SENS, FDB = "1.3.6.1.2.1.47.1.1.1", "1.3.6.1.2.1.99", "1.3.6.1.2.1.17"
 
 ETHTOOL_S = {"lan1": "DropEvents: 4294967297\n tx_x: 1\n tx_BroadcastPkts: 5\n", "lan2": "DropEvents: 14\n"}
@@ -121,7 +122,7 @@ class Rig:
     def start(self):
         env = dict(os.environ, ST1008F_SYSFS_ROOT=str(self.root), ST1008F_STATE=str(self.d / "st"), ST1008F_OPTICS_DIR=str(self.optics),
                    PATH=f"{self.bin}:{os.environ['PATH']}")
-        self.p = subprocess.Popen(SH + [str(HELPER), self.base], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.p = subprocess.Popen([str(HELPER), self.base], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   env=env, text=True, bufsize=1)
         return self
 
@@ -174,6 +175,9 @@ def ordered(rows):
 def main():
     LOG.parent.mkdir(parents=True, exist_ok=True)
     LOG.write_text("")
+    if "ST1008F_SNMP_PASS_BIN" not in os.environ:
+        subprocess.run(["cargo", "test", "--release", "--quiet"], cwd=CRATE, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)  # unit tests + native binary
+        subprocess.run(["cargo", "build", "--release", "--quiet"], cwd=CRATE, check=True)
     (ROOT / "tmp").mkdir(exist_ok=True)
 
     r = Rig(SENS).start()

@@ -58,8 +58,10 @@ Static comparison. Nothing here was walked on hardware.
 ## Helper `st1008f-snmp-pass`
 
 - Input: hwmon values and SFP identity come from the `st1008f-optics` snapshot (docs/MONITORING.md#optics-snapshot-79); no hwmon read or `ethtool -m` in the helper. Snapshot older than 6 s => no sensor/SFP rows.
-- File: `openwrt/linkcheck/files/usr/libexec/st1008f-snmp-pass BASE-OID` (POSIX sh + awk). Python is not on the image (no `python3` in `CONFIG_PACKAGE_*` of `build_openwrt.py`), and the slot is 14.5 MiB: shell keeps it at 15 KB. Same style as `st1008f-sfpwatch` / `st1008f-metricsd`.
-- One process per registered OID; each builds only the rows under its BASE, snapshot cached 5 s of uptime (a walk reads one consistent table).
+- Crate: `openwrt/snmp-pass` (Rust, std only, zero dependencies) -> `/usr/libexec/st1008f-snmp-pass BASE-OID`. Cross-build `scripts/build_snmp_pass.py` (mips_24kc musl, same recipe as the Omada agent); binary 659 KB stripped, 216 KB `xz -9e`, slot 14.5 MiB. No python or shell on the request path.
+- One process per registered OID; each builds only the rows under its BASE into one sorted in-memory table, rebuilt at most every TTL (5 s of uptime, `ST1008F_TTL`); get/getnext are a binary search, no fork.
+- Per rebuild, forks only for what has no file source: `bridge fdb show` + `bridge vlan show` (`.17`), `ethtool -S lanN` per port (`.16.1.1`); each bounded by a 3 s limit (fdb dump ~0.4 s on the SoC).
+- Syslog line (once per episode) goes straight to `/dev/log`; test overrides: `ST1008F_SYSFS_ROOT`, `ST1008F_STATE`, `ST1008F_OPTICS_DIR`, `ST1008F_BRIDGE`, `ST1008F_TTL`.
 - Served OIDs (standard, no private root):
 
 | OID | Object | Source |
@@ -83,7 +85,6 @@ Static comparison. Nothing here was walked on hardware.
 - `ethtool -S lanN` keys on this image: `tx_packets`, `tx_bytes`, `rx_packets`, `rx_bytes` (do not match the kernel counters: lan4 rx_bytes 0.75 GB vs 30 GB), `ifOutDiscards`, `dot1dTpPortInDiscards`, `DropEvents`, `tx_{Broadcast,Multicast}Pkts`, `tx_{CRCAlignErrors,Undersize,Oversize}Pkts`, `tx_{Fragments,Jabbers,Collisions}`, `{rx,tx}_PktsFlexibleOctets*`, `rx_MacDiscards`, ... No rx size buckets, no rx broadcast/undersize/oversize/fragment/jabber.
 - RMON etherStats real columns: 3, 4, 5, 7, 8 plus index/source/owner/status. Omitted (no rx source): 6 Broadcast, 9-12, 13 Collisions, 14-19 size buckets. Octets/Pkts/Multicast/CRC verified against `statistics/` (lan4 `rx_bytes` mod 2^32, `rx_packets`, `multicast` equal).
 - Types accepted by this net-snmp `pass_persist` (sw2 2026-12-09): `integer`, `gauge`, `counter`, `timeticks`, `objectid`, `string`, `octet` (shown as Hex-STRING), `counter64` (probe OID, value 30276175085 > 2^32, returned as Counter64).
-- Helper design: table built once per TTL (5 s uptime) as `key<TAB>oid<TAB>type<TAB>value`, sorted with a fixed-width key; `getnext` of the row just served reads the next line of an open fd (no fork); other requests use one awk scan. Original per-row key() lookup cost 0.3 s per request (244-row walk > 20 s, never finished).
 - FDB: `bridge fdb show` lists each learned MAC twice (`master` row and the ASIC `self` copy); `self` rows are skipped, dot1dTpFdb keeps the first VLAN per MAC. Bridge is `switch` (vlan_filtering) on rc6k, `br-lan` on older images (autodetected).
 - LAG: kernel bonding only (`/sys/class/net/bondN/bonding`); MIB indices follow ifIndex. No bond on the image: walk returns nothing (expected); sysfs names and column numbers are unverified (host test only).
 - Kernel STP only: no MSTP, root/BPDU guard (`TPLINK-SPANNING-TREE` private objects stay unserved). RootPort via `port_no` matched on sw2 (root via lan5, port_no 2).
@@ -92,7 +93,8 @@ Static comparison. Nothing here was walked on hardware.
 
 ## snmpd config (ship step)
 
-- File delivery: `build_openwrt.py` copies `openwrt/linkcheck/files` whole into the image (`LINKCHECK`, `copytree`, modes kept): helper `/usr/libexec/st1008f-snmp-pass`, registrar `/usr/sbin/st1008f-snmp-pass-config`, `etc/uci-defaults/93_st1008f_snmp_pass`.
+- File delivery: `build_openwrt.py` copies `openwrt/linkcheck/files` whole into the image (`LINKCHECK`, `copytree`, modes kept): registrar `/usr/sbin/st1008f-snmp-pass-config`, `etc/uci-defaults/93_st1008f_snmp_pass`.
+- `build_openwrt.py` still copies only `openwrt/linkcheck/files`: the binary is not in an image build until the overlay (`tmp/snmp-pass/overlay`) is wired in.
 - Registration is ON: uci-defaults 93 runs `st1008f-snmp-pass-config stage` at first boot (uci commit, no restart). The `/etc/config/snmpd` entries survive sysupgrade.
   - `st1008f-snmp-pass-config on|stage|off|dry-run|status`: one uci `config pass` per root (`miboid`, `prog = helper + root`, `persist 1`) named `st1008f_pass_N`; `on` also restarts snmpd.
   - Live on a unit: `python3 scripts/openwrt_snmp.py --pass-helper on` or run the registrar on the box.
@@ -101,20 +103,12 @@ Static comparison. Nothing here was walked on hardware.
 
 ## Measured on sw2 (rc6k, 2026-12-09, bench idle apart from lan4 traffic)
 
-- Walk script: `scripts/snmp_pass_walk.py` (community from secrets, output `tmp/logs/snmpwalk/<ip>/`). Host test: `scripts/test_snmp_pass.py`.
-- Per-walk cost (wall, CPU of snmpd + helper + forks), one walk of one root:
-
-| Root | Rows | Wall | CPU |
-|---|---|---|---|
-| ENTITY-SENSOR `.99` | 248 | 1.4-1.9 s | ~1.5 s |
-| ENTITY `.47.1.1.1` | 304 | 1.1-1.5 s | ~1.5 s |
-| BRIDGE/Q-BRIDGE `.17` | 320-376 (38 learned MACs) | 2.4-3.6 s | ~1.7-2.8 s |
-| RMON `.16.1.1` | 72 | 0.5-2.2 s | ~0.6-1.6 s |
-| LAG, LLDP | 0 | < 0.1 s | ~0 |
-
-- All four in sequence ~6 s CPU. net-snmp ifXTable poll for comparison: 43 ms ([MONITORING.md](MONITORING.md#cost-on-the-switch-sw2-2026-10-14-openwrt-main-0ad1348-cpu-1000-mhz)). Not for 1 s polling: poll these roots at 60 s or slower (~2.5 % of one CPU per full cycle at 60 s; idle cost 0).
-- Walk limit: worst walk 3.81 s x 1.25 = 4.8 s -> 5 s (`WALK_S`); a walk that ends later is a FAIL naming root and limit. Three parallel walks of `.17` returned identical 342-line output; no helper crash or hang, snmpd log clean.
-- First request after `snmpd restart` times out (5 s) while snmpd starts; the first sensor walk adds six `ethtool -m` reads (cached 600 s).
+- Walk script: `scripts/snmp_pass_walk.py` (community from secrets, output `tmp/logs/snmpwalk/<ip>/`). Host test: `scripts/test_snmp_pass.py` (+ `cargo test` in `openwrt/snmp-pass`).
+- Per-walk wall time of one root: `.99` 0.44 s, `.47.1.1.1` 0.53 s, `.17` 1.16 s (334 rows), `.16.1.1` 0.30 s, LAG/LLDP < 0.05 s.
+- All roots in sequence (`scripts/optics_cpu_bench.py`, snmpd + helpers + their forks): 2.1 s CPU (2 runs 2.10, 2.12). Split of the Rust run: snmpd 1.24 s, helpers 0.87 s (`.17` 0.55 s incl. the fdb dump, `.47` 0.12, `.99` 0.10, `.16` 0.09). net-snmp ifXTable poll for comparison: 43 ms ([MONITORING.md](MONITORING.md#cost-on-the-switch-sw2-2026-10-14-openwrt-main-0ad1348-cpu-1000-mhz)). Poll these roots at 60 s or slower (~3.5 % of one CPU per full cycle at 60 s; idle cost 0).
+- Open: the fdb dump cost is the kernel reading the ASIC table for `self` rows (`brforward`/`master`-only dumps cost ~0 but sysfs `brforward` has no VLAN); a netlink request with NTF_MASTER would drop it (needs the `libc` crate).
+- Walk limit: worst walk 1.16 s x 1.25 = 1.5 s -> 2 s (`WALK_S`); a walk that ends later is a FAIL naming root and limit. Three parallel walks of `.17` returned identical 342-line output; no helper crash or hang, snmpd log clean.
+- First request after `snmpd restart` times out (5 s) while snmpd starts.
 - Value checks: ENTITY-SENSOR vs hwmon (lan3 SFP temp 37750 = 37.75 C, Vcc 3321 mV, TX 500 uW = -301 dBm x100, RX 13 uW = -1886) and ENTITY vendor/PN/SN vs `ethtool -m` equal. dot1dTpFdb/dot1qTpFdb: 38 rows = 38 unique unicast MACs in `bridge fdb show` (ASIC `realtek_otto_fdb`: 29 entries, aging between reads). dot1dStp root id/cost/port, per-port state (lan7 blocking, lan1/lan3 disabled) equal `bridge link` / sysfs. Q-BRIDGE: VLAN 1, egress/untagged `FF`, PVID 1 on all 8 ports equal `bridge vlan show`.
 - Finding: hwmon `curr1_input` (SFP bias) reads 6 on lan3/lan4 while `ethtool -m` shows 71.5 mA: the helper serves the hwmon value (driver scaling issue, not the helper).
 
