@@ -15,7 +15,7 @@
 
 - **View:** `http://<lizard>:3000/d/st1008f` (IP from the registry; LAN only, `IPAddressAllow=192.168.25.0/24`).
 - Ports, traffic: SNMP v2c every 1 s, ifXTable columns only (ifName, ifHC{In,Out}Octets, ifHC{In,Out}UcastPkts, ifHighSpeed); exporter timeout 800 ms, no retries. Same walk for sw1 and sw2.
-- Sensors: `st1008f-metricsd` pushes statsd gauges over TCP every 1 s: SoC (`cpu_thermal`), per SFP `temp_mC`/`vcc_mV`/`bias_mA`/`tx_uW`/`rx_uW`, copper PHY temperature (`smbussfpp*`), `load1`. Mapped to `st1008f_hwmon_*{node,sensor}` and `st1008f_load1{node}` ([mapping](../lizard/st1008f-statsd-mapping.yml)); gauges expire 15 s after the last push.
+- Sensors: `st1008f-metricsd` pushes statsd gauges over TCP every 2 s (from the optics snapshot, below): SoC (`cpu_thermal`), per SFP `temp_mC`/`vcc_mV`/`bias_mA`/`tx_uW`/`rx_uW`, copper PHY temperature (`smbussfpp*`), `load1`. Mapped to `st1008f_hwmon_*{node,sensor}` and `st1008f_load1{node}` ([mapping](../lizard/st1008f-statsd-mapping.yml)); gauges expire 15 s after the last push.
 - Community: `omada.snmp_community` in `~/.config/awto/secrets.yaml`; rendered into `/etc/awto-st1008f/snmp.yml` (root, mode 600, read by the exporter via `LoadCredential`). Never in the repo.
 - Logs: remote syslog to lizard ([SYSLOG.md](SYSLOG.md)).
 
@@ -26,7 +26,7 @@
 
 ## Flows
 
-- `./dev.py openwrt-metrics [--ip A.B.C.D] [--conf-only]`: install/refresh `st1008f-metricsd`, write `/etc/st1008f-metrics.conf` (HOST = lizard IP read from the registry, PORT 8125), enable, start. `--conf-only` = lab unit: no file copies, no reboot. Shipped in every image, off until the conf exists.
+- `./dev.py openwrt-metrics [--ip A.B.C.D] [--conf-only]`: install/refresh `st1008f-metricsd` and `st1008f-optics`, write `/etc/st1008f-metrics.conf` (HOST = lizard IP read from the registry, PORT 8125), enable, start. `--conf-only` = lab unit: no file copies, no reboot. Shipped in every image, off until the conf exists.
 - Collector side (`scripts/lizard_metrics.py install|status|verify`): pushes [lizard/](../lizard/) configs, community, `statsd_exporter` binary (sha256-pinned), target file from `boards.HOSTNAMES`, adds `scrape_config_files` to `/etc/prometheus/prometheus.yml`, reloads Prometheus. Re-run after changing anything in `lizard/`. Log `tmp/logs/lizard_metrics.log`.
 - Tests: `python -m unittest scripts/test_lizard_metrics.py`.
 - `awto-terminal` `lizard_monitor.py install` re-renders `/etc/prometheus/prometheus.yml`: re-run `lizard_metrics.py install` afterwards (restores the include line).
@@ -36,9 +36,18 @@
 | Collector | CPU per 1 s period |
 |---|---|
 | `snmpd` serving one ifXTable bulk walk (216 OIDs) | 43 ms |
-| `st1008f-metricsd` (6 hwmon on sw2, nc + sleep forks) | 32 ms |
+| `st1008f-metricsd` (6 hwmon on sw2, nc + sleep forks; before the optics snapshot) | 32 ms |
 | `prometheus-node-exporter-lua`, all collectors (rejected) | 473 ms per scrape |
 | same, hwmon + thermal only (rejected) | 292 ms per scrape |
+
+## Optics snapshot (#79)
+
+- `st1008f-optics` (procd, always on, `START=98`) is the only reader of hwmon sensors and SFP identity (`ethtool -m`). `st1008f-metricsd` and `st1008f-snmp-pass` read its files; neither touches hwmon or forks `ethtool -m`.
+- Files in `/var/run/st1008f-optics/` (tmpfs, atomic rename): `snap` = `# <uptime s>` then `<hwmon name> <attr> <value>` lines (temp1/in0/curr1/power1/power2); `ident.lanN` = `vendor|pn|sn`, refreshed every 600 s (300 passes).
+- Period 2 s: one pass over 9 hwmon takes 1.05 s (one I2C transfer per attribute, sfp-hwmon has no cache), plus `sleep 1`.
+- Stale = snapshot older than 6 s (3 x period) or missing: metricsd withholds sensor gauges, snmp-pass serves the chassis row only; each logs one line per episode (`logread`).
+- Cost (sw2, bench unit, rc6k 1000 MHz, 30 s idle window, `scripts/optics_cpu_bench.py`, 2026-12-09): metricsd 3.07 ticks/s before (1 s period, reads hwmon itself); after metricsd 1.43 + reader 1.87 ticks/s at 2 s. Gain is one reader instead of one per consumer, not CPU.
+- One full SNMP walk (10 roots, table TTL 5 s): 6.52 s CPU before, 6.15 s after (snmpd + helpers, same conditions); cost is shell forks in the table build (`dbm` awk, FDB), not hwmon.
 
 - Total ~7.5 % of one VPE; userspace, so it runs on the VPE the NAT softirq leaves idle (#65).
 - Never poll faster than 1 s; sw1 gets nothing heavier than ifXTable.

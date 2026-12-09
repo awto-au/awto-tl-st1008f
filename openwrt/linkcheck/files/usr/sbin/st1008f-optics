@@ -1,0 +1,34 @@
+#!/bin/sh
+# st1008f-optics: the one reader of hwmon sensors + SFP identity; snmp-pass and metricsd read its files (#79, docs/MONITORING.md).
+# DIR/snap: "# <uptime s>" then "<hwmon name> <attr> <value>" per line, atomic rename. DIR/ident.lanN: "vendor|pn|sn" (ethtool -m).
+# Period: pass 1.05 s (sfp-hwmon, one I2C transfer per attribute, 9 hwmon, 2026-12-09) + sleep 1 = ~2 s; consumers treat > 3x PERIOD as stale.
+DIR=${ST1008F_OPTICS_DIR:-/var/run/st1008f-optics}
+PERIOD=2
+IDPASSES=300	# SFP identity only changes on re-insert: ethtool -m (0.17 s/port) every 300 passes = 600 s
+ATTRS="temp1_input in0_input curr1_input power1_input power2_input"
+mkdir -p "$DIR"
+n=0
+while :; do
+	out=
+	for h in /sys/class/hwmon/hwmon*; do
+		read -r nm < "$h/name" || continue	# kernel hwmon names: [a-z0-9_]
+		for a in $ATTRS; do
+			[ -r "$h/$a" ] && read -r x < "$h/$a" && out="$out$nm $a $x
+"
+		done
+	done
+	read -r up _ < /proc/uptime
+	printf '# %s\n%s' "${up%.*}" "$out" > "$DIR/snap.new" && mv "$DIR/snap.new" "$DIR/snap"
+	if [ $((n % IDPASSES)) -eq 0 ]; then
+		for h in /sys/class/hwmon/hwmon*; do
+			read -r nm < "$h/name" || continue
+			case $nm in sfp_p[0-9]*) ;; *) continue;; esac
+			ethtool -m "lan${nm#sfp_p}" 2>/dev/null | awk -F' *: *' '
+				/^[ \t]*Vendor name/{v=$2} /^[ \t]*Vendor PN/{p=$2} /^[ \t]*Vendor SN/{s=$2}
+				END{printf "%s|%s|%s\n", v, p, s}' > "$DIR/ident.lan${nm#sfp_p}.new" &&
+				mv "$DIR/ident.lan${nm#sfp_p}.new" "$DIR/ident.lan${nm#sfp_p}"
+		done
+	fi
+	n=$((n + 1))
+	sleep "$PERIOD"
+done

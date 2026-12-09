@@ -1,0 +1,4 @@
+#!/bin/sh
+# First boot: enable the optics reader (#79).
+/etc/init.d/st1008f-optics enable
+exit 0

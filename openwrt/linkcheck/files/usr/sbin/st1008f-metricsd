@@ -1,23 +1,32 @@
 #!/bin/sh
-# st1008f-metricsd: 1 s sensor gauges to a statsd server over TCP (statsd_exporter on lizard; docs/MONITORING.md).
-# Every hwmon: SoC zone (cpu_thermal) + per-SFP DDM (temp, Vcc, bias, TX/RX power). Values read with
-# the `read` builtin; the only forks per period are `nc` and `sleep`. Config: /etc/st1008f-metrics.conf.
-HOST= PORT=8125 PERIOD=1
+# st1008f-metricsd: statsd gauges over TCP (statsd_exporter on lizard; docs/MONITORING.md).
+# Sensors come from the st1008f-optics snapshot (no hwmon reads here); older than 3x its period => none sent + one log line.
+# The only forks per period are `nc` and `sleep`. Config: /etc/st1008f-metrics.conf.
+HOST= PORT=8125 PERIOD=2
 [ -f /etc/st1008f-metrics.conf ] && . /etc/st1008f-metrics.conf
+SNAP=${ST1008F_OPTICS_DIR:-/var/run/st1008f-optics}/snap
+STALE=6		# 3 x st1008f-optics PERIOD (2 s)
 read -r NODE < /proc/sys/kernel/hostname
 NODE=$(echo "$NODE" | tr -c 'a-zA-Z0-9_\n' '_')	# once: statsd names allow [a-zA-Z0-9_.]
-v() { [ -r "$1" ] && read -r x < "$1" && out="$out$NODE.$n.$2:$x|g
-"; }
+was=ok
 while :; do
 	out=""
-	for h in /sys/class/hwmon/hwmon*; do
-		read -r n < "$h/name" || continue	# kernel hwmon names: [a-z0-9_] already
-		v "$h/temp1_input" temp_mC
-		v "$h/in0_input" vcc_mV
-		v "$h/curr1_input" bias_mA
-		v "$h/power1_input" tx_uW
-		v "$h/power2_input" rx_uW
-	done
+	read -r now _ < /proc/uptime; now=${now%.*}
+	ts=; [ -r "$SNAP" ] && read -r _ ts < "$SNAP"
+	if [ -n "$ts" ] && [ $((now - ts)) -le $STALE ]; then
+		was=ok
+		while read -r nm at x; do
+			case $at in
+			temp1_input) m=temp_mC;; in0_input) m=vcc_mV;; curr1_input) m=bias_mA;;
+			power1_input) m=tx_uW;; power2_input) m=rx_uW;; *) continue;;
+			esac
+			out="$out$NODE.$nm.$m:$x|g
+"
+		done < "$SNAP"
+	elif [ $was = ok ]; then
+		was=stale
+		logger -t st1008f-metricsd "optics snapshot ${ts:+${now}-$ts s old, }missing or older than ${STALE} s: sensor gauges withheld"
+	fi
 	read -r l1 rest < /proc/loadavg
 	out="$out$NODE.load1:$l1|g
 "

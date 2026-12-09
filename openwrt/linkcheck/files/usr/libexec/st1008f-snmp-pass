@@ -1,14 +1,15 @@
 #!/bin/sh
 # st1008f-snmp-pass BASE-OID: snmpd pass_persist helper (POSIX sh + awk, no python on the image). Docs: docs/SNMP-MIB-COMPARE.md
 # Serves only the rows under BASE: ENTITY-SENSOR (.99), ENTITY (.47.1.1.1), BRIDGE/Q-BRIDGE (.17), RMON etherStats (.16.1.1), LAG-MIB (1.2.840.10006.300.43.1).
-# Table rebuilt at most every TTL s of uptime (a walk sees one snapshot). Test overrides: ST1008F_SYSFS_ROOT, ST1008F_STATE; ethtool/bridge via PATH.
+# Table rebuilt at most every TTL s of uptime (a walk sees one snapshot). Test overrides: ST1008F_SYSFS_ROOT, ST1008F_STATE; ST1008F_OPTICS_DIR; bridge via PATH.
 BASE=${1:-.1.3.6.1.2.1}; BASE=${BASE#.}
 R=${ST1008F_SYSFS_ROOT:-}
 ST=${ST1008F_STATE:-/tmp/st1008f-snmp-pass}
 BR=${ST1008F_BRIDGE:-switch}	# rc6k bridge is `switch` (vlan_filtering); br-lan = older images
 [ -d "$R/sys/class/net/$BR/brif" ] || BR=br-lan
-TTL=${ST1008F_TTL:-5}		# poll-period cache: Omada/NMS walks take <1 s; 5 s keeps ethtool/I2C forks at ~0.2/s
-IDTTL=600			# SFP identity (ethtool -m, slow I2C read): modules do not change identity without a re-insert
+TTL=${ST1008F_TTL:-5}		# poll-period cache: Omada/NMS walks take <1 s; 5 s bounds table rebuilds (shell forks) to 0.2/s
+OD=${ST1008F_OPTICS_DIR:-/var/run/st1008f-optics}	# st1008f-optics snapshot + ident files (sole hwmon / ethtool -m reader)
+STALE=6			# 3 x st1008f-optics PERIOD (2 s)
 mkdir -p "$ST"
 TBL=$ST/tbl.$$; LAST=-1000000
 trap 'rm -f "$TBL" "$TBL.new" "$TBL.r" "$TBL.cur"' EXIT
@@ -37,36 +38,45 @@ sens() {
 # uW -> dBm x100 (entPhySensorPrecision 2); <= 0 uW floors at -40 dBm
 dbm() { awk -v u="$1" 'BEGIN{ if (u+0 <= 0) print -4000; else printf "%d\n", 1000*log(u/1000)/log(10)+(u>=1000?0.5:-0.5) }'; }
 
-ident() {	# ident N -> SFPV SFPP SFPS (cached IDTTL)
-	f=$ST/ident.lan$1
-	if [ -r "$f" ] && [ $((UP - $(cat "$f.t" 2>/dev/null || echo -1000000))) -lt $IDTTL ]; then
-		{ IFS='|' read -r SFPV SFPP SFPS; } < "$f"; return
-	fi
-	ethtool -m "lan$1" 2>/dev/null | awk -F' *: *' '
-		/^[ \t]*Vendor name/{v=$2} /^[ \t]*Vendor PN/{p=$2} /^[ \t]*Vendor SN/{s=$2}
-		END{printf "%s|%s|%s\n", v, p, s}' > "$f"
-	echo "$UP" > "$f.t"
-	{ IFS='|' read -r SFPV SFPP SFPS; } < "$f"
+ident() {	# ident N -> SFPV SFPP SFPS (st1008f-optics writes ident.lanN; empty if absent)
+	SFPV= SFPP= SFPS=
+	[ -r "$OD/ident.lan$1" ] && { IFS='|' read -r SFPV SFPP SFPS; } < "$OD/ident.lan$1"
 }
+
+# Load the st1008f-optics snapshot into G_<hwmon>_<attr> and HWN (names). Older than STALE s of uptime or absent => no sensors, one log line per episode.
+load_optics() {
+	for v in $GV; do unset "$v"; done; GV=; HWN=; ts=; [ -r "$OD/snap" ] && read -r _ ts < "$OD/snap"
+	if [ -z "$ts" ] || [ $((UP - ts)) -gt $STALE ]; then
+		[ -f "$ST/optics.stale" ] || { logger -t st1008f-snmp-pass "optics snapshot ${ts:+$((UP - ts)) s old, }missing or older than $STALE s: no sensor rows"; : > "$ST/optics.stale"; }
+		return
+	fi
+	rm -f "$ST/optics.stale"
+	while read -r nm at x; do
+		case $nm$at$x in '#'*|*[!a-z0-9_-]*) continue;; esac
+		eval "G_${nm}_${at}=$x"; GV="$GV G_${nm}_${at}"
+		case " $HWN " in *" $nm "*) ;; *) HWN="$HWN $nm";; esac
+	done < "$OD/snap"
+}
+g() { eval "V=\${G_$1_$2:-}"; [ -n "$V" ]; }	# g hwmon attr -> V
 
 build_entity() {
 	read -r M < "$R/proc/device-tree/model" 2>/dev/null
 	ent 1 "${M:-ST1008F switch}" 0 3 0 chassis "" "TP-Link" "TL-ST1008F"
-	for h in "$R"/sys/class/hwmon/hwmon*; do
-		rd "$h/name" || continue
-		case $V in
+	load_optics
+	for h in $HWN; do
+		case $h in
 		cpu_thermal)
-			if rd "$h/temp1_input"; then
+			if g "$h" temp1_input; then
 				ent 2 "SoC temperature" 1 8 1 "SoC temp" "" "" ""
 				$WANT_SENS && sens 2 8 8 0 "$V" celsius
 			fi;;
 		sfp_p[0-9]*)
-			n=${V#sfp_p}; p=$((100 + n)); ident "$n"
+			n=${h#sfp_p}; p=$((100 + n)); ident "$n"
 			ent "$p" "${SFPV:+$SFPV }$SFPP" 1 9 "$n" "lan$n SFP" "$SFPS" "$SFPV" "$SFPP"
 			k=$((1000 + n * 10))
 			for s in "1 temp1_input temp" "2 in0_input vcc" "3 curr1_input bias" "4 power1_input tx" "5 power2_input rx"; do
 				set -- $s
-				rd "$h/$2" || continue
+				g "$h" "$2" || continue
 				ent "$((k + $1))" "lan$n SFP $3" "$p" 8 "$1" "lan$n SFP $3" "" "" ""
 				$WANT_SENS || continue
 				case $3 in

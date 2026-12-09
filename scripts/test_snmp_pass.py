@@ -32,7 +32,6 @@ br-lan            1 Egress Untagged
 """
 STP = {"stp_state": 1, "priority": 32768, "root_id": "8000.02000000aabb", "root_path_cost": 100, "root_port": 2,
        "max_age": 2000, "hello_time": 200, "forward_delay": 200}
-ETHTOOL_M = "\tVendor name                               : FS\n\tVendor PN                                 : SFP-10G-T\n\tVendor SN                                 : F123456\n"
 
 
 def num(oid):
@@ -80,15 +79,28 @@ class Rig:
         self.hwmon("sfp_p1", temp1_input=41250, in0_input=3300, curr1_input=6, power1_input=500, power2_input=1000)
         self.hwmon("sfp_p2", temp1_input=30000, power1_input=0, power2_input=100)
         self.hwmon("smbussfpp511", temp1_input=55000)
-        self.tool("ethtool", 'case "$1" in -S) cat "' + str(self.d) + '/s.$2" 2>/dev/null || exit 1;; -m) cat "' + str(self.d) + '/m.$2";; esac')
+        self.tool("ethtool", 'case "$1" in -S) cat "' + str(self.d) + '/s.$2" 2>/dev/null || exit 1;; -m) echo "ethtool -m must not run in snmp-pass" >&2; exit 1;; esac')
         self.tool("bridge", f'case "$1" in fdb) cat "{self.d}/fdb";; vlan) cat "{self.d}/vlan";; esac')
         (self.d / "vlan").write_text(VLAN_OUT)
         for n, t in ETHTOOL_S.items():
             (self.d / f"s.{n}").write_text(t)
-        (self.d / "m.lan1").write_text(ETHTOOL_M)
-        (self.d / "m.lan2").write_text("\tVendor name : Cisco\n\tVendor PN : GLC-T\n\tVendor SN : ABC9\n")
+        self.optics = self.d / "optics"
+        self.optics.mkdir()
+        self.write_snapshot(1000)
+        (self.optics / "ident.lan1").write_text("FS|SFP-10G-T|F123456\n")
+        (self.optics / "ident.lan2").write_text("Cisco|GLC-T|ABC9\n")
         (self.d / "fdb").write_text(FDB_OUT)
         self.p = None
+
+    def write_snapshot(self, ts):
+        """What st1008f-optics writes: '# <uptime s>' + '<hwmon> <attr> <value>' from the mock hwmon dirs."""
+        lines = [f"# {ts}"]
+        for h in sorted((self.root / "sys/class/hwmon").glob("hwmon*")):
+            nm = (h / "name").read_text().strip()
+            for a in ("temp1_input", "in0_input", "curr1_input", "power1_input", "power2_input"):
+                if (h / a).exists():
+                    lines.append(f"{nm} {a} {(h / a).read_text().strip()}")
+        (self.optics / "snap").write_text("\n".join(lines) + "\n")
 
     def w(self, rel, val):
         f = self.root / rel
@@ -107,7 +119,7 @@ class Rig:
         f.chmod(0o755)
 
     def start(self):
-        env = dict(os.environ, ST1008F_SYSFS_ROOT=str(self.root), ST1008F_STATE=str(self.d / "st"),
+        env = dict(os.environ, ST1008F_SYSFS_ROOT=str(self.root), ST1008F_STATE=str(self.d / "st"), ST1008F_OPTICS_DIR=str(self.optics),
                    PATH=f"{self.bin}:{os.environ['PATH']}")
         self.p = subprocess.Popen(SH + [str(HELPER), self.base], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   env=env, text=True, bufsize=1)
@@ -199,7 +211,20 @@ def main():
           and d[f"{e}.12.101"][1] == "FS" and d[f"{e}.13.101"][1] == "SFP-10G-T" and d[f"{e}.2.101"][1] == "FS SFP-10G-T"
           and d[f"{e}.4.101"][1] == "1")
     check("sensor entities contained in module", d[f"{e}.4.1014"][1] == "101" and d[f"{e}.5.1014"][1] == "8" and d[f"{e}.7.1014"][1] == "lan1 SFP tx")
-    check("lan2 SFP from its own ethtool -m", d[f"{e}.11.102"][1] == "ABC9")
+    check("lan2 SFP identity from its ident file (snmp-pass never forks ethtool -m)", d[f"{e}.11.102"][1] == "ABC9")
+    # staleness: snapshot 7 s old (> 3 x 2 s) => no SFP/SoC rows, chassis stays, one log line
+    r.w("proc/uptime", "1007.00 1")
+    d2 = {x[0].lstrip("."): x[1:] for x in r.walk()}
+    check("stale snapshot (7 s): chassis only, no SFP/SoC entities", f"{e}.2.1" in d2 and f"{e}.2.101" not in d2 and f"{e}.2.2" not in d2 and f"{e}.2.1014" not in d2)
+    check("stale episode flagged once", (r.d / "st/optics.stale").exists())
+    r.write_snapshot(1007)
+    r.w("proc/uptime", "1013.00 1")
+    d3 = {x[0].lstrip("."): x[1:] for x in r.walk()}
+    check("fresh snapshot again (6 s old, within 3 x period): sensors back, flag cleared", f"{e}.2.1014" in d3 and not (r.d / "st/optics.stale").exists())
+    (r.optics / "snap").unlink()
+    r.w("proc/uptime", "1030.00 1")
+    d4 = {x[0].lstrip("."): x[1:] for x in r.walk()}
+    check("missing snapshot: chassis only", f"{e}.2.1" in d4 and f"{e}.2.101" not in d4)
     r.stop()
 
     r = Rig(FDB).start()

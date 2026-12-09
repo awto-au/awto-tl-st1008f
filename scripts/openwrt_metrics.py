@@ -50,14 +50,16 @@ def main() -> int:
     ap.add_argument("--conf-only", action="store_true", help="keep the shipped daemon files, write conf + restart daemon only (lab unit)")
     a = ap.parse_args()
     receiver = sink_ip()
-    pushed = [] if a.conf_only else [("usr/sbin/st1008f-metricsd", "755"), ("etc/init.d/st1008f-metricsd", "755")]
+    pushed = [] if a.conf_only else [("usr/sbin/st1008f-metricsd", "755"), ("etc/init.d/st1008f-metricsd", "755"),
+                                  ("usr/sbin/st1008f-optics", "755"), ("etc/init.d/st1008f-optics", "755")]
     for rel, mode in pushed:
         ssh(a.ip, f"cat > /{rel}.new && chmod {mode} /{rel}.new && mv /{rel}.new /{rel}", (FILES / rel).read_bytes())
-    ssh(a.ip, f"printf 'HOST={receiver}\\nPORT={PORT}\\nPERIOD=1\\n' > /etc/st1008f-metrics.conf; "
+    ssh(a.ip, f"printf 'HOST={receiver}\\nPORT={PORT}\\nPERIOD=2\\n' > /etc/st1008f-metrics.conf; "
+              "/etc/init.d/st1008f-optics enable; /etc/init.d/st1008f-optics restart; "
               "/etc/init.d/st1008f-metricsd enable; /etc/init.d/st1008f-metricsd restart")
     out = ssh(a.ip, "pgrep -f st1008f-metricsd >/dev/null && echo RUNNING; ls /sys/class/hwmon | wc -l")
     ok = "RUNNING" in out
-    log(f"{'PASS' if ok else 'FAIL'}: {a.ip} st1008f-metricsd -> {receiver}:{PORT} every 1 s "
+    log(f"{'PASS' if ok else 'FAIL'}: {a.ip} st1008f-metricsd -> {receiver}:{PORT} every 2 s "
         f"({out.split()[-1] if out.split() else '?'} hwmon)")
     return 0 if ok else 1
 

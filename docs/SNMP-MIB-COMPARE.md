@@ -57,6 +57,7 @@ Static comparison. Nothing here was walked on hardware.
 
 ## Helper `st1008f-snmp-pass`
 
+- Input: hwmon values and SFP identity come from the `st1008f-optics` snapshot (docs/MONITORING.md#optics-snapshot-79); no hwmon read or `ethtool -m` in the helper. Snapshot older than 6 s => no sensor/SFP rows.
 - File: `openwrt/linkcheck/files/usr/libexec/st1008f-snmp-pass BASE-OID` (POSIX sh + awk). Python is not on the image (no `python3` in `CONFIG_PACKAGE_*` of `build_openwrt.py`), and the slot is 14.5 MiB: shell keeps it at 15 KB. Same style as `st1008f-sfpwatch` / `st1008f-metricsd`.
 - One process per registered OID; each builds only the rows under its BASE, snapshot cached 5 s of uptime (a walk reads one consistent table).
 - Served OIDs (standard, no private root):
