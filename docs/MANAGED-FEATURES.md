@@ -301,8 +301,10 @@ Agent build order: ~~8043 handshake/signing~~ (not needed, above) → model stri
 
 #### Omada agent on the switch (#79, M0 sandbox only)
 
-- Agent: awto-omada `agent/` (Rust, observe-only). Cross-build `scripts/build_omada_agent.py` (nightly `-Zbuild-std`, OpenWrt mips_24kc musl toolchain): 1,183,700 B stripped, xz ~397 KB; runs under `qemu-mips-static` with the image's musl.
-- Slot budget: firmware_a/b 14,848 KiB (15,204,352 B); rc6k sysupgrade 11,272,880 B -> 3,931,472 B free; 2,747,772 B free after adding the uncompressed binary.
+- Agent: awto-omada `agent/` (Rust, observe-only). Cross-build `scripts/build_omada_agent.py` (nightly `-Zbuild-std`, OpenWrt mips_24kc musl toolchain): 1,249,236 B stripped, xz ~398 KB; `--check` and the full sandbox run work under `qemu-mips-static` with the image's musl.
+- Slot budget: firmware_a/b 14,848 KiB (15,204,352 B); latest image 11,535,024 B -> 3,669,328 B free; 2,420,092 B free after adding the uncompressed binary.
+- Sandbox acceptance (2026-12-10, awto-omada `scripts/omada_agent_sandbox.py`, mips binary under qemu and native): Connected, restart, controller-side channel drop (adopt + managed), SET acked without applying, upgrade request refused, syscall audit (writes only trace/state file; no exec; connects only 29810/udp, 29814/tcp). Detail: awto-omada `agent/README.md` Status, #79.
+- Device Account is learned from `SYSTEM_NEGOTIATION` and kept in the state file (mode 0600); `controller_id`/`managed_*` UCI options are optional overrides.
 - Package: `openwrt/omada-agent/files/` (procd init `st1008f-omada-agent`, UCI `/etc/config/st1008f-omada`, keep.d for `/etc/st1008f-omada.state`). Disabled: no rc.d link, `enabled '0'`, empty `controller`.
 - Overlay (binary + `tl-st1008f.json` capability from awto-omada) is staged to `tmp/omada-agent/overlay/`; `build_openwrt.py` does not include it yet.
 - Unicast only: the agent sends discovery to the configured controller address, never broadcast.

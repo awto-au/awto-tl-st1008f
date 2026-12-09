@@ -13,7 +13,7 @@ config agent 'main'
 	list interface 'lan6'
 	list interface 'lan7'
 	list interface 'lan8'
-	# optional managed-reconnect credentials (site Device Account)
+	# optional override; the agent learns the site Device Account from the controller
 	option controller_id ''
 	option managed_username ''
 	option managed_password ''
