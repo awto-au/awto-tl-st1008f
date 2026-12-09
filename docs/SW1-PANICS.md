@@ -69,6 +69,13 @@ Owner rules 2026-11-23: not a temperature issue; unhandled/spurious interrupts m
   - After lan4 went to a netns (link down ~14:00) the link never returned (2 min in the netns, 1 min back in the main ns); cage 4 PHY cooled to 59.6 °C by 14:03.
 - Verdict: the lab-spot load (copper module, house uplink, fast clocks) does not make sw2 fault, and the 3.3 V rail holds. sw1's fault and heat stay with sw1 so far; sw1 at the bench is the next check.
 
+## L3 offload hairpin rerun 2026-12-09 (sw1, rc6k, slot a, CPU 1325 / core 608; owner-authorised, one run)
+- Path (VLAN 991/992 only, runtime, reverted): selwyn enp6s0 -> sw2 lan4 -> sw2 lan5 -> sw1 lan5 (LLDP both ends: sw2 lan5 = sw1 lan5, sw2 lan7 = sw1 lan8). STP: sw2 lan7 blocking, lan5 forwarding; 991/992 added on sw2 lan4 + lan5 only. `scripts/nat_bench_sw1.py` = nat_bench with sw1 as DUT (SW port lan5).
+- Setup: `setup`, `mode route`, `offload --onlink 1`. v4 offload was suspended by sw1's `ip rule from 192.168.25.50 lookup 57` (lan2 secondary address, link down); rule removed at runtime for the run and re-added after.
+- eth0 IRQ left on CPU0 (default, as in the 2026-11-23 20:04 panic; the pin was ruled out).
+- Run: `run --secs 15 -P 4` forward, once: 9369.5 Mbit/s, 1531 retrans, eth0 68 pps (ASIC path), rows `10.99.x.2/32` `fwd` HIT 1.
+- Result: no panic, no hang, no oops; sw1 up 33 min before and after, blackbox/pstore unchanged (record: `tmp/logs/sw1_hairpin/`). One run only: onset of 9 Gbit/s offloaded traffic survived once; the reverse run, which crashed at 20:04, was not repeated.
+
 ## Off-hardware review 2026-11-24 (sw2 + driver source, sw1 off)
 - RX path (`rteth_hw_receive`, `rteth_create_skb`, page pool: `PP_FLAG_DMA_SYNC_DEV`, `max_len` = PAGE_SIZE, 2 frags of 2048 per page): no stray write found. Ordering is rmb / dma_wmb correct, the new page is allocated before the old one is consumed, ring and descriptor memory is coherent DDR (`sram_rings` = 0 on sw2).
 - Cache model: 34Kc needs no post-DMA flush, so correctness rests on the page-level sync at recycle (whole page, invalidate). No path found where the CPU dirties a posted buffer's lines.
