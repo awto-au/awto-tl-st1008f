@@ -1,0 +1,176 @@
+#!/bin/sh
+# st1008f-policy: bogus-traffic policy classes in the ASIC (#209, docs/BOGUS-TRAFFIC-POLICY.md).
+# Usage: st1008f-policy list | apply | on <class>|all | off <class>|all
+# Config /etc/st1008f-policy.conf: `<class>=on|off`, absent = on. `apply` (boot) re-asserts every class.
+# Registers via devmem (phys 0x1B000000 + reg), PIE rules via tc flower skip_sw.
+# Test hooks: ST1008F_SYSFS_ROOT, ST1008F_POLICY_CONF, ST1008F_POLICY_STATE, ST1008F_DEVMEM, ST1008F_TC, ST1008F_LOGFILE.
+R=${ST1008F_SYSFS_ROOT:-}
+CONF=${ST1008F_POLICY_CONF:-/etc/st1008f-policy.conf}
+ST=${ST1008F_POLICY_STATE:-/tmp/st1008f-policy}
+DEVMEM=${ST1008F_DEVMEM:-devmem}
+TC=${ST1008F_TC:-tc}
+PHYS=0x1B000000
+ATK_PORT_EN=0xA1A8 ATK_CTRL=0xA1AC ATK_ACT=0xA1B0 ATK_STS=0xA1C4
+UC_CTRL=0xAB4C IP_CTRL=0xAB44 DROPCNT=0x1B00B5B8
+ATK_ALL=0x7002
+PREF=209
+ATK_CLASSES="atk-land atk-synfin atk-null atk-xmas"
+CLASSES="$ATK_CLASSES dst-0/8 dst-127/8 src-127/8 bad-ip-header"
+mkdir -p "$ST"
+
+say() {	# say <prio> <msg>
+	if [ -n "$ST1008F_LOGFILE" ]; then echo "$1 $2" >> "$ST1008F_LOGFILE"
+	else logger -t st1008f-policy -p "daemon.$1" "$2"; fi
+}
+die() { echo "st1008f-policy: $*" >&2; exit 2; }
+
+rd() { V=$($DEVMEM $((PHYS + $1)) 32) || return 1; V=$((V)); }	# rd <reg> -> V
+wr() { $DEVMEM $((PHYS + $1)) 32 "$(printf 0x%08x "$2")"; }	# wr <reg> <val>
+wr_if() { rd "$1" || return 1; [ "$V" -eq "$2" ] || wr "$1" "$2"; }
+
+bit()  { case $1 in atk-land) B=0x2 ;; atk-synfin) B=0x4000 ;; atk-null) B=0x1000 ;; atk-xmas) B=0x2000 ;; *) B=0 ;; esac; }
+mech() {
+	case $1 in
+		atk-*) MECH=atk-reg FAM=ipv4/tcp ;;
+		dst-0/8) MECH=pie FAM=ipv4 ;;
+		dst-127/8|src-127/8) MECH=chip-default FAM=ipv4 ;;
+		bad-ip-header) MECH=chip-default FAM=ipv4 ;;
+		*) return 1 ;;
+	esac
+}
+ports() {	# PORTS = "lan1 lan2 ..." (front ports); PMASK = switch-port bit mask
+	PORTS= PMASK=0
+	for d in "$R"/sys/class/net/lan*; do
+		[ -r "$d/phys_port_name" ] || continue
+		read -r pn < "$d/phys_port_name"
+		case $pn in p[0-9]*) PORTS="$PORTS ${d##*/}"; PMASK=$((PMASK | (1 << ${pn#p}))) ;; esac
+	done
+}
+cfg() {	# cfg <class> -> S=on|off
+	S=on
+	[ -r "$CONF" ] || return 0
+	while IFS== read -r k v; do [ "$k" = "$1" ] && S=$v; done < "$CONF"
+}
+cfg_set() {	# cfg_set <class> <on|off>
+	t="$CONF.new"
+	{ [ -r "$CONF" ] && while IFS== read -r k v; do [ "$k" = "$1" ] || [ -z "$k" ] || echo "$k=$v"; done < "$CONF"; echo "$1=$2"; } > "$t" && mv "$t" "$CONF"
+}
+saved() {	# saved <name> <reg>: original value, saved at first touch
+	if [ -r "$ST/orig.$1" ]; then read -r V < "$ST/orig.$1"; else rd "$2" || return 1; echo "$V" > "$ST/orig.$1"; fi
+}
+
+atk_apply() {
+	ports
+	on=0
+	for c in $ATK_CLASSES; do cfg $c; [ "$S" = on ] && { bit $c; on=$((on | B)); }; done
+	saved ctrl $ATK_CTRL && oc=$V && saved act $ATK_ACT && oa=$V && saved port_en $ATK_PORT_EN && op=$V || { say err "atk: register read failed"; return 1; }
+	rd $ATK_CTRL; cur=$V
+	nc=$(( (cur & ~ATK_ALL) | (oc & ATK_ALL & ~on) | on ))
+	rd $ATK_ACT; cur=$V
+	na=$(( (cur & ~ATK_ALL) | (oa & ATK_ALL & ~on) ))
+	np=$op; [ $on -ne 0 ] && np=$((op | PMASK))
+	# order: enable ports last, disable ports first (no half-armed window)
+	if [ $on -ne 0 ]; then wr_if $ATK_ACT $na; wr_if $ATK_CTRL $nc; wr_if $ATK_PORT_EN $np
+	else wr_if $ATK_PORT_EN $np; wr_if $ATK_CTRL $nc; wr_if $ATK_ACT $na; fi
+	say info "atk: checks $(printf 0x%x $on) ports $(printf 0x%x $np) (orig ctrl $(printf 0x%x $oc) act $(printf 0x%x $oa) port_en $(printf 0x%x $op))"
+}
+
+pie_have() { case $($TC filter show dev "$1" ingress pref $PREF 2>/dev/null) in *dst_ip*) return 0 ;; esac; return 1; }
+pie_apply() {
+	ports; rc=0
+	cfg dst-0/8
+	for p in $PORTS; do
+		if [ "$S" = on ]; then
+			pie_have $p && continue
+			case $($TC qdisc show dev $p 2>/dev/null) in *clsact*) ;; *) $TC qdisc add dev $p clsact || { say err "dst-0/8: clsact on $p failed"; rc=1; continue; } ;; esac
+			$TC filter add dev $p ingress protocol ip pref $PREF flower skip_sw dst_ip 0.0.0.0/8 action drop || { say err "dst-0/8: rule on $p failed"; rc=1; }
+		else
+			pie_have $p && $TC filter del dev $p ingress pref $PREF
+		fi
+	done
+	say info "dst-0/8: $S ($PORTS )"
+	return $rc
+}
+
+chip_check() {	# chip_check <class> -> OK=1 when the live field is 0 (drop)
+	OK=1
+	case $1 in
+		dst-127/8) rd $UC_CTRL && [ $(((V >> 3) & 3)) -eq 0 ] || OK=0 ;;
+		src-127/8) rd $UC_CTRL && [ $(((V >> 1) & 3)) -eq 0 ] || OK=0 ;;
+		bad-ip-header) rd $IP_CTRL && [ $(((V >> 2) & 3)) -eq 0 ] || OK=0 ;;
+	esac
+}
+chip_apply() {
+	for c in dst-127/8 src-127/8 bad-ip-header; do
+		chip_check $c
+		[ $OK = 1 ] || say warning "$c: chip default changed, live field is not drop (class not written)"
+	done
+}
+
+apply_class() {
+	case $1 in
+		atk-*) atk_apply ;;
+		dst-0/8) pie_apply ;;
+		*) chip_apply ;;
+	esac
+}
+
+cnt() {	# cnt <n>: cumulative drop reason n since boot (counters are global, clear on read)
+	rd $((DROPCNT - PHYS + 4 * $1)) || { C=?; return; }
+	c=$((V & 0xFFFF)); o=0
+	[ -r "$ST/cnt.$1" ] && read -r o < "$ST/cnt.$1"
+	C=$((o + c)); echo $C > "$ST/cnt.$1"
+}
+
+list() {
+	ports
+	cnt 48; c48=$C; cnt 18; c18=$C; cnt 19; c19=$C
+	rd $ATK_STS; sts=$V
+	printf '%-14s %-10s %-13s %-13s %-5s %s\n' CLASS FAMILY MECHANISM STATE IN_HW HITS
+	for c in $CLASSES; do
+		mech $c; cfg $c; state=$S; inhw=-; hits=-
+		case $MECH in
+			atk-reg)
+				bit $c; rd $ATK_CTRL; ctrl=$V; rd $ATK_PORT_EN; pe=$V
+				inhw=no; [ $((ctrl & B)) -ne 0 ] && [ $pe -ne 0 ] && inhw=yes
+				hits="sts=$(( (sts & B) != 0 )) r48=$c48(shared,global)" ;;
+			pie)
+				npie=0 hw=0 allhw=1
+				for p in $PORTS; do
+					out=$($TC -s filter show dev $p ingress pref $PREF 2>/dev/null)
+					case $out in *dst_ip*) npie=$((npie + 1)) ;; *) allhw=0 ;; esac
+					case $out in *in_hw*) ;; *) allhw=0 ;; esac
+					x=${out#*Sent hardware * bytes }; [ "$x" != "$out" ] && { x=${x%% pkt*}; hw=$((hw + x)); }
+				done
+				inhw=no; [ $npie -gt 0 ] && [ $allhw = 1 ] && inhw=yes
+				hits="hw_pkts=$hw rules=$npie"
+				;;
+			chip-default)
+				chip_check $c; inhw=yes; state=chip-default
+				[ $OK = 1 ] || { inhw=no; state="chip-default(DIFFERS)"; }
+				case $c in bad-ip-header) hits="r18=$c18(global)" ;; *) hits="r19=$c19(global)" ;; esac ;;
+		esac
+		printf '%-14s %-10s %-13s %-13s %-5s %s\n' $c $FAM $MECH "$state" $inhw "$hits"
+	done
+	echo "# hits: drop reasons 18/19/48 are global counters, cleared by reading; shown cumulative since the last boot-time apply, summed over readers of this tool (drop_counters.py clears them too)"
+}
+
+setcls() {	# setcls <on|off> <class>|all
+	want=$2; sel=$1
+	[ -n "$sel" ] || die "usage: $0 on|off <class>|all"
+	if [ "$sel" = all ]; then sel="$ATK_CLASSES dst-0/8"
+	else mech "$sel" || die "unknown class $sel"; [ "$MECH" = chip-default ] && die "$sel is a chip default, not written by this tool"; fi
+	for c in $sel; do cfg_set $c "$want"; done
+	done_atk=0
+	for c in $sel; do
+		case $c in atk-*) [ $done_atk = 1 ] && continue; done_atk=1 ;; esac
+		apply_class $c
+	done
+}
+
+case $1 in
+	list) list ;;
+	apply) cnt 18; cnt 19; cnt 48; atk_apply; pie_apply; chip_apply ;;
+	on|off) setcls "$2" "$1" ;;
+	*) echo "usage: $0 list | apply | on <class>|all | off <class>|all" >&2; exit 2 ;;
+esac

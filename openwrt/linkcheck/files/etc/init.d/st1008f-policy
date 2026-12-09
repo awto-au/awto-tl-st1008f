@@ -1,0 +1,9 @@
+#!/bin/sh /etc/rc.common
+# Bogus-traffic policy classes (#209, docs/BOGUS-TRAFFIC-POLICY.md): ATK drops + dst-0/8 PIE drop; state in /etc/st1008f-policy.conf.
+# One-shot at boot after network (ports exist); `st1008f-policy list|on|off` at runtime.
+START=30
+
+start() {
+	/usr/sbin/st1008f-policy apply
+	return 0
+}

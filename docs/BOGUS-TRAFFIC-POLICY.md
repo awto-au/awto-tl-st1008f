@@ -70,6 +70,29 @@ Source: repo review + live register read 2026-12-09 (sw2, flash rc6i, 7.4-rc6, `
   - Control SYN: 10/10 at natwan in every phase, no drop reason.
 - Result: `BAD_DIP`/`BAD_SIP` (0xAB4C, both 0 = drop live) and `IP_HDR_ERR` (0xAB44, 0 = drop) work on a NAT box with chip defaults; PIE is not needed for 127/8 as a source or destination.
 
+## Installed first set (rc6j, #209)
+- On-box tool `st1008f-policy` (`openwrt/linkcheck/files/usr/sbin/`, sh) + procd-less one-shot init `st1008f-policy` (START=30, after network): `apply` at every boot. No kernel change: registers via `devmem` (phys `0x1B000000` + reg, as `policy_regs.py`), PIE via `tc flower skip_sw`.
+- State file `/etc/st1008f-policy.conf` (`<class>=on|off`, absent = on; in `sysupgrade` keep list). Log: `logread -e st1008f-policy`.
+- Commands: `st1008f-policy list | apply | on <class>|all | off <class>|all`. Idempotent. `off` restores the saved original register value / deletes the tc rules; `all` skips chip-default classes.
+- `list` columns: class, family, mechanism, state, in_hw, hits.
+
+| Class | Mechanism | Written |
+|---|---|---|
+| `atk-land` | ATK reg | `ATK_PRVNT_CTRL` bit 1 |
+| `atk-synfin` | ATK reg | bit 14 |
+| `atk-null` | ATK reg | bit 12 (needs TCP seq 0) |
+| `atk-xmas` | ATK reg | bit 13 (needs TCP seq 0) |
+| `dst-0/8` | PIE | `tc flower skip_sw dst_ip 0.0.0.0/8 action drop`, pref 209, clsact ingress on lan1-lan8 |
+| `dst-127/8`, `src-127/8`, `bad-ip-header` | chip default | nothing; `BAD_DIP_ACT`, `BAD_SIP_ACT` (0xAB4C), `IP_HDR_ERR_ACT` (0xAB44) pin-checked = 0 (drop) at boot and in `list`; a differing value logs a warning and shows `chip-default(DIFFERS)` |
+
+- ATK set: `ATK_PRVNT_ACT` bits 0 (drop), `ATK_PRVNT_PORT_EN` = every front port (p0 p8 p16 p20 p24 p25 p26 p27, mask 0x0F110101). Other bits of the three registers are kept; originals saved on first touch in `/tmp/st1008f-policy/orig.*`.
+- Not installed: DA=SA (moves the router MAC in the FDB when tested), smurf, blat, POD (untested), `HDR_OPT`, v6 classes.
+- `hits`: ATK = `ATK_PRVNT_STS` bit of the class + drop reason 48 (shared by the four, global); PIE = tc hardware packet count summed over ports + rule count; chip-default = reason 19 (dst/src 127) or 18 (header), global. Reasons 18/19/48 are read-clear: the tool keeps a cumulative count since the boot-time `apply` (`/tmp/st1008f-policy/cnt.*`); `drop_counters.py` reads clear them too, so its reads and `list` split the counts.
+- PIE budget used (decision P still open): 8 rules (one per ingress port), 8 of the 1024 v4 rule slots (0.8 %), 16 of 2048 entries if a v4 rule costs 2 (not verified; per-port vs global pool not tested).
+- Tests that need a class open call `st1008f-policy off <class>` and restore it (`scripts/policy_ctl.py` `classes_off`): `l3_offload_h.py` (own 0/8 rule on lan8), `pie_capacity_probe.py`, `pie_order_probe.py`, `pie_trap_diag.py` (empty PIE). `nat_bench.py` modes and `l3_offload_ab.py` checks need no class open.
+- Checked on sw2 (2026-12-09, rc6i + hand-copied files, then rc6j flash): `policy_hit_test.py atk-service` PASS (LAND, SYN+FIN, NULL, XMAS 0/10 at natwan, control SYN 10/10, reason 48 = 40, `_STS` 0x7002; `off atk-*` = 10/10 pass, registers 0); `dst0` PASS (0.0.0.1 0/10, control 10/10, rule hw_pkts 0 -> 10, reason 53 ACL_DROP = 10); `l3_offload_ab.py` checks a-f, i, j, k PASS; `l3_offload_h.py` check h PASS; `nat_bench` modes nat and route 113/120 Mbit/s with the set on vs 111/112 with `off all` (CPU stack, same run); software reboot: config `atk-null=off` persisted, others re-applied by the init; selftest PASS, `switch-check` rc 0.
+- Unit test (no hardware): `scripts/test_policy.py`. Hit tests with the service on: `policy_hit_test.py atk-service`, `dst0` (below).
+
 ## IPv4 classes
 Legend: HW = already in hardware.
 - src 0.0.0.0/8: invalid. `ZERO_SIP_ACT` = 0 drop live on UC v4/v6 and MC. Not tested per frame.
@@ -139,7 +162,7 @@ v6 is routed, not NATed: the ASIC forwards it and nftables does not see it (ROUT
 
 ## Open items
 1. Done 2026-12-09: action-code encodings and field lists (Action codes above); live values of all policy registers (Live values above).
-2. Done 2026-12-09: ATK hit test (Hit tests above). Open: smurf, blat, POD, DA=SA frames; ATK on a port that also carries real traffic.
+2. Done 2026-12-09: ATK hit test (Hit tests above); first set installed in rc6j (Installed first set). Open: smurf, blat, POD, DA=SA frames; ATK on a port that also carries real traffic.
 3. Done 2026-12-09: L3 exception controls act in NAT mode (Hit tests above). Open: dst 0/8, 240/4, 255.255.255.255 and v6 equivalents per frame.
 4. RA guard and the ICMPv6 allow list need the ICMP flower key or `pass`; until then only ICMP-type-independent classes go in.
 5. Owner decisions U/I/H/P/R/S (ROUTING-OFFLOAD.md:167-173) gate the v6 rules.

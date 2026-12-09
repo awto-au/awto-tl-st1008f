@@ -71,13 +71,19 @@ def main() -> int:
     if a.ip != "192.168.25.56":
         log("refusing: sw2 (192.168.25.56) only")
         return 2
-    for name in a.classes.split(","):
-        proto, match, _ = CLASSES[name]
-        log(f"class {name}: add until failure (cap {a.cap})")
-        t0 = time.time()
-        r = subprocess.run(["ssh", "-o", "BatchMode=yes", f"root@{a.ip}", remote_loop(a.dev, proto, match, a.cap)],
-                           capture_output=True, text=True)
-        log(f"class {name}: {time.time() - t0:.1f}s rc={r.returncode}\n{r.stdout}{r.stderr}")
+    def ssh(cmd: str) -> str:
+        return subprocess.run(["ssh", "-o", "BatchMode=yes", f"root@{a.ip}", cmd], capture_output=True, text=True).stdout
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import policy_ctl  # PIE must be empty: st1008f-policy dst-0/8 off for the run, restored after
+    with policy_ctl.classes_off(ssh, ["dst-0/8"]):
+        for name in a.classes.split(","):
+            proto, match, _ = CLASSES[name]
+            log(f"class {name}: add until failure (cap {a.cap})")
+            t0 = time.time()
+            r = subprocess.run(["ssh", "-o", "BatchMode=yes", f"root@{a.ip}", remote_loop(a.dev, proto, match, a.cap)],
+                               capture_output=True, text=True)
+            log(f"class {name}: {time.time() - t0:.1f}s rc={r.returncode}\n{r.stdout}{r.stderr}")
     return 0
 
 

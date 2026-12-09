@@ -370,3 +370,12 @@ Open items needing an owner decision:
 - Chained U-Boot 960 KiB slot (jffs2-log) md5 9cbccd89cb1c60cc55f33358b81546f5 on both units; nothing in 0x0-0xDFFFF written.
 - sw2 (bench): rc6i slot b then slot a (booted a); selftest PASS, switch-check rc 0.
 - sw1 (lab): rc6i slot b then slot a (`--pull`, booted a); bootstate good a, BogoMIPS 875.72, switch-check rc 0 (the in-script check hit one SSH timeout right after boot, re-run rc 0).
+
+
+## State 2026-12-09, rc6j on both units (#209)
+
+- Both units carry Linux 7.4-rc6 rc6j (r38814-35f268a4d4, image md5 3ae00003b9ceb80e63b45e969168d414, rc6i + `st1008f-policy` service, no kernel change) in slot a and slot b; chained U-Boot unchanged, nothing in 0x0-0xDFFFF written. `st1008f-policy` md5 0c8a1db62d2b5f4132d49338ad8f87e6 on both units; `list` identical (ATK x4 on, dst-0/8 8 rules in_hw).
+- sw2 (bench): slot b then slot a (booted a), selftest PASS after a normal reboot (24 s); the first boot of the fresh slot a showed `FAIL [asic]` (3 s step limit hit twice, first-boot flash writes); the same step passed by hand (1.5 s) and on the next boot. switch-check rc 0.
+- sw1 (lab): slot b then slot a (`--pull`; the first slot-a attempt hit `sysupgrade -b` before `/tmp/sysupgrade.conffiles` existed, 1 min after boot, rerun fine); booted a, bootstate good a, selftest by hand over ssh PASS (storm warn), switch-check rc 0. The dst-0/8 drop rule is installed on sw1 lan7 ingress too (no traffic touched).
+- RAM key `openwrt-ours-rc6j` (initramfs md5 94486ec5973efad563ef8910b9206660).
+

@@ -1,2 +1,3 @@
 /etc/st1008f-metrics.conf
 /etc/.st1008f-cfgslot
+/etc/st1008f-policy.conf

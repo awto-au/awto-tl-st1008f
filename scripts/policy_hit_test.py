@@ -3,6 +3,7 @@
 
 - `atk`: baseline (ATK off) then ATK drop set on the generator port, 10 frames each of LAND, SYN+FIN, NULL, XMAS + control SYN.
   ATK_PRVNT_CTRL/ACT/PORT_EN saved, written, read back, restored in try/finally.
+- `atk-service`: with `st1008f-policy` ATK classes on (no register writes by the test): 4 dropped, control passes; then `off` = all pass + registers 0, restored.
 - `l3`: L3 exception controls in NAT mode (l3_default_v4=0): bad DIP/SIP/IP-header frames to the router MAC, no register writes.
 - Generator = selwyn netns natlan (send) / natwan (receive) via `nat_bench.py setup` + `mode route`, NAT_SW_PORT default lan8.
 - Evidence per phase: drop_counters delta (clear-on-read), ATK_PRVNT_STS, switch.991 rx / switch.992 tx, frames seen in natwan.
@@ -187,6 +188,51 @@ def atk(regs, fields) -> int:
     return 0 if ok and same else 1
 
 
+def atk_service(regs, fields) -> int:
+    """Service state as installed (`st1008f-policy`, all ATK classes on): 4 classes dropped, control passes; then `off` = pass, `on` again."""
+    import policy_ctl
+    names = {0: "LAND", 1: "SYN+FIN", 2: "NULL", 3: "XMAS", 4: "control SYN"}
+    specs = [{"idx": 0, "sip": "10.99.2.2", "dip": "10.99.2.2", "flags": SYN},
+             {"idx": 1, "sip": "10.99.1.2", "dip": "10.99.2.2", "flags": SYN | FIN},
+             {"idx": 2, "sip": "10.99.1.2", "dip": "10.99.2.2", "flags": 0, "seq": 0},
+             {"idx": 3, "sip": "10.99.1.2", "dip": "10.99.2.2", "flags": FIN | PSH | URG, "seq": 0},
+             {"idx": 4, "sip": "10.99.1.2", "dip": "10.99.2.2", "flags": SYN}]
+    atk_names = ["atk-land", "atk-synfin", "atk-null", "atk-xmas"]
+    st = policy_ctl.state(nat_bench.sw)
+    log(f"atk-service: list {json.dumps({k: v['state'] for k, v in st.items()})}")
+    if any(st.get(n, {}).get("state") != "on" for n in atk_names):
+        raise SystemExit("atk-service: ATK classes not all on")
+    on = phase("service on (st1008f-policy)", specs, names, 10, regs)
+    with policy_ctl.classes_off(nat_bench.sw, atk_names):
+        regs_off = policy_regs.read_regs(regs, [policy_regs.ATK_PORT_EN, policy_regs.ATK_CTRL, policy_regs.ATK_ACT])
+        log(f"atk-service: off all ATK: registers { {k: hex(v) for k, v in regs_off.items()} }")
+        off = phase("service off (atk-*)", specs, names, 10, regs)
+    ok = (all(on["natwan_seen"].get(names[i], 0) == 0 for i in range(4)) and on["natwan_seen"].get("control SYN") == 10
+          and all(off["natwan_seen"].get(names[i], 0) == 10 for i in range(5)) and not any(regs_off.values()))
+    log(f"atk-service: {'PASS' if ok else 'FAIL'}")
+    return 0 if ok else 1
+
+
+def dst0(regs, fields) -> int:
+    """dst-0/8 PIE rule from `st1008f-policy`: 10 frames to 0.0.0.1 dropped before the CPU, control passes, hw_pkts +10; `off` = rule gone."""
+    import policy_ctl
+    names = {0: "dst 0.0.0.1", 4: "control SYN"}
+    specs = [{"idx": 0, "sip": "10.99.1.2", "dip": "0.0.0.1", "flags": SYN},
+             {"idx": 4, "sip": "10.99.1.2", "dip": "10.99.2.2", "flags": SYN}]
+    hw = lambda: int(policy_ctl.state(nat_bench.sw)["dst-0/8"]["hits"].split("hw_pkts=")[1].split()[0])  # noqa: E731
+    if policy_ctl.state(nat_bench.sw)["dst-0/8"]["state"] != "on":
+        raise SystemExit("dst0: class not on")
+    h0 = hw()
+    on = phase("dst-0/8 on", specs, names, 10, regs)
+    h1 = hw()
+    log(f"dst0: hw_pkts {h0} -> {h1}")
+    with policy_ctl.classes_off(nat_bench.sw, ["dst-0/8"]):
+        off = phase("dst-0/8 off", specs, names, 10, regs)
+    ok = on["natwan_seen"].get("dst 0.0.0.1", 0) == 0 and on["natwan_seen"].get("control SYN") == 10 and h1 - h0 == 10
+    log(f"dst0: {'PASS' if ok else 'FAIL'}; off phase natwan {off['natwan_seen']} (CPU path forwards 0/8, informational)")
+    return 0 if ok else 1
+
+
 def l3(regs, fields) -> int:
     names = {0: "A DIP 127.0.0.2 SIP valid", 1: "B SIP 127.0.0.1 DIP valid", 2: "C SIP 127.0.0.1 DIP 127.0.0.2",
              3: "D bad IP header checksum", 4: "control SYN"}
@@ -203,14 +249,14 @@ def l3(regs, fields) -> int:
 
 
 def main() -> int:
-    if len(sys.argv) < 2 or sys.argv[1] not in ("atk", "l3"):
+    if len(sys.argv) < 2 or sys.argv[1] not in ("atk", "atk-service", "dst0", "l3"):
         print(__doc__)
         return 2
     if nat_bench.SW_IP != BENCH_IP or nat_bench.SW_IP == LAB_IP:
         print("refused: not the bench unit", file=sys.stderr)
         return 2
     regs, fields = sdk_regdump.load()
-    return (atk if sys.argv[1] == "atk" else l3)(regs, fields)
+    return {"atk": atk, "atk-service": atk_service, "dst0": dst0, "l3": l3}[sys.argv[1]](regs, fields)
 
 
 if __name__ == "__main__":

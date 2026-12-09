@@ -78,4 +78,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import policy_ctl  # PIE must be empty: st1008f-policy dst-0/8 off for the run, restored after
+    with policy_ctl.classes_off(nb.sw, ["dst-0/8"]):
+        main()

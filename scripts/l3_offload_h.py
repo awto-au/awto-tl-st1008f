@@ -4,6 +4,7 @@
 - Needs the bench set up as by l3_offload_ab.py (netns natlan/natwan, offload params applied here: all 1).
 - natlan sends raw UDP frames to the switch SVI MAC with DIP 127.0.0.2, 0.0.0.1, ::1; natwan sniffs. Control: DIP 10.99.2.2.
 - Offload-on run has a PIE drop `dst_ip 0.0.0.0/8` on the ingress port (`tc flower skip_sw`, #195); the CPU-path run (offload off) has none: Linux forwards 0.0.0.0/8 (measured 2026-12-07).
+- st1008f-policy dst-0/8 (every port, pref 209) is switched off for the run and restored (policy_ctl.classes_off).
 - PASS = control seen; 0.0.0.1 absent with offload on and the rule's hardware counter +1 (software 0); 127.0.0.2/::1 equal to the CPU path. Raw AF_PACKET (no scapy). sw2 only. Log tmp/logs/l3_offload_h.log.
 """
 from __future__ import annotations
@@ -21,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 from boards import BENCH_IP, LAB_IP  # noqa: E402
 import nat_bench as nb  # noqa: E402
+import policy_ctl  # noqa: E402
 
 LOG = ROOT / "tmp/logs/l3_offload_h.log"
 RX_WAIT_S = 4  # frames cross the ASIC in < 1 ms; 4 s covers rx start + 3 sends + margin
@@ -157,9 +159,12 @@ def main() -> int:
         return seen
 
     # the Linux CPU path forwards 0.0.0.1 (measured), so the check is differential: offload on must match offload off
-    base = frames((0, 0, 0))
-    seen = frames(tuple(int(x) for x in a.params.split(",")), rule=True) if base is not None else None
-    nb.offload(0, 0, 0)
+    # st1008f-policy owns a dst-0/8 rule on every port (pref 209); this test installs its own on `port`, so the class is off meanwhile (restored on exit)
+    with policy_ctl.classes_off(nb.sw, ["dst-0/8"]) as was_on:
+        log(f"h: policy dst-0/8 was {'on, off for the run' if was_on else 'off or tool absent'}")
+        base = frames((0, 0, 0))
+        seen = frames(tuple(int(x) for x in a.params.split(",")), rule=True) if base is not None else None
+        nb.offload(0, 0, 0)
     if seen is None:
         return 1
     rest = [d for d in seen if d != "0.0.0.1"]
