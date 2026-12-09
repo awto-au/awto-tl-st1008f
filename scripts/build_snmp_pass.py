@@ -3,7 +3,7 @@
 
 Same recipe as build_omada_agent.py: OpenWrt tree toolchain (read only), nightly + `-Zbuild-std` (mips-unknown-linux-musl is tier 3).
 Output: tmp/snmp-pass/overlay/usr/libexec/st1008f-snmp-pass (+ the registrar scripts from openwrt/linkcheck/files). Builds no image;
-build_openwrt.py does not pick the overlay up yet. Host tests first: `cargo test` (x86) via scripts/test_snmp_pass.py.
+build_openwrt.py copies the overlay into files/ when present. Host tests first: `cargo test` (x86) via scripts/test_snmp_pass.py.
 Env: ST1008F_OPENWRT_TREE (as build_openwrt.py). Log: tmp/logs/build_snmp_pass.log
 """
 import os

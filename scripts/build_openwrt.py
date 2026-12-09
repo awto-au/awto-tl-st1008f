@@ -601,6 +601,7 @@ def overlay(kernel: str, none: bool, parked: list[str]) -> None:
 
 DEFAULT_BOOT = ROOT / "openwrt/default-boot"
 LINKCHECK = ROOT / "openwrt/linkcheck/files"
+SNMP_PASS_OVERLAY = ROOT / "tmp/snmp-pass/overlay"
 
 
 def selftest_files(dst: Path, strict: bool = False) -> None:
@@ -701,6 +702,11 @@ def default_boot_files(on: bool) -> str:
     shutil.rmtree(dst, ignore_errors=True)
     shutil.copytree(LINKCHECK, dst, symlinks=True)  # every image: live-link check before bridging (#97)
     log(f"linkcheck: files/ from {LINKCHECK.relative_to(ROOT)}")
+    if SNMP_PASS_OVERLAY.is_dir():  # Rust snmpd helper, staged by scripts/build_snmp_pass.py (#79)
+        shutil.copytree(SNMP_PASS_OVERLAY, dst, symlinks=True, dirs_exist_ok=True)
+        log(f"snmp-pass: files/ + {SNMP_PASS_OVERLAY.relative_to(ROOT)}")
+    else:
+        log("snmp-pass: overlay missing (run scripts/build_snmp_pass.py): image has no st1008f-snmp-pass binary")
     rc_common_stamps(dst)
     init_after_network(dst)
     selftest_files(dst)

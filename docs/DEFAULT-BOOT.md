@@ -385,3 +385,10 @@ Open items needing an owner decision:
 - sw2 (bench): slot b then slot a (booted a), good a, selftest PASS (32 s), switch-check rc 0, `st1008f-policy list` unchanged. `ethtool lan3`/`lan4` supported and advertised: 1000/2500/5000/10000baseT/Full only; lan4 stays 10000 Mb/s.
 - sw1 (lab): slot b then slot a (`--pull`; no conffiles race this time), good a, selftest by hand over ssh PASS (21 s), switch-check rc 0, `list` unchanged.
 - RAM key `openwrt-ours-rc6k` (initramfs md5 6a2d226a42893c18d4dfd4a676d1f16d).
+
+## State 2026-12-09, rc6l on both units (#79)
+
+- Both units carry Linux 7.4-rc6 rc6l (r38814-35f268a4d4, image md5 c966efdf093c8b889259e3987b4b4fed, rc6k + `300-65` sfp hwmon cache + Rust snmp helper) in slot a and slot b; chained U-Boot slot md5 9cbccd89cb1c60cc55f33358b81546f5 unchanged on both.
+- Both: bootstate good a, BogoMIPS 875.72, `st1008f-selftest` PASS (clocks cpu=1325,ddr=663,lx=304,sram=500), `st1008f-snmp-pass` on box md5 = built overlay, 5 `pass` entries registered.
+- `check-log` on sw2 after the second flash: 9 `jffs2_scan_eraseblock` magic-bitmask ERRORs at 0x2000c..0x2002c (text bytes in the new overlay's erase block; the allowlist has only the 0xdead variant). Not from the driver; unresolved.
+

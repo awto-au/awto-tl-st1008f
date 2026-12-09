@@ -368,3 +368,11 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 ### rc6k: AQR113C copper modes only (both units, slots a+b, 2026-12-09, #210)
 - rc6k = rc6j + `300-64` (`openwrt/patches-bump35f/`, copy in `openwrt/patches/`). Image `tmp/openwrt-7.4-bump35f-rc6k-flash-sysupgrade.bin` 11,272,880 B, md5 `b72606b99f0de67091323449b5f612c3` (903 s, rc6d recipe env, 0 warnings); ramload key `openwrt-ours-rc6k`.
 - Flashed via `openwrt-sysupgrade-ssh --image` to both slots on sw2 and sw1; `ethtool` lists only 1000/2500/5000/10000baseT/Full. State: [DEFAULT-BOOT.md](DEFAULT-BOOT.md).
+
+### rc6l: sfp hwmon DDM block cache + Rust snmp helper (#79, 2026-12-09)
+
+- rc6l = rc6k + `300-65` (`openwrt/patches-bump35f/`, copy in `openwrt/patches/`): `sfp.c` hwmon reads A2h 96..117 once per 1 s per module into `ddm_cache` (mutex, invalidated on remove/probe, failed reads not cached); names/units unchanged. No upstream cache (v7.4-rc6, next-20261009). Compiles 0 warnings at `W=1`. U-Boot twin: none (`rtk sfp` already reads the A2 block in one transfer, no polling).
+- Image also carries `st1008f-optics` (+94), the 93 snmp registrar and the Rust `st1008f-snmp-pass` (`scripts/build_snmp_pass.py` overlay, copied into `files/` by `build_openwrt.py` when `tmp/snmp-pass/overlay` exists). Omada agent not in.
+- `tmp/openwrt-7.4-bump35f-rc6l-flash-sysupgrade.bin` 11,535,024 B, md5 `c966efdf093c8b889259e3987b4b4fed` (121 s, rc6d recipe env); ramload key `openwrt-ours-rc6l`.
+- First 11,000,000 B of firmware_a and firmware_b on sw1 and sw2 = image prefix (md5 `9981ff802d3c84fb1e9a8b397f2b167e`).
+
