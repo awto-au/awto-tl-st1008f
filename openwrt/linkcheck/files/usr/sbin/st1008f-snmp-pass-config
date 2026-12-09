@@ -1,12 +1,11 @@
 #!/bin/sh
-# st1008f-snmp-pass-config on|off|dry-run|status: register /usr/libexec/st1008f-snmp-pass in snmpd (uci `config pass`, persist).
-# Not enabled by default: runs only from `openwrt_snmp.py --pass-helper on` or uci-defaults 93 when /etc/st1008f-snmp-pass.enable exists.
-# Unverified until the sw2 walk (tmp/c79-sw2-run.md): uci option names of the OpenWrt snmpd package, `master agentx` key for lldpd.
+# st1008f-snmp-pass-config on|stage|off|dry-run|status: register /usr/libexec/st1008f-snmp-pass in snmpd (uci `config pass`, persist; verified on sw2 2026-12-09, #79).
+# `stage` = uci commit only (uci-defaults 93 at first boot, snmpd not running yet); `on` also restarts snmpd; also `openwrt_snmp.py --pass-helper on`.
 BIN=${ST1008F_PASS_BIN:-/usr/libexec/st1008f-snmp-pass}
-ROOTS=".1.3.6.1.2.1.99 .1.3.6.1.2.1.47.1.1.1 .1.3.6.1.2.1.31.1.1.1.6 .1.3.6.1.2.1.31.1.1.1.10 .1.3.6.1.2.1.2.2.1.14 .1.3.6.1.2.1.2.2.1.19 .1.3.6.1.2.1.17 .1.3.6.1.2.1.16.1.1 .1.2.840.10006.300.43.1"
+ROOTS=".1.3.6.1.2.1.99 .1.3.6.1.2.1.47.1.1.1 .1.3.6.1.2.1.17 .1.3.6.1.2.1.16.1.1 .1.2.840.10006.300.43.1"
 U=uci; [ "$1" = dry-run ] && U='echo uci'
 case "$1" in
-on|dry-run)
+on|stage|dry-run)
 	[ -x "$BIN" ] || { echo "no $BIN" >&2; exit 1; }
 	for s in $(uci -q show snmpd | sed -n 's/^snmpd\.\(st1008f_pass_[0-9]*\)=.*/\1/p'); do $U -q delete "snmpd.$s"; done
 	n=0
@@ -17,10 +16,14 @@ on|dry-run)
 		$U set "snmpd.st1008f_pass_$n.prog=$BIN $r"
 		$U set "snmpd.st1008f_pass_$n.persist=1"
 	done
-	if [ "$1" = on ]; then uci commit snmpd && /etc/init.d/snmpd restart; else echo "uci commit snmpd; /etc/init.d/snmpd restart"; fi;;
+	case "$1" in
+		on) uci commit snmpd && /etc/init.d/snmpd restart;;
+		stage) uci commit snmpd;;
+		*) echo "uci commit snmpd; /etc/init.d/snmpd restart";;
+		esac;;
 off)
 	for s in $(uci -q show snmpd | sed -n 's/^snmpd\.\(st1008f_pass_[0-9]*\)=.*/\1/p'); do uci -q delete "snmpd.$s"; done
 	uci commit snmpd && /etc/init.d/snmpd restart;;
 status) uci -q show snmpd | grep st1008f_pass || echo "not registered";;
-*) echo "usage: $0 on|off|dry-run|status" >&2; exit 2;;
+*) echo "usage: $0 on|stage|off|dry-run|status" >&2; exit 2;;
 esac

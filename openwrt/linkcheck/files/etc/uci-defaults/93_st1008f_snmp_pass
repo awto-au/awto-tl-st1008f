@@ -1,4 +1,4 @@
 #!/bin/sh
-# Registers the snmpd pass_persist helper only when /etc/st1008f-snmp-pass.enable exists (not shipped: off until the sw2 walk, #79).
-[ -e /etc/st1008f-snmp-pass.enable ] && [ -f /etc/config/snmpd ] && /usr/sbin/st1008f-snmp-pass-config on
+# First boot: register the snmpd pass_persist helper (config survives sysupgrade; #79).
+[ -f /etc/config/snmpd ] && /usr/sbin/st1008f-snmp-pass-config stage
 exit 0

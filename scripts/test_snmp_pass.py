@@ -11,11 +11,8 @@ HELPER = ROOT / "openwrt/linkcheck/files/usr/libexec/st1008f-snmp-pass"
 LOG = ROOT / "tmp/logs/test_snmp_pass.log"
 SH = shutil.which("busybox") and ["busybox", "sh"] or ["sh"]
 ENT, SENS, FDB = "1.3.6.1.2.1.47.1.1.1", "1.3.6.1.2.1.99", "1.3.6.1.2.1.17"
-HCIN, HCOUT = "1.3.6.1.2.1.31.1.1.1.6", "1.3.6.1.2.1.31.1.1.1.10"
-INERR, OUTDISC = "1.3.6.1.2.1.2.2.1.14", "1.3.6.1.2.1.2.2.1.19"
 
-ETHTOOL_S = {"lan1": "ifInOctets: 5000000000\n ifOutOctets: 7\n ifOutDiscards: 4294967297\n rx_etherStatsCRCAlignErrors: 3\n tx_x: 1\n etherStatsPkts64Octets: 10\n rx_etherStatsBroadcastPkts: 5\n etherStatsPkts: 77\n",
-             "lan2": "ifInOctets: 11\n ifOutOctets: 12\n ifInErrors: 13\n ifOutDiscards: 14\n"}
+ETHTOOL_S = {"lan1": "DropEvents: 4294967297\n tx_x: 1\n tx_BroadcastPkts: 5\n", "lan2": "DropEvents: 14\n"}
 MAC_BR = "02:00:00:aa:bb:cc"
 FDB_OUT = f"""aa:bb:cc:dd:ee:01 dev lan1 vlan 1 master br-lan
 aa:bb:cc:dd:ee:02 dev lan2 vlan 20 master br-lan
@@ -23,6 +20,8 @@ aa:bb:cc:dd:ee:02 dev lan2 vlan 20 master br-lan
 33:33:00:00:00:01 dev lan1 self permanent
 aa:bb:cc:dd:ee:03 dev lan5 vlan 1 master br-lan
 aa:bb:cc:dd:ee:04 dev br-lan master br-lan permanent
+aa:bb:cc:dd:ee:01 dev lan1 vlan 1 self
+aa:bb:cc:dd:ee:01 dev lan1 vlan 20 master br-lan
 """
 VLAN_OUT = """port              vlan-id
 lan1              1 PVID Egress Untagged
@@ -54,6 +53,9 @@ class Rig:
             self.w(f"sys/class/net/lan{n}/statistics/tx_bytes", 200 + n)
             self.w(f"sys/class/net/lan{n}/statistics/rx_errors", 9)
             self.w(f"sys/class/net/lan{n}/statistics/tx_dropped", 8)
+            self.w(f"sys/class/net/lan{n}/statistics/rx_packets", 1000 + n)
+            self.w(f"sys/class/net/lan{n}/statistics/multicast", 50 + n)
+            self.w(f"sys/class/net/lan{n}/statistics/rx_crc_errors", 3 if n == 1 else 0)
         for n in (1, 2):
             (self.root / f"sys/class/net/br-lan/brif/lan{n}").mkdir(parents=True)
         self.w("sys/class/net/br-lan/address", MAC_BR)
@@ -200,35 +202,6 @@ def main():
     check("lan2 SFP from its own ethtool -m", d[f"{e}.11.102"][1] == "ABC9")
     r.stop()
 
-    r = Rig(HCIN).start()
-    w = r.walk()
-    check("HCIn from ethtool -S (> 2^32), per ifIndex", w == [(f".{HCIN}.3", "counter64", "5000000000"), (f".{HCIN}.4", "counter64", "11"),
-                                                             (f".{HCIN}.7", "counter64", "101")] or
-          [x[0] for x in w] == [f".{HCIN}.3", f".{HCIN}.4", f".{HCIN}.7"], str(w))
-    check("HCIn lan1 value", w[0][2] == "5000000000" and w[1][2] == "11")
-    check("HCIn lan5 (no ethtool -S) falls back to kernel rx_bytes", w[2][2] == "105")
-    r.stop()
-
-    r = Rig(HCOUT).start()
-    w = r.walk()
-    check("HCOut values + fallback tx_bytes", [x[2] for x in w] == ["7", "12", "205"])
-    r.stop()
-
-    r = Rig(INERR).start()
-    w = r.walk()
-    check("ifInErrors: ifInErrors, else sum of CRCAlign, else kernel rx_errors", [x[2] for x in w] == ["3", "13", "9"], str(w))
-    r.stop()
-
-    r = Rig(OUTDISC).start()
-    w = r.walk()
-    check("ifOutDiscards 32-bit wrap (2^32+1 -> 1), type counter", w[0][1:] == ("counter", "1") and w[1][2] == "14" and w[2][2] == "8")
-    # refresh: counters change only after TTL of uptime
-    (r.d / "s.lan2").write_text("ifOutDiscards: 99\n")
-    check("cached within TTL", r.get(f"{OUTDISC}.4")[2] == "14")
-    r.w("proc/uptime", "1010.00 1")
-    check("rebuilt after TTL", r.get(f"{OUTDISC}.4")[2] == "99")
-    r.stop()
-
     r = Rig(FDB).start()
     w = r.walk()
     d = {x[0].lstrip("."): x[1:] for x in w}
@@ -293,10 +266,16 @@ def main():
     check("etherStats walk ordered", ordered(w), f"{len(w)} rows")
     check("etherStats index/dataSource/status per port", d[f"{e}.1.3"][1] == "3" and d[f"{e}.2.3"] == ("objectid", "1.3.6.1.2.1.2.2.1.1.3")
           and d[f"{e}.21.3"][1] == "1" and d[f"{e}.20.3"][1] == "monitor")
-    check("etherStats lan1 counters (octets mod 2^32, CRC, bcast, 64-octet bucket, pkts)", d[f"{e}.4.3"][1] == "705032704" and d[f"{e}.8.3"][1] == "3"
-          and d[f"{e}.6.3"][1] == "5" and d[f"{e}.14.3"][1] == "10" and d[f"{e}.5.3"][1] == "77")
-    check("etherStats absent keys -> row omitted (lan2 has no pkts/CRC)", f"{e}.5.4" not in d and f"{e}.8.4" not in d and d[f"{e}.4.4"][1] == "11")
-    check("etherStats lan5 (ethtool -S fails): identity rows only", f"{e}.4.7" not in d and d[f"{e}.1.7"][1] == "7")
+    check("etherStats lan1: DropEvents mod 2^32, octets, pkts, multicast, CRC", d[f"{e}.3.3"] == ("counter", "1") and d[f"{e}.4.3"][1] == "101"
+          and d[f"{e}.5.3"][1] == "1001" and d[f"{e}.7.3"][1] == "51" and d[f"{e}.8.3"][1] == "3")
+    check("etherStats lan2 DropEvents + CRC 0", d[f"{e}.3.4"][1] == "14" and d[f"{e}.8.4"][1] == "0")
+    check("etherStats: no broadcast/bucket/undersize columns (ethtool -S has only tx_ keys)", not any(f"{e}.{c}." in k for k in d for c in (6, 9, 10, 11, 12, 14, 15)))
+    check("etherStats lan5 (ethtool -S fails): no DropEvents, kernel columns still served", f"{e}.3.7" not in d and d[f"{e}.4.7"][1] == "105")
+    # refresh: counters change only after TTL of uptime
+    (r.d / "s.lan2").write_text("DropEvents: 99\n")
+    check("cached within TTL", r.get(f"{e}.3.4")[2] == "14")
+    r.w("proc/uptime", "1010.00 1")
+    check("rebuilt after TTL", r.get(f"{e}.3.4")[2] == "99")
     r.stop()
 
     ok = all(results)

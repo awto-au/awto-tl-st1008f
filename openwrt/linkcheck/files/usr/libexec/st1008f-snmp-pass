@@ -1,21 +1,20 @@
 #!/bin/sh
 # st1008f-snmp-pass BASE-OID: snmpd pass_persist helper (POSIX sh + awk, no python on the image). Docs: docs/SNMP-MIB-COMPARE.md
-# Serves only the rows under BASE: ENTITY-SENSOR (.99), ENTITY (.47.1.1.1), IF-MIB columns (.31.1.1.1.6/.10, .2.2.1.14/.19), BRIDGE/Q-BRIDGE (.17), RMON etherStats (.16.1.1), LAG-MIB (1.2.840.10006.300.43.1).
+# Serves only the rows under BASE: ENTITY-SENSOR (.99), ENTITY (.47.1.1.1), BRIDGE/Q-BRIDGE (.17), RMON etherStats (.16.1.1), LAG-MIB (1.2.840.10006.300.43.1).
 # Table rebuilt at most every TTL s of uptime (a walk sees one snapshot). Test overrides: ST1008F_SYSFS_ROOT, ST1008F_STATE; ethtool/bridge via PATH.
 BASE=${1:-.1.3.6.1.2.1}; BASE=${BASE#.}
 R=${ST1008F_SYSFS_ROOT:-}
 ST=${ST1008F_STATE:-/tmp/st1008f-snmp-pass}
-BR=${ST1008F_BRIDGE:-br-lan}
+BR=${ST1008F_BRIDGE:-switch}	# rc6k bridge is `switch` (vlan_filtering); br-lan = older images
+[ -d "$R/sys/class/net/$BR/brif" ] || BR=br-lan
 TTL=${ST1008F_TTL:-5}		# poll-period cache: Omada/NMS walks take <1 s; 5 s keeps ethtool/I2C forks at ~0.2/s
 IDTTL=600			# SFP identity (ethtool -m, slow I2C read): modules do not change identity without a re-insert
 mkdir -p "$ST"
 TBL=$ST/tbl.$$; LAST=-1000000
-trap 'rm -f "$TBL" "$TBL.new"' EXIT
+trap 'rm -f "$TBL" "$TBL.new" "$TBL.r" "$TBL.cur"' EXIT
 
 rd() { V=; [ -r "$1" ] && read -r V < "$1" && [ -n "$V" ]; }
-emit() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$TBL.new"; }
-# oid fragment of a MAC (aa:bb:..) as decimal octets
-macoid() { IFS=: ; set -- $1; unset IFS; echo "$((0x$1)).$((0x$2)).$((0x$3)).$((0x$4)).$((0x$5)).$((0x$6))"; }
+emit() { printf '%s\t%s\t%s\n' "$1" "$2" "$3"; }
 machex() { echo "$1" | tr 'a-f:' 'A-F '; }
 want() { case "$BASE" in "$1"*) return 0;; esac; case "$1" in "$BASE"*) return 0;; esac; return 1; }
 
@@ -81,28 +80,6 @@ build_entity() {
 	done
 }
 
-build_ifc() {
-	for d in "$R"/sys/class/net/lan[0-9]*; do
-		[ -d "$d" ] || continue
-		n=${d##*/}; ifindex "$n" || continue
-		set -- $(ethtool -S "$n" 2>/dev/null | awk -F: '
-			{ k=$1; gsub(/^[ \t]+|[ \t]+$/, "", k); v=$2+0; a[k]=v; seen=1
-			  if (k ~ /CRCAlignErrors$/) crc+=v }
-			END{ if (!seen) { print "x x x x"; exit }
-			     print (("ifInOctets" in a) ? a["ifInOctets"] : "x"), (("ifOutOctets" in a) ? a["ifOutOctets"] : "x"),
-			           (("ifInErrors" in a) ? a["ifInErrors"] : (crc ? crc : "x")), (("ifOutDiscards" in a) ? a["ifOutDiscards"] : "x") }')
-		# fallback per counter: kernel statistics (DSA get_stats64 = ASIC MIB, hardware.md #94)
-		[ "$1" = x ] && { rd "$d/statistics/rx_bytes" && set -- "$V" "$2" "$3" "$4"; }
-		[ "$2" = x ] && { rd "$d/statistics/tx_bytes" && set -- "$1" "$V" "$3" "$4"; }
-		[ "$3" = x ] && { rd "$d/statistics/rx_errors" && set -- "$1" "$2" "$V" "$4"; }
-		[ "$4" = x ] && { rd "$d/statistics/tx_dropped" && set -- "$1" "$2" "$3" "$V"; }
-		[ "$1" = x ] || emit "1.3.6.1.2.1.31.1.1.1.6.$IDX" counter64 "$1"
-		[ "$2" = x ] || emit "1.3.6.1.2.1.31.1.1.1.10.$IDX" counter64 "$2"
-		[ "$3" = x ] || emit "1.3.6.1.2.1.2.2.1.14.$IDX" counter "$(awk -v v="$3" 'BEGIN{printf "%d\n", v % 4294967296}')"
-		[ "$4" = x ] || emit "1.3.6.1.2.1.2.2.1.19.$IDX" counter "$(awk -v v="$4" 'BEGIN{printf "%d\n", v % 4294967296}')"
-	done
-}
-
 build_bridge() {
 	np=0
 	for d in "$R/sys/class/net/$BR"/brif/lan[0-9]*; do
@@ -115,28 +92,32 @@ build_bridge() {
 	done
 	rd "$R/sys/class/net/$BR/address" && emit 1.3.6.1.2.1.17.1.1.0 octet "$(machex "$V")"
 	emit 1.3.6.1.2.1.17.1.2.0 integer "$np"; emit 1.3.6.1.2.1.17.1.3.0 integer 2
-	bridge fdb show br "$BR" 2>/dev/null | while read -r mac _ dev rest; do
-		case $dev in lan[0-9]*) ;; *) continue;; esac
-		[ -d "$R/sys/class/net/$BR/brif/$dev" ] || continue
-		[ $((0x${mac%%:*} & 1)) -eq 1 ] && continue	# group addresses are not stations
-		vlan=1; case "$rest" in *"vlan "*) v=${rest#*vlan }; vlan=${v%% *};; esac
-		st=3; case "$rest" in *permanent*|*" self"*) st=4;; esac
-		mo=$(macoid "$mac"); N=${dev#lan}
-		emit "1.3.6.1.2.1.17.4.3.1.1.$mo" octet "$(machex "$mac")"
-		emit "1.3.6.1.2.1.17.4.3.1.2.$mo" integer "$N"; emit "1.3.6.1.2.1.17.4.3.1.3.$mo" integer "$st"
-		emit "1.3.6.1.2.1.17.7.1.2.2.1.2.$vlan.$mo" integer "$N"; emit "1.3.6.1.2.1.17.7.1.2.2.1.3.$vlan.$mo" integer "$st"
-	done
+	lans=; for d in "$R/sys/class/net/$BR"/brif/lan[0-9]*; do [ -e "$d" ] && lans="$lans ${d##*/}"; done
+	# one awk for the whole FDB (a fork per MAC cost 40 ms/row on the SoC); `self` = ASIC copy of a learned `master` row, group MACs are not stations
+	bridge fdb show br "$BR" 2>/dev/null | awk -v ports="$lans" '
+	BEGIN { n = split(ports, p, " "); for (i = 1; i <= n; i++) ok[p[i]] = 1; hx = "0123456789abcdef" }
+	function dec(h) { return (index(hx, substr(h, 1, 1)) - 1) * 16 + index(hx, substr(h, 2, 1)) - 1 }
+	$2 == "dev" && ($3 in ok) {
+		mac = tolower($1); split(mac, o, ":"); if (dec(o[1]) % 2 == 1) next
+		perm = ($0 ~ / permanent/); if (!perm && $0 ~ / self( |$)/) next
+		vlan = 1; if (match($0, /vlan [0-9]+/)) vlan = substr($0, RSTART + 5, RLENGTH - 5)
+		if ((mac "/" vlan) in seen) next; seen[mac "/" vlan] = 1
+		mo = dec(o[1]) "." dec(o[2]) "." dec(o[3]) "." dec(o[4]) "." dec(o[5]) "." dec(o[6]); st = perm ? 4 : 3; N = substr($3, 4)
+		if (!(mac in seen2)) { seen2[mac] = 1; hex = toupper(o[1] " " o[2] " " o[3] " " o[4] " " o[5] " " o[6])
+			printf "1.3.6.1.2.1.17.4.3.1.1.%s\toctet\t%s\n1.3.6.1.2.1.17.4.3.1.2.%s\tinteger\t%d\n1.3.6.1.2.1.17.4.3.1.3.%s\tinteger\t%d\n", mo, hex, mo, N, mo, st }
+		printf "1.3.6.1.2.1.17.7.1.2.2.1.2.%s.%s\tinteger\t%d\n1.3.6.1.2.1.17.7.1.2.2.1.3.%s.%s\tinteger\t%d\n", vlan, mo, N, vlan, mo, st
+	}'
 }
 
-# sysfs bridge id "8000.aabbccddeeff" -> "80 00 AA BB CC DD EE FF"
-idoct() { echo "$1" | tr -d '.' | awk '{s=toupper($0); o=""; for (i=1; i<=length(s); i+=2) o=o (i>1?" ":"") substr(s,i,2); print o}'; }
+# sysfs bridge id "8000.aabbccddeeff" -> IO="80 00 aa bb cc dd ee ff" (no fork: exec of tr/awk cost ~10 ms each)
+idoct() { x=${1%%.*}${1#*.}; IO=; while [ -n "$x" ]; do r=${x#??}; IO="$IO${IO:+ }${x%"$r"}"; x=$r; done; }	# lowercase; the final awk pass uppercases octet values
 
 build_stp() {	# BRIDGE-MIB dot1dStp: sysfs bridge/ and brif/lanN/ (kernel STP; times in 1/100 s = USER_HZ)
 	B=$R/sys/class/net/$BR/bridge; s=1.3.6.1.2.1.17.2
 	rp=; rd "$B/root_port" && rp=$V
 	rd "$B/stp_state" && { [ "$V" = 0 ] && emit $s.1.0 integer 1 || emit $s.1.0 integer 3; }
 	rd "$B/priority" && emit $s.2.0 integer "$V"
-	rd "$B/root_id" && emit $s.5.0 octet "$(idoct "$V")"
+	rd "$B/root_id" && idoct "$V" && emit $s.5.0 octet "$IO"
 	rd "$B/root_path_cost" && emit $s.6.0 integer "$V"
 	rd "$B/max_age" && { emit $s.8.0 integer "$V"; emit $s.12.0 integer "$V"; }
 	rd "$B/hello_time" && { emit $s.9.0 integer "$V"; emit $s.13.0 integer "$V"; }
@@ -152,10 +133,10 @@ build_stp() {	# BRIDGE-MIB dot1dStp: sysfs bridge/ and brif/lanN/ (kernel STP; t
 			emit "$p.3.$N" integer "$st"; emit "$p.4.$N" integer "$en"
 		fi
 		rd "$d/path_cost" && emit "$p.5.$N" integer "$V"
-		rd "$d/designated_root" && emit "$p.6.$N" octet "$(idoct "$V")"
+		rd "$d/designated_root" && idoct "$V" && emit "$p.6.$N" octet "$IO"
 		rd "$d/designated_cost" && emit "$p.7.$N" integer "$V"
-		rd "$d/designated_bridge" && emit "$p.8.$N" octet "$(idoct "$V")"
-		rd "$d/designated_port" && emit "$p.9.$N" octet "$(printf '%04X' "$((V))" | sed 's/../& /;s/ $//')"
+		rd "$d/designated_bridge" && idoct "$V" && emit "$p.8.$N" octet "$IO"
+		rd "$d/designated_port" && { dp=$(printf '%04X' "$((V))"); emit "$p.9.$N" octet "${dp%??} ${dp#??}"; }
 		rd "$d/port_no" && [ -n "$rp" ] && [ "$((V))" -eq "$((rp))" ] && root=$N
 	done
 	emit $s.7.0 integer "$root"	# dot1dBasePort of the root port, 0 = this bridge is root
@@ -176,11 +157,11 @@ build_qvlan() {	# Q-BRIDGE dot1qBase, dot1qVlanStaticTable, dot1qPvid from `brid
 	        z = ""; for (b = 0; b < nb; b++) z = z (b ? " " : "") "00"
 	        printf "%s.4.3.1.3.%d\toctet\t%s\n%s.4.3.1.4.%d\toctet\t%s\n%s.4.3.1.5.%d\tinteger\t1\n", q, v, z, q, v, hex(un, v), q, v }
 	      for (N in pvid) printf "%s.4.5.1.1.%d\tgauge\t%d\n", q, N, pvid[N]
-	      printf "%s.1.1.0\tinteger\t1\n%s.1.2.0\tinteger\t4094\n%s.1.3.0\tinteger\t4094\n%s.1.4.0\tgauge\t%d\n%s.1.5.0\tinteger\t2\n", q, q, q, q, c, q }' >> "$TBL.new"
+	      printf "%s.1.1.0\tinteger\t1\n%s.1.2.0\tinteger\t4094\n%s.1.3.0\tinteger\t4094\n%s.1.4.0\tgauge\t%d\n%s.1.5.0\tinteger\t2\n", q, q, q, q, c, q }'
 }
 
-# etherStatsTable (RMON-MIB) from `ethtool -S`; candidate key names per column are guesses until walked (docs/SNMP-MIB-COMPARE.md); absent column = row omitted
-RMON_SPEC="3:etherStatsDropEvents,rx_etherStatsDropEvents 4:ifInOctets,etherStatsOctets 5:etherStatsPkts,rx_etherStatsPkts 6:rx_etherStatsBroadcastPkts,ifInBroadcastPkts 7:rx_etherStatsMulticastPkts,ifInMulticastPkts 8:etherStatsCRCAlignErrors,rx_etherStatsCRCAlignErrors 9:rx_etherStatsUnderSizePkts,etherStatsUnderSizePkts 10:etherStatsOversizePkts,rx_etherStatsOversizePkts 11:etherStatsFragments,rx_etherStatsFragments 12:etherStatsJabbers,rx_etherStatsJabbers 13:etherStatsCollisions 14:etherStatsPkts64Octets 15:etherStatsPkts65to127Octets 16:etherStatsPkts128to255Octets 17:etherStatsPkts256to511Octets 18:etherStatsPkts512to1023Octets 19:etherStatsPkts1024to1518Octets"
+# etherStatsTable (RMON-MIB), rx side only. Real columns: 3 DropEvents (ethtool -S), 4 Octets, 5 Pkts, 7 Multicast, 8 CRCAlign (kernel statistics = ASIC MIB via DSA).
+# ethtool -S has no rx size buckets / broadcast / undersize / oversize / fragments / jabbers (tx_ only): those columns are omitted, never faked.
 build_rmon() {
 	b=1.3.6.1.2.1.16.1.1.1
 	for d in "$R"/sys/class/net/lan[0-9]*; do
@@ -188,11 +169,12 @@ build_rmon() {
 		n=${d##*/}; ifindex "$n" || continue
 		emit "$b.1.$IDX" integer "$IDX"; emit "$b.2.$IDX" objectid "1.3.6.1.2.1.2.2.1.1.$IDX"
 		emit "$b.20.$IDX" string monitor; emit "$b.21.$IDX" integer 1
-		ethtool -S "$n" 2>/dev/null | awk -F: -v b="$b" -v idx="$IDX" -v spec="$RMON_SPEC" '
-			{ k = $1; gsub(/^[ \t]+|[ \t]+$/, "", k); a[tolower(k)] = $2 + 0 }
-			END { ns = split(spec, t, " ")
-			      for (i = 1; i <= ns; i++) { split(t[i], cn, ":"); m = split(cn[2], nm, ",")
-			        for (j = 1; j <= m; j++) if (tolower(nm[j]) in a) { printf "%s.%d.%d\tcounter\t%d\n", b, cn[1], idx, a[tolower(nm[j])] % 4294967296; break } } }' >> "$TBL.new"
+		dr=$(ethtool -S "$n" 2>/dev/null | awk -F: '$1 ~ /^[ \t]*DropEvents[ \t]*$/ { printf "%d\n", $2 % 4294967296 }')
+		[ -n "$dr" ] && emit "$b.3.$IDX" counter "$dr"
+		for c in "4 rx_bytes" "5 rx_packets" "7 multicast" "8 rx_crc_errors"; do
+			set -- $c
+			rd "$d/statistics/$2" && emit "$b.$1.$IDX" counter "$((V % 4294967296))"	# shell arithmetic is 64-bit, no awk fork
+		done
 	done
 }
 
@@ -225,32 +207,49 @@ build_lag() {
 		done
 		# dot3adAggPortListPorts: bit per member ifIndex, ifIndex 1 = 0x80 of the first octet, >= 1 octet
 		echo "$members" | awk -v o="$a.1.2.1.1.$A" '{ for (i = 1; i <= NF; i++) { b = int(($i - 1) / 8); m = 128; for (k = 0; k < ($i - 1) % 8; k++) m /= 2; x[b] += m; if (b > mb) mb = b }
-			s = ""; for (b = 0; b <= mb; b++) s = s (b ? " " : "") sprintf("%02X", x[b]); printf "%s\toctet\t%s\n", o, s }' >> "$TBL.new"
+			s = ""; for (b = 0; b <= mb; b++) s = s (b ? " " : "") sprintf("%02X", x[b]); printf "%s\toctet\t%s\n", o, s }'
 	done
 }
 
 refresh() {
 	read -r UP _ < "$R/proc/uptime" 2>/dev/null; UP=${UP%.*}; UP=${UP:-0}
 	[ $((UP - LAST)) -lt "$TTL" ] && [ -f "$TBL" ] && return
-	LAST=$UP; : > "$TBL.new"
+	LAST=$UP; : > "$TBL.new"; exec 3<&-; CUR=
 	WANT_SENS=false; want 1.3.6.1.2.1.99 && WANT_SENS=true
+	{	# builders print rows on stdout: one open of the file instead of one per row
 	{ $WANT_SENS || want 1.3.6.1.2.1.47.1.1.1; } && build_entity
-	{ want 1.3.6.1.2.1.31.1.1.1 || want 1.3.6.1.2.1.2.2.1; } && build_ifc
 	want 1.3.6.1.2.1.17 && { build_bridge; build_stp; build_qvlan; }
 	want 1.3.6.1.2.1.16.1.1 && build_rmon
 	want 1.2.840.10006.300.43 && build_lag
-	mv "$TBL.new" "$TBL"
+	} >> "$TBL.new"
+	# one awk pass: keep BASE rows, prefix a fixed-width sortable key; lookup is then a plain string scan (a per-row key() cost 0.3 s per getnext on the SoC)
+	awk -F'\t' -v base="$BASE" '
+	function key(o,  n, a, i, s) { n = split(o, a, "."); s = ""; for (i = 1; i <= n; i++) s = s sprintf("%010d.", a[i]); return s }
+	BEGIN { bk = key(base) }
+	{ k = key($1); if (substr(k, 1, length(bk)) == bk) printf "%s\t%s\t%s\t%s\n", k, $1, $2, ($2 == "octet" ? toupper($3) : $3) }' "$TBL.new" | LC_ALL=C sort > "$TBL"
+	rm -f "$TBL.new"
 }
 
-# lookup get|getnext OID: 3 lines (oid, type, value) or NONE; rows limited to BASE
+# lookup get|getnext OID: 3 lines (oid, type, value) or NONE; $TBL is sorted by key.
+# A walk asks for the row it was just given: serve the next line of an open copy (fd 3), no awk fork (awk exec ~15 ms on the SoC).
+CUR=
 lookup() {
-	awk -F'\t' -v mode="$1" -v req="${2#.}" -v base="$BASE" '
+	if [ "$1" = getnext ] && [ -n "$CUR" ] && [ "${2#.}" = "$CUR" ]; then
+		if IFS='	' read -r _ CUR t v <&3; then printf '.%s\n%s\n%s\n' "$CUR" "$t" "$v"; else CUR=; echo NONE; fi
+		return
+	fi
+	exec 3<&-; CUR=
+	awk -F'\t' -v mode="$1" -v req="${2#.}" '
 	function key(o,  n, a, i, s) { n = split(o, a, "."); s = ""; for (i = 1; i <= n; i++) s = s sprintf("%010d.", a[i]); return s }
-	BEGIN { rk = key(req); bk = key(base); best = "" }
-	{ k = key($1); if (substr(k, 1, length(bk)) != bk) next
-	  if (mode == "get") { if (k == rk) { best = k; bo = $1; bt = $2; bv = $3 } }
-	  else if (k > rk && (best == "" || k < best)) { best = k; bo = $1; bt = $2; bv = $3 } }
-	END { if (best == "") print "NONE"; else { print "." bo; print bt; print bv } }' "$TBL"
+	BEGIN { rk = key(req); found = 0 }
+	mode == "get" && $1 == rk { found = 1 }
+	mode != "get" && $1 > rk { found = 1 }
+	found { print NR; print $2; print $3; print $4; exit }' "$TBL" > "$TBL.r"
+	if [ -s "$TBL.r" ]; then
+		{ read -r n; read -r o; read -r t; read -r v; } < "$TBL.r"
+		printf '.%s\n%s\n%s\n' "$o" "$t" "$v"
+		if [ "$1" = getnext ]; then tail -n +$((n + 1)) "$TBL" > "$TBL.cur"; exec 3< "$TBL.cur"; CUR=$o; fi
+	else echo NONE; fi
 }
 
 while read -r cmd; do

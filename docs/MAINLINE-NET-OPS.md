@@ -104,10 +104,10 @@ cat /sys/kernel/debug/sfp-p1/state   # tx_disable: 0 now
 
 ## SNMP helper (`st1008f-snmp-pass`)
 
-- snmpd `pass_persist` helper (sh + awk): ENTITY-MIB, ENTITY-SENSOR-MIB, IF-MIB HC/err columns, BRIDGE (base, STP, FDB), Q-BRIDGE (FDB, VLAN static, PVID), RMON etherStats, LAG-MIB (kernel bonding 802.3ad). OIDs, config lines and hardware checks: [SNMP-MIB-COMPARE.md](SNMP-MIB-COMPARE.md#helper-st1008f-snmp-pass).
+- snmpd `pass_persist` helper (sh + awk): ENTITY-MIB, ENTITY-SENSOR-MIB, BRIDGE (base, STP, FDB), Q-BRIDGE (FDB, VLAN static, PVID), RMON etherStats, LAG-MIB (kernel bonding 802.3ad). OIDs, config lines and hardware checks: [SNMP-MIB-COMPARE.md](SNMP-MIB-COMPARE.md#helper-st1008f-snmp-pass).
 - Run by hand (one root, stdin protocol): `printf 'PING\ngetnext\n.1.3.6.1.2.1.99\n' | /usr/libexec/st1008f-snmp-pass .1.3.6.1.2.1.99`.
-- Host test: `python3 scripts/test_snmp_pass.py` (mock sysfs/ethtool/bridge, 52 checks). Not run on hardware.
-- Shipping: files ride `openwrt/linkcheck/files`. Registration is off: `python3 scripts/openwrt_snmp.py --pass-helper dry-run|on`, or on the box `st1008f-snmp-pass-config dry-run|on|off|status`. Enable only after the sw2 walk (docs/SNMP-MIB-COMPARE.md).
+- Host test: `python3 scripts/test_snmp_pass.py` (mock sysfs/ethtool/bridge, 47 checks). Walked on sw2 2026-12-09: `python3 scripts/snmp_pass_walk.py`.
+- Shipping: files ride `openwrt/linkcheck/files`; uci-defaults 93 registers the 5 roots at first boot (`st1008f-snmp-pass-config stage`). Live: `python3 scripts/openwrt_snmp.py --pass-helper on`, or on the box `st1008f-snmp-pass-config on|off|status`. Cost: ~1.5 s CPU per walk of a root, poll at 60 s or slower.
 
 ### Hardware run (#162, sw2, 2026-12-07T13:36-15:10+11:00)
 

@@ -10,7 +10,7 @@ Static comparison. Nothing here was walked on hardware.
 - Parser: `python3 -I scripts/mib_objects.py DIR [--modules|--objects|--map]`.
 - Handler names of the running vendor firmware: [MANAGED-FEATURES.md § SNMP](MANAGED-FEATURES.md#snmp) (BRIDGE, P/Q-BRIDGE subset, RMON, DISMAN, RADIUS client + 142 private tables).
 - Omada polling: `awto-omada/docs` lists no polled OIDs (it documents the TDCP/inform path). Ranking below = monitoring value, not a measured poll list.
-- Ours: `snmpd` + `luci-app-snmpd` via `./dev.py openwrt-snmp`, `lldpd` in the image (`scripts/build_openwrt.py`), plus the pass_persist helper below. Stock net-snmp build; module list on the image not walked ("unverified" = net-snmp default).
+- Ours: `snmpd` + `luci-app-snmpd` via `./dev.py openwrt-snmp`, `lldpd` in the image (`scripts/build_openwrt.py`), plus the pass_persist helper below. Stock net-snmp build.
 
 ## Vendor private subtree vs standard replacement
 
@@ -38,17 +38,17 @@ Static comparison. Nothing here was walked on hardware.
 | MIB / OID subtree | Vendor MIB | Our `snmpd` | Gap | Size |
 |---|---|---|---|---|
 | SNMPv2-MIB `system` `1.3.6.1.2.1.1` | yes (firmware) | yes, sysName = hostname | none | - |
-| IF-MIB ifTable/ifXTable `.2.2`, `.31.1.1` | `TPLINK-PORTCONFIG` + standard | net-snmp, 1 row per netdev; HC octets, ifInErrors, ifOutDiscards overridden by helper (ethtool -S) | helper `.31.1.1.1.6/.10`, `.2.2.1.14/.19` | S, written |
+| IF-MIB ifTable/ifXTable `.2.2`, `.31.1.1` | `TPLINK-PORTCONFIG` + standard | net-snmp, 1 row per netdev; HC octets, ifInErrors, ifOutDiscards = kernel statistics (DSA, ASIC MIB), equal to `ethtool -S` where a key exists (sw2 2026-12-09) | none | - |
 | IP-MIB, ICMP, TCP, UDP | yes | yes | none | - |
 | HOST-RESOURCES, UCD | no (private `SYSMONITOR`) | yes | none (extra) | - |
 | ENTITY-MIB `.47.1.1.1` | `SYSINFO` (private) | helper: chassis + SFPs, cols 2,4,5,6,7,11,12,13 | HardwareRev/Firmware/SoftwareRev, entPhysicalIsFRU, entAliasMapping | S |
 | ENTITY-SENSOR-MIB `.99.1.1.1` | private `DDM*` (57 objects) | helper: SFP temp/Vcc/bias/TX/RX, SoC temp | thresholds (entPhySensorValueUpdateRate fixed 1000) | S, written |
-| LLDP-MIB `1.0.8802.1.1.2` | `LLDP*` private + standard | lldpd AgentX (not enabled) | enable agentx in snmpd + `lldpd -x` | S, config |
+| LLDP-MIB `1.0.8802.1.1.2` | `LLDP*` private + standard | lldpd 1.0.22 built without SNMP (no `-x`, no libnetsnmp link); snmpd already has `master agentx` | image build option `CONFIG_LLDPD_WITH_SNMP=y` + lldpd uci `agentxsocket` | S, build |
 | BRIDGE-MIB `.17.1`, `.17.4.3` | yes | helper: dot1dBase, BasePort, dot1dStp scalars + port table, dot1dTpFdb | dot1dStpPortForwardTransitions, dot1dTpPortTable, dot1dStatic | S, written |
 | Q-BRIDGE `.17.7.1.2.2` | `L2BRIDGE`, `DOT1Q-VLAN` | helper: dot1qBase, dot1qTpFdb, dot1qVlanStatic, dot1qPvid | dot1qVlanCurrent, dot1qVlanForwardAll, ForbiddenEgress always 0 | S, written |
 | IEEE8023-LAG-MIB `1.2.840.10006.300.43` | `TPLINK-LAG` (17) | helper: dot3adAggTable, AggPortListTable, AggPortTable (partial) | dot3adAggPortStats/Debug/X, teamd and static LAGs | S, written |
 | P-BRIDGE | yes | none | skip | - |
-| RMON-MIB `.16` | `SNMPRMON` (60) | helper: etherStatsTable (cols 1-21 where `ethtool -S` has the key) | history, alarm, event groups | S, written |
+| RMON-MIB `.16` | `SNMPRMON` (60) | helper: etherStatsTable, 7 real columns (below) | history, alarm, event groups | S, written |
 | SNMP-TARGET / NOTIFICATION / VACM / USM | yes | net-snmp (v2c RO, LAN) | none | - |
 | DISMAN-PING / TRACEROUTE | yes | partial (unverified) | skip | - |
 | RADIUS-AUTH/ACC-CLIENT-MIB | yes | none | skip until 802.1X/AAA | - |
@@ -63,10 +63,6 @@ Static comparison. Nothing here was walked on hardware.
 
 | OID | Object | Source |
 |---|---|---|
-| `.1.3.6.1.2.1.31.1.1.1.6.<ifIndex>` | ifHCInOctets (counter64) | `ethtool -S lanN` `ifInOctets` |
-| `.1.3.6.1.2.1.31.1.1.1.10.<ifIndex>` | ifHCOutOctets (counter64) | `ifOutOctets` |
-| `.1.3.6.1.2.1.2.2.1.14.<ifIndex>` | ifInErrors | `ifInErrors`, else sum of `*CRCAlignErrors` |
-| `.1.3.6.1.2.1.2.2.1.19.<ifIndex>` | ifOutDiscards | `ifOutDiscards` |
 | `.1.3.6.1.2.1.47.1.1.1.1.{2,4,5,6,7,11,12,13}.<idx>` | entPhysical Descr, ContainedIn, Class, ParentRelPos, Name, SerialNum, MfgName, ModelName | chassis 1 (DT model); SFP `100+N` named `lanN SFP` from `ethtool -m` (vendor name/PN/SN, cached 600 s); sensors `1000+10N+k` |
 | `.1.3.6.1.2.1.99.1.1.1.{1..8}.<idx>` | entPhySensor Type, Scale, Precision, Value, OperStatus, Units, ValueTimeStamp, ValueUpdateRate | hwmon: SoC `cpu_thermal` (idx 2), `sfp_pN` temp/Vcc/bias (celsius/voltsDC/amperes, scale milli) and TX/RX (dBm x100 from uW) |
 | `.1.3.6.1.2.1.17.1.{1,2,3}.0`, `.17.1.4.1.{1..5}.<port>` | dot1dBase address/numPorts/type; dot1dBasePort, IfIndex, Circuit, discards | bridge sysfs; dot1dBasePort = N of `lanN` |
@@ -80,53 +76,65 @@ Static comparison. Nothing here was walked on hardware.
 | `1.2.840.10006.300.43.1.1.1.1.{1..8,10}.<bond ifIndex>` | dot3adAgg Index, MAC, ActorSystemPriority/ID, AggregateOrIndividual (1), ActorAdmin/OperKey, PartnerSystemID, PartnerOperKey | `bondN/bonding/ad_*` (only bonds in mode 802.3ad) |
 | `1.2.840.10006.300.43.1.1.2.1.1.<agg>` | dot3adAggPortListPorts | slaves whose `ad_aggregator_id` = the bond's active aggregator; bit per ifIndex (1 = 0x80) |
 | `1.2.840.10006.300.43.1.2.1.1.{1,4,5,13,21,23}.<port ifIndex>` | dot3adAggPort Index, ActorAdmin/OperKey, AttachedAggID (bond ifIndex, 0 = other aggregator), ActorOperState, PartnerOperState | `lanN/bonding_slave/ad_*` |
-| `.1.3.6.1.2.1.16.1.1.1.{1..21}.<ifIndex>` | etherStats Index, DataSource, DropEvents, Octets, Pkts, Broadcast, Multicast, CRCAlign, Undersize, Oversize, Fragments, Jabbers, Collisions, 64..1518 buckets, Owner, Status | `ethtool -S lanN` (counter32 = value mod 2^32) |
+| `.1.3.6.1.2.1.16.1.1.1.{1,2,3,4,5,7,8,20,21}.<ifIndex>` | etherStats Index, DataSource, DropEvents, Octets, Pkts, Multicast, CRCAlign, Owner, Status | DropEvents = `ethtool -S` `DropEvents`; Octets/Pkts/Multicast/CRC = kernel `statistics/` (counter32 = value mod 2^32) |
 
-- Counter source: `ethtool -S` (ASIC MIB) as asked; kernel `statistics/*` is the per-counter fallback. #94 (hardware.md) says DSA `get_stats64` already reads the ASIC MIB, so the stock IF-MIB columns may already be right: the override only matters if `ethtool -S` names differ from `/proc/net/dev`. Check with walk 1 below.
-- `ethtool -S` key names (`ifInOctets`, `ifOutOctets`, `ifInErrors`, `ifOutDiscards`) are from the driver naming in ROUTING-OFFLOAD.md (`ifOutDiscards`), not seen on this image: if a key is absent the fallback applies silently.
-- SNMP types used: `counter64`, `octet` (hex, for MAC rows), `objectid`, `timeticks`, `gauge`, `counter`, `integer`, `string`. Whether this net-snmp build's `pass_persist` accepts `counter64` and `octet` is unverified (documented types: integer, gauge, counter, timeticks, ipaddress, objectid, string).
-- RMON `ethtool -S` key names (`etherStatsPkts64Octets`, `rx_etherStatsBroadcastPkts`, ...) are guesses (`RMON_SPEC` in the helper); a column whose key is absent is omitted, never faked. Fix `RMON_SPEC` from `ethtool -S lan1` on the walk.
-- LAG: kernel bonding only (`/sys/class/net/bondN/bonding`); MIB indices follow ifIndex. sysfs names (`ad_partner_key`, `ad_partner_mac`, `bonding_slave/ad_*`) are from the kernel bonding ABI, not seen on this image; a missing file omits the row. Column numbers are from memory of IEEE8023-LAG-MIB (stats table cross-checked with the netdata `_std-lag-mib` profile); no MIB text on the host.
-- Kernel STP only: no MSTP, root/BPDU guard (`TPLINK-SPANNING-TREE` private objects stay unserved). `port_no` hex/decimal format is read with shell arithmetic; unverified.
+- IF-MIB columns are not served by the helper: net-snmp already reads kernel `statistics/*` (DSA `get_stats64` = ASIC MIB, #94); `ethtool -S` has no `ifInOctets`/`ifOutOctets`/`ifInErrors` key, only `ifOutDiscards` (16 vs `tx_dropped` 17 on lan6, same counter sampled apart). Override removed.
+- `ethtool -S lanN` keys on this image: `tx_packets`, `tx_bytes`, `rx_packets`, `rx_bytes` (do not match the kernel counters: lan4 rx_bytes 0.75 GB vs 30 GB), `ifOutDiscards`, `dot1dTpPortInDiscards`, `DropEvents`, `tx_{Broadcast,Multicast}Pkts`, `tx_{CRCAlignErrors,Undersize,Oversize}Pkts`, `tx_{Fragments,Jabbers,Collisions}`, `{rx,tx}_PktsFlexibleOctets*`, `rx_MacDiscards`, ... No rx size buckets, no rx broadcast/undersize/oversize/fragment/jabber.
+- RMON etherStats real columns: 3, 4, 5, 7, 8 plus index/source/owner/status. Omitted (no rx source): 6 Broadcast, 9-12, 13 Collisions, 14-19 size buckets. Octets/Pkts/Multicast/CRC verified against `statistics/` (lan4 `rx_bytes` mod 2^32, `rx_packets`, `multicast` equal).
+- Types accepted by this net-snmp `pass_persist` (sw2 2026-12-09): `integer`, `gauge`, `counter`, `timeticks`, `objectid`, `string`, `octet` (shown as Hex-STRING), `counter64` (probe OID, value 30276175085 > 2^32, returned as Counter64).
+- Helper design: table built once per TTL (5 s uptime) as `key<TAB>oid<TAB>type<TAB>value`, sorted with a fixed-width key; `getnext` of the row just served reads the next line of an open fd (no fork); other requests use one awk scan. Original per-row key() lookup cost 0.3 s per request (244-row walk > 20 s, never finished).
+- FDB: `bridge fdb show` lists each learned MAC twice (`master` row and the ASIC `self` copy); `self` rows are skipped, dot1dTpFdb keeps the first VLAN per MAC. Bridge is `switch` (vlan_filtering) on rc6k, `br-lan` on older images (autodetected).
+- LAG: kernel bonding only (`/sys/class/net/bondN/bonding`); MIB indices follow ifIndex. No bond on the image: walk returns nothing (expected); sysfs names and column numbers are unverified (host test only).
+- Kernel STP only: no MSTP, root/BPDU guard (`TPLINK-SPANNING-TREE` private objects stay unserved). RootPort via `port_no` matched on sw2 (root via lan5, port_no 2).
 - Skipped by design: multicast FDB entries, devices that are not bridge members (lan5 in the test), bridge-self rows.
 - `set` returns `not-writable`.
 
 ## snmpd config (ship step)
 
-- File delivery: `build_openwrt.py` copies `openwrt/linkcheck/files` whole into the image (`LINKCHECK`, `copytree`, modes kept): helper at `/usr/libexec/st1008f-snmp-pass`, registrar at `/usr/sbin/st1008f-snmp-pass-config`, `etc/uci-defaults/93_st1008f_snmp_pass`.
-- Registration is prepared and OFF until the sw2 walk passes (owner 2026-12-07); the enable file stays manual, never in the image:
-  - `st1008f-snmp-pass-config on|off|dry-run|status`: one uci `config pass` per root (`miboid`, `prog = helper + root`, `persist 1`) in `/etc/config/snmpd`, then `snmpd restart`. `dry-run` only prints the uci commands.
-  - `./dev.py`-style entry: `python3 scripts/openwrt_snmp.py --pass-helper dry-run|on` (default `off`); runs the registrar after the normal snmpd setup.
-  - uci-defaults 93 registers at first boot only if `/etc/st1008f-snmp-pass.enable` exists (not shipped).
-- Roots registered (9): `.1.3.6.1.2.1.99`, `.47.1.1.1`, `.31.1.1.1.6`, `.31.1.1.1.10`, `.2.2.1.14`, `.2.2.1.19`, `.17`, `.16.1.1` (all under `1.3.6.1.2.1`), and `.1.2.840.10006.300.43.1` (LAG-MIB). Equivalent snmpd.conf: `pass_persist <root> /usr/libexec/st1008f-snmp-pass <root>`.
-- Unverified until the walk: the OpenWrt snmpd uci keys (`pass` section, `miboid`/`prog`/`persist`, args inside `prog`); that the deeper IF-MIB column registrations win over net-snmp's built-in ifTable.
-- LLDP-MIB: `master agentx` in snmpd + `lldpd -x`; no verified uci key, not part of the registrar. Add after the walk.
+- File delivery: `build_openwrt.py` copies `openwrt/linkcheck/files` whole into the image (`LINKCHECK`, `copytree`, modes kept): helper `/usr/libexec/st1008f-snmp-pass`, registrar `/usr/sbin/st1008f-snmp-pass-config`, `etc/uci-defaults/93_st1008f_snmp_pass`.
+- Registration is ON: uci-defaults 93 runs `st1008f-snmp-pass-config stage` at first boot (uci commit, no restart). The `/etc/config/snmpd` entries survive sysupgrade.
+  - `st1008f-snmp-pass-config on|stage|off|dry-run|status`: one uci `config pass` per root (`miboid`, `prog = helper + root`, `persist 1`) named `st1008f_pass_N`; `on` also restarts snmpd.
+  - Live on a unit: `python3 scripts/openwrt_snmp.py --pass-helper on` or run the registrar on the box.
+- Roots (5): `.1.3.6.1.2.1.99`, `.1.3.6.1.2.1.47.1.1.1`, `.1.3.6.1.2.1.17`, `.1.3.6.1.2.1.16.1.1`, `.1.2.840.10006.300.43.1`. Verified on sw2: uci keys `pass`/`miboid`/`prog`/`persist` produce `pass_persist <root> <helper> <root>` in `/var/run/snmpd.conf`; one helper process per root, started on the first request, idle = 0 CPU.
+- LLDP-MIB: snmpd.conf already has `master agentx` + `agentXSocket /var/run/agentx.sock`. lldpd in the image is built without SNMP, so it needs `CONFIG_LLDPD_WITH_SNMP=y` in the image config (init script gates `-x -X <agentxsocket>` on it) and `agentxsocket` in `/etc/config/lldpd`. Not a runtime config change; lldpRemTable unverified.
+
+## Measured on sw2 (rc6k, 2026-12-09, bench idle apart from lan4 traffic)
+
+- Walk script: `scripts/snmp_pass_walk.py` (community from secrets, output `tmp/logs/snmpwalk/<ip>/`). Host test: `scripts/test_snmp_pass.py`.
+- Per-walk cost (wall, CPU of snmpd + helper + forks), one walk of one root:
+
+| Root | Rows | Wall | CPU |
+|---|---|---|---|
+| ENTITY-SENSOR `.99` | 248 | 1.4-1.9 s | ~1.5 s |
+| ENTITY `.47.1.1.1` | 304 | 1.1-1.5 s | ~1.5 s |
+| BRIDGE/Q-BRIDGE `.17` | 320-376 (38 learned MACs) | 2.4-3.6 s | ~1.7-2.8 s |
+| RMON `.16.1.1` | 72 | 0.5-2.2 s | ~0.6-1.6 s |
+| LAG, LLDP | 0 | < 0.1 s | ~0 |
+
+- All four in sequence ~6 s CPU. net-snmp ifXTable poll for comparison: 43 ms ([MONITORING.md](MONITORING.md#cost-on-the-switch-sw2-2026-10-14-openwrt-main-0ad1348-cpu-1000-mhz)). Not for 1 s polling: poll these roots at 60 s or slower (~2.5 % of one CPU per full cycle at 60 s; idle cost 0).
+- Walk limit: worst walk 3.81 s x 1.25 = 4.8 s -> 5 s (`WALK_S`); a walk that ends later is a FAIL naming root and limit. Three parallel walks of `.17` returned identical 342-line output; no helper crash or hang, snmpd log clean.
+- First request after `snmpd restart` times out (5 s) while snmpd starts; the first sensor walk adds six `ethtool -m` reads (cached 600 s).
+- Value checks: ENTITY-SENSOR vs hwmon (lan3 SFP temp 37750 = 37.75 C, Vcc 3321 mV, TX 500 uW = -301 dBm x100, RX 13 uW = -1886) and ENTITY vendor/PN/SN vs `ethtool -m` equal. dot1dTpFdb/dot1qTpFdb: 38 rows = 38 unique unicast MACs in `bridge fdb show` (ASIC `realtek_otto_fdb`: 29 entries, aging between reads). dot1dStp root id/cost/port, per-port state (lan7 blocking, lan1/lan3 disabled) equal `bridge link` / sysfs. Q-BRIDGE: VLAN 1, egress/untagged `FF`, PVID 1 on all 8 ports equal `bridge vlan show`.
+- Finding: hwmon `curr1_input` (SFP bias) reads 6 on lan3/lan4 while `ethtool -m` shows 71.5 mA: the helper serves the hwmon value (driver scaling issue, not the helper).
 
 ## Ranked gaps (monitoring value first)
 
 | # | Gap | Why | State |
 |---|---|---|---|
-| 1 | LLDP-MIB via lldpd AgentX | topology, neighbour names | config only |
-| 2 | ENTITY-SENSOR from hwmon | optics health, standard OIDs | helper written, host-tested |
-| 3 | IF-MIB hardware counters | rates for ASIC-forwarded traffic | helper written; may already be right (#94) |
-| 4 | `dot1qTpFdb` + BRIDGE-MIB ports | client MAC to port, what a controller shows as location | helper written (dynamic only) |
-| 5 | ENTITY-MIB inventory | model/serial/module list | helper written |
-| 6 | dot1dStp*, dot1qVlan* | STP/VLAN state | helper written, host-tested |
-| 6b | LAG-MIB | LAG state | helper written (bonding 802.3ad only) |
+| 1 | LLDP-MIB via lldpd AgentX | topology, neighbour names | needs `CONFIG_LLDPD_WITH_SNMP=y` (image build) |
+| 2 | ENTITY-SENSOR from hwmon | optics health, standard OIDs | served, walk-verified (sw2) |
+| 3 | IF-MIB hardware counters | rates for ASIC-forwarded traffic | already right via net-snmp (kernel = ASIC MIB) |
+| 4 | `dot1qTpFdb` + BRIDGE-MIB ports | client MAC to port, what a controller shows as location | served, walk-verified (dynamic only) |
+| 5 | ENTITY-MIB inventory | model/serial/module list | served, walk-verified |
+| 6 | dot1dStp*, dot1qVlan* | STP/VLAN state | served, walk-verified |
+| 6b | LAG-MIB | LAG state | served when a bond exists (none on sw2: untested on hardware) |
 | 7 | Traps: link, DDM, loop, storm, temp | alarm parity | open, M |
-| 8 | RMON etherStats | vendor UI parity | helper written (key names unverified) |
+| 8 | RMON etherStats | vendor UI parity | 5 real columns, rest omitted (no rx keys in `ethtool -S`) |
 | 9 | Private subtrees, P-BRIDGE, RADIUS | no consumer | skip |
 
-## Hardware checks (not run)
+## Hardware checks
 
-Run from the host against our unit (`SW` = bench unit IP, community from `~/.snmp/snmp.conf`):
-
-1. `snmpwalk -v2c -On $SW 1.3.6.1.2.1.31.1.1.1.6` and `... 1.3.6.1.2.1.2.2.1.14`: rows per lanN, counter64 accepted, helper wins over built-in.
-2. `snmpwalk -v2c -On $SW 1.3.6.1.2.1.99.1.1.1` and `... 1.3.6.1.2.1.47.1.1.1`: sensor values vs `cat /sys/class/hwmon/hwmon*/temp1_input`.
-3. `snmpwalk -v2c -On $SW 1.3.6.1.2.1.17.4.3` and `... 1.3.6.1.2.1.17.7.1.2.2`: rows vs `bridge fdb show br br-lan`.
-4. `snmpwalk -v2c -On $SW 1.3.6.1.2.1.17.2` and `... 1.3.6.1.2.1.17.7.1.4`: vs `cat /sys/class/net/br-lan/bridge/*`, `bridge vlan show`.
-5. `snmpwalk -v2c -On $SW 1.2.840.10006.300.43.1` (needs a configured 802.3ad bond) vs `cat /sys/class/net/bond*/bonding/ad_*`.
-6. `snmpwalk -v2c -On $SW 1.3.6.1.2.1.16.1.1`: vs `ethtool -S lan1`; fix `RMON_SPEC` key names.
-7. `ethtool -S lan1`: confirm the key names above. Full step list: sw2 run sheet (not in repo: `tmp/c79-sw2-run.md`).
+- Done on sw2 (above). Re-run: `python3 scripts/snmp_pass_walk.py [--ip IP] [root...]`.
+- Open: bond walk (needs an 802.3ad bond), lldpRemTable (needs the lldpd SNMP build).
 
 Against a vendor unit (owner, one-off, TL-ST5008F or any JetStream; `VU` = its IP): `snmpwalk -v2c -On $VU 1.3.6.1.2.1 > vendor-std.txt` (standard subtrees actually served), `snmpwalk -v2c -On $VU 1.3.6.1.2.1.99`, `... 1.3.6.1.2.1.47`, `... 1.3.6.1.2.1.17`, `... 1.0.8802.1.1.2` (LLDP), `... 1.3.6.1.4.1.11863.6.96` (DDM). Diff the OID sets against ours.
