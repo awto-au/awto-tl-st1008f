@@ -1,32 +1,56 @@
 # Bogus-traffic policy set in the ASIC (#209)
 
 Review of what is not legitimate to leave the LAN via NAT / routing, and what the chip can drop today.
-Source: read-only repo review 2026-12-09; "inferred" = reading, not stated in the repo; "verify" = needs SDK or hardware.
+Source: repo review + live register read 2026-12-09 (sw2, flash rc6i, 7.4-rc6, `scripts/policy_regs.py`, log `tmp/logs/policy_regs.log`); action codes from the GPL SDK dal sources (DMS-1250 3.6.9, `dal_longan_l3.c`, `dal_longan_ipmcast.c`, `dal_longan_trap.c`, `dal_longan_sec.c`). "inferred" = reading only.
 
 ## Chip facts that bound the design
 - L3 exception controls: `L3_IPUC_ROUTE_CTRL` 0xAB4C, `L3_IP6UC_ROUTE_CTRL` 0xAB50, `L3_IPMC_ROUTE_CTRL` 0xAB54, `L3_IP6MC_ROUTE_CTRL` 0xAB58, `L3_IP_ROUTE_CTRL` 0xAB44 (DATASHEET-AUDIT.md:73, #39).
   - Fields in repo (`scripts/sw_defaults_gen.py:203-231`): `DMAC_MISMATCH_ACT`, `ZERO_SIP_ACT`, `BAD_SIP_ACT`, `HDR_OPT_ACT`, `HBH_ERR_ACT`, `HBH_ACT`, `HDR_ROUTE_ACT`, `IP_HDR_ERR_ACT`, `IP6_HDR_ERR_ACT`.
-  - `BAD_DIP_ACT` named only in ROUTING-OFFLOAD.md:80. Action-code encoding (3, 6) and the UC field list: not in repo, verify via `scripts/sdk_regdump.py`.
-  - Our driver patches never write these registers; 127/8 and ::1 drop is a chip/OpenWrt default (check h).
+  - Our driver patches never write these registers; the live values below are chip/OpenWrt defaults, so 127/8 and ::1 drop is `BAD_DIP_ACT` = 0 (check h).
+  - Full field lists: `scripts/sdk_regdump.py '^L3_IP'`. Raw action code = index into the SDK array of that field.
+  - Unicast fields: `BAD_SIP/BAD_DIP/ZERO_SIP/MTU_FAIL/TTL_FAIL/HL_FAIL` (UC v4 and v6), `DMAC_BC/DMAC_MC/HDR_OPT` (UC v4 only), `DMAC_MISMATCH/HBH/HBH_ERR/HDR_ROUTE` (UC v6 only), `PKT_TO_CPU_TARGET`, `GLB_EN`.
+  - `0xAB44` also has `NONIP_ACT`, `NH_AGE_OUT_ACT`, `URPF_BASE_SEL`.
+
+### Action codes (SDK arrays; code = list index)
+- Plain UC (`BAD_SIP`, `BAD_DIP`, `ZERO_SIP`, `MTU_FAIL`, `TTL_FAIL`, `HL_FAIL`, `NONIP`): 0 drop, 1 trap, 2 trap-master.
+- `DMAC_BC`: 0 drop, 1 trap, 2 trap-master, 3 forward (bridge). `DMAC_MC`, UC6 `DMAC_MISMATCH`: 0 drop, 1 trap, 2 trap-master, 3 forward (bridge), 4 copy, 5 copy-master.
+- `HDR_OPT`, `HBH`, `HBH_ERR`, `HDR_ROUTE`, `URPF_FAIL`: 0 drop, 1 trap, 2 forward (route), 3 copy+route, 4 trap-master, 5 copy-master+route.
+- `IP_HDR_ERR`, `IP6_HDR_ERR`: 0 drop (multicast stays MAC-bridged), 1 trap, 2 trap-master, 3 forward (multicast bridged, unicast dropped).
+- `NH_AGE_OUT`: 0 drop, 1 trap, 2 trap-master, 3 flood, 4 flood+copy, 5 flood+copy-master.
+- MC regs (`BAD_SIP`, `ZERO_SIP`, `DMAC_MISMATCH`): 0 hard-drop, 1 trap+bridge, 2 trap-master+bridge, 3 drop (bridge only). MC `HDR_OPT/HBH/HBH_ERR/HDR_ROUTE`: 0 hard-drop, 1 trap+bridge, 2 forward (route+bridge), 3 copy+route+bridge, 4 trap-master+bridge, 5 copy-master+route+bridge, 6 drop (bridge only). MC `MTU/TTL/HL_FAIL`, `LU_MIS`: 0 drop, 1 trap, 2 trap-master.
+- RMA (2 bits per address): 0 forward, 1 drop, 2 trap, 3 trap-master.
+- ATK: `ATK_PRVNT_CTRL` bit = check on; `ATK_PRVNT_ACT` bit: 0 drop, 1 trap; `ATK_PRVNT_PORT_EN` bit N = switch port N (`lanN` -> p0, p8, p16, p20, p24, p25, p26, p27 on sw2, `phys_port_name`).
+
+### Live values (sw2, 2026-12-09, flash rc6i, defaults)
+- `L3_IPUC_ROUTE_CTRL` 0xAB4C = `0x00022001`: GLB_EN 1; BAD_SIP, BAD_DIP, ZERO_SIP, DMAC_BC, DMAC_MC, MTU_FAIL = drop; TTL_FAIL = trap; HDR_OPT = forward (route); target local.
+- `L3_IP6UC_ROUTE_CTRL` 0xAB50 = `0x00214581`: GLB_EN 1; BAD_SIP, BAD_DIP, ZERO_SIP, MTU_FAIL = drop; HL_FAIL, HBH, HDR_ROUTE = trap; HBH_ERR = forward (route); DMAC_MISMATCH = 3 forward (bridge).
+- `L3_IP_ROUTE_CTRL` 0xAB44 = `0x00000130`: IP_HDR_ERR 0 and IP6_HDR_ERR 0 = drop (multicast bridged); NONIP = trap; NH_AGE_OUT = flood; URPF_BASE_SEL 0.
+- `L3_IPMC_ROUTE_CTRL` 0xAB54 = `0x00000501`: GLB_EN 1, SRC_VLAN_FLTR_EN 1; BAD_SIP, ZERO_SIP, DMAC_MISMATCH = hard-drop; LU_MIS, TTL_FAIL, MTU_FAIL = drop; HDR_OPT = forward (route+bridge).
+- `L3_IP6MC_ROUTE_CTRL` 0xAB58 = `0x00012881`: GLB_EN 1, SRC_VLAN_FLTR_EN 1; BAD_SIP, ZERO_SIP, DMAC_MISMATCH = hard-drop; HDR_ROUTE, HBH = trap+bridge; HBH_ERR = forward (route+bridge); LU_MIS, HL_FAIL, MTU_FAIL = drop.
+- `L3_PORT_IP_ROUTE_CTRL` 0xAB7C and `L3_PORT_IP6_ROUTE_CTRL` 0xABF0 = 0 (uRPF off; fail action field 0 = drop).
+- `ATK_PRVNT_PORT_EN` 0xA1A8, `_CTRL` 0xA1AC, `_ACT` 0xA1B0, `_STS` 0xA1C4, `_ARP_INVLD_PORT_ACT` 0xA1C8 = 0 (all checks off, no port enabled). Thresholds nonzero: `_IPV6_CTRL` FRAG_LEN_MIN 1240, `_ICMP_CTRL` PKT_LEN_MAX 512, `_TCP_CTRL` HDR_LEN_MIN 20, `_SMURF_CTRL` NETMASK 0 (SMURF needs the netmask set).
+- `RMA_CTRL_0..2` 0x9E60/64/68 = `0xFFFFFFEC`, `0xFFFFFFFF`, `0xFFFFFFFF`: 01-80-C2-00-00-01..2F all 3 trap-master, except ...02 (LACP) = 2 trap. Nothing forwarded or dropped by default; 00 (BPDU) is separate (`RMA_PORT_BPDU_CTRL`).
 - Per-reason drop counters: `scripts/drop_counters.py` (85 global read-clear counters at 0x1B00B5B8). Not per class.
   - Relevant: 1 UC_RPF, 12 BPDU, 13 LACP, 14 LLDP, 15 EAPOL, 16 XX_RMA, 18 IP header error, 19 L3_BAD_IP, 20 DIP/DMAC mismatch, 21 IP option, 31/32 TTL fail, 37 ND, 38 IP_MC_RESERVED, 39 IP6_HBH, 48 ATTACK_PREVENT, 53 ACL_DROP, 60 STORM, 84 IP6 routing ext header.
 - Trap-to-CPU reasons (`QM_RSN2CPUQID_CTRL_0..8`, REGISTERS.md:475-520) are a queue map, not a drop control.
-- RMA (`RMA_CTRL_0..` 0x9E60): per-address lookup/drop/trap for 01-80-C2-00-00-00..2F plus 4 user entries; ours sets none.
+- RMA (`RMA_CTRL_0..` 0x9E60): per-address forward/drop/trap for 01-80-C2-00-00-01..2F plus 4 user entries; ours sets none, chip default traps all.
 - Storm control (STORM-PROTECTION.md, 300-26): rate limiter, not a class filter; BPDU/RMA/RTKPKT bypass on.
 - Attack prevention: `ATK_PRVNT_PORT_EN` 0xA1A8, `ATK_PRVNT_CTRL` 0xA1AC, `ATK_PRVNT_STS` 0xA1C4; 19 checks (DA=SA, LAND, blat, POD, smurf, SYN+FIN, NULL, XMAS, IPV4_INVLD, ARP_INVLD, ...), per port, drop or trap; stock off, ours unused.
-- uRPF: `L3_PORT_IP_ROUTE_CTRL` 0xAB7C, `L3_PORT_IP6_ROUTE_CTRL` 0xABF0, `URPF_BASE_SEL`; unused.
+  - `PORT_EN` is a per-port bit; the check bits and drop/trap bit in `_CTRL`/`_ACT` are global. `IPV4_INVLD` and `ARP_INVLD` exist only in `_STS` (ARP action in `_ARP_INVLD_PORT_ACT`), no `_CTRL` bit.
+  - Register write + readback + restore verified on sw2 lan1 (p0, no link): `PORT_EN` bit 0, `_CTRL` = 0xF01F (DA=SA, LAND, UDP/TCP blat, POD, NULL, XMAS, SYN+FIN, SYN+RST), `_ACT` 0 = drop; read back as written, originals restored identical (`policy_regs.py --atk-test 1`). No frame sent: a hit test needs a cabled port; `_STS` stayed 0.
+- uRPF: `L3_PORT_IP_ROUTE_CTRL` 0xAB7C, `L3_PORT_IP6_ROUTE_CTRL` 0xABF0, `URPF_BASE_SEL`; per port, fields `URPF_CHK_EN`, `URPF_CHK_MODE`, `URPF_DFLT_ROUTE_EN`, `URPF_FAIL_ACT`; all 0 live.
 - Per-route HW counters `L3_ENTRY_COUNTER_CTRL` 0xAC64 / `_DATA` 0xAC74: 4 sets, 64-bit; unused.
 - PIE / tc flower (ROUTING-OFFLOAD.md:127-198, 300-37):
   - Keys: control, basic, eth addrs, vlan, ipv4/ipv6 addrs, ports, tcp flags. No ICMP type/code, TTL/hop-limit, IP options, fragment flags, ranges.
   - Actions: drop, trap, redirect, mirred, vlan; `pass` and `goto` refused.
   - Capacity 1024 v4 / 512 v6 distinct /32 or /128 rules; rules per ingress port; lowest prio wins; trap works as a permit (100/100 with `nat_bench.py mode route`).
   - Hit counters via tc stats (hardware).
-- NAT mode: `l3_default_v4` stays 0, the chip L3 forwards nothing, every packet reaches the CPU. Whether the L3 exception controls act in NAT mode (router-MAC lookup) is inferred yes, verify on hardware.
+- NAT mode: `l3_default_v4` stays 0, the chip L3 forwards nothing, every packet reaches the CPU. Whether the L3 exception controls act in NAT mode (router-MAC lookup) is inferred yes, not measured (needs `nat_bench` netns setup and a counter-19 delta; open item 3).
 
 ## IPv4 classes
 Legend: HW = already in hardware.
-- src 0.0.0.0/8: invalid. `ZERO_SIP_ACT` exists on MC; UC unknown. HW no. Test UC ZERO_SIP/BAD_SIP, else PIE.
-- src 127/8, 224/4, 240/4, 255.255.255.255: martian source. `BAD_SIP_ACT`, UC value unknown. HW unknown. Read 0xAB4C live, else PIE.
+- src 0.0.0.0/8: invalid. `ZERO_SIP_ACT` = 0 drop live on UC v4/v6 and MC. Not tested per frame.
+- src 127/8, 224/4, 240/4, 255.255.255.255: martian source. `BAD_SIP_ACT` = 0 drop live (0xAB4C), so HW drops what the chip classes as a bad SIP; the class set is not in the SDK, not tested per prefix. Test with `l3_offload_h.py`-style frames, else PIE.
 - src RFC1918 / 100.64/10 from WAN: spoof. uRPF strict on the WAN port, or PIE on the WAN ingress port only (test LAN is 10.99.x).
 - src 169.254/16: PIE rule. HW no.
 - dst 127/8: `BAD_DIP_ACT` drop, chip default, HW yes (check h). Pin the register in the driver, add a counter.
@@ -36,14 +60,14 @@ Legend: HW = already in hardware.
 - dst 224/4 routed: MC routing not offloaded; rate cap only (storm MC 20000 pps). 224.0.0.0/24 must stay open for the CPU (IGMP, mDNS).
 - dst 255.255.255.255 / directed broadcast: BC storm meter 10000 pps. DHCP discover must reach the CPU, so scope the rule by dst_mac = router MAC.
 - TTL <= 1: do NOT drop; traceroute and ICMP time-exceeded need the CPU (trap).
-- IP options: chip option action, reason 21; set drop for source-route at least (register write; tc cannot match options).
-- Malformed header: `IP_HDR_ERR_ACT` = 3 at construct, HW yes (inferred drop; verify encoding, read counter 18).
+- IP options: `HDR_OPT_ACT` = 2 live (forward, route), reason 21; set 0 (drop) for UC and MC (register write; tc cannot match options). Not applied.
+- Malformed header: `IP_HDR_ERR_ACT` live = 0 (drop, multicast stays bridged); the SDK construct writes 3 (forward MC bridged, UC dropped), not what is live. Counter 18 not exercised.
 - Fragments: legitimate, NAT handles them; do not drop generally.
 - DMAC != router MAC: `DMAC_MISMATCH_ACT`, reason 20, HW yes.
 - LAND, smurf, blat, POD, SYN+FIN, XMAS, NULL: set all 19 ATK checks to drop on WAN ports. Highest value, lowest effort.
 
 ## IPv6 classes
-v6 is routed, not NATed: the ASIC forwards it and nftables does not see it (ROUTING-OFFLOAD.md:129), so any bogus v6 not dropped is delivered. Only `DMAC_MISMATCH_ACT` is written on `L3_IP6UC_ROUTE_CTRL`; `IP6_HDR_ERR_ACT` = 3.
+v6 is routed, not NATed: the ASIC forwards it and nftables does not see it (ROUTING-OFFLOAD.md:129), so any bogus v6 not dropped is delivered. Live `L3_IP6UC_ROUTE_CTRL`: `DMAC_MISMATCH_ACT` = 3 (forward, bridge), `IP6_HDR_ERR_ACT` = 0 (drop).
 - src ::: legal only in DAD (on-link, bridged). Drop when routed (dst_mac = router MAC).
 - dst :: and ::1 src/dst: `BAD_DIP_ACT` drop for ::1 dst verified (check h); add :: and src tests.
 - ::ffff:0:0/96, 2002::/16, fec0::/10: PIE drop, never on the wire / deprecated.
@@ -54,8 +78,8 @@ v6 is routed, not NATed: the ASIC forwards it and nftables does not see it (ROUT
 - fc00::/7 ULA leaving the WAN: scope by ingress port or WAN prefix; test LAN uses fd99:1::/fd99:2:: and must pass LAN to LAN.
 - ff01::/16, ff02::/16 routed: PIE drop with dst_mac = router MAC; ND (ff02::1:ffxx) and MLD (ff02::16) stay on-link and open.
 - hop limit <= 1: keep trap (ICMPv6 time exceeded).
-- Hop-by-hop header: set UC action to drop; keep MLD alive.
-- Routing header type 0: UC routing-header action to drop (verify the field exists on 0xAB50), reason 84.
+- Hop-by-hop header: `HBH_ACT` = 1 trap live, `HBH_ERR_ACT` = 2 forward (UC6), same on MC6; set UC to 0 drop; keep MLD alive (MC6 stays trap+bridge).
+- Routing header: field `HDR_ROUTE_ACT` exists on 0xAB50 (v6 UC) and 0xAB58 (v6 MC); live 1 trap (UC) and trap+bridge (MC); set UC to 0 drop, reason 84. Not applied.
 - Rogue RA (LAN or WAN side): no chip mechanism (no ICMP type key); needs `FLOW_DISSECTOR_KEY_ICMP` in `otto_tc.c` or nftables on the CPU.
 - ICMPv6 PMTUD (type 2), time exceeded (3), param problem (4), ND: must stay open (RFC 4890). No blanket `ip_proto icmpv6` drop; a per-type allow cannot be written without a `pass` action and the ICMP key.
 - v6 PIE budget is 512; per-port installs multiply the set (rules attach per ingress port).
@@ -91,8 +115,8 @@ v6 is routed, not NATed: the ASIC forwards it and nftables does not see it (ROUT
 - PIE capacity probes (`pie_capacity_probe.py`, `pie_order_probe.py`, `pie_trap_diag.py`) assume an empty PIE; run them with the set disabled.
 
 ## Open items
-1. Encoding of the `*_ACT` fields and the UC field list: read from the SDK (`scripts/sdk_regdump.py`).
-2. Live values of 0xAB4C, 0xAB50, 0xAB44, 0xAB7C, 0xA1AC, 0x9E60 on a booted image (read-only).
-3. Do the L3 exception controls act in NAT mode (`l3_default_v4=0`)? If not, PIE is the only v4 option on a NAT box.
+1. Done 2026-12-09: action-code encodings and field lists (Action codes above); live values of all policy registers (Live values above).
+2. Hit test of the ATK drops: register path verified on an unlinked port only; needs a cabled port plus a crafted frame (LAND, NULL, XMAS) and `_STS` / drop counter 48.
+3. Do the L3 exception controls act in NAT mode (`l3_default_v4=0`)? Not measured. Test: NAT-mode bench, frame to the router MAC with DIP 127.0.0.2, `drop_counters.py` delta of reason 19 (L3_BAD_IP). If not, PIE is the only v4 option on a NAT box.
 4. RA guard and the ICMPv6 allow list need the ICMP flower key or `pass`; until then only ICMP-type-independent classes go in.
 5. Owner decisions U/I/H/P/R/S (ROUTING-OFFLOAD.md:167-173) gate the v6 rules.
