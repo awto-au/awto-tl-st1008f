@@ -1,0 +1,8 @@
+# st1008f-metricsd gauge names: <node>.<hwmon>.<field> and <node>.load1 (node = hostname, '-' -> '_').
+mappings:
+  - {match: "*.*.temp_mC",  match_metric_type: gauge, name: st1008f_hwmon_temp_millicelsius, labels: {node: "$1", sensor: "$2"}, ttl: 15s}
+  - {match: "*.*.vcc_mV",   match_metric_type: gauge, name: st1008f_hwmon_vcc_millivolts,    labels: {node: "$1", sensor: "$2"}, ttl: 15s}
+  - {match: "*.*.bias_mA",  match_metric_type: gauge, name: st1008f_hwmon_bias_milliamps,    labels: {node: "$1", sensor: "$2"}, ttl: 15s}
+  - {match: "*.*.tx_uW",    match_metric_type: gauge, name: st1008f_hwmon_tx_microwatts,      labels: {node: "$1", sensor: "$2"}, ttl: 15s}
+  - {match: "*.*.rx_uW",    match_metric_type: gauge, name: st1008f_hwmon_rx_microwatts,      labels: {node: "$1", sensor: "$2"}, ttl: 15s}
+  - {match: "*.load1",      match_metric_type: gauge, name: st1008f_load1,                    labels: {node: "$1"}, ttl: 15s}

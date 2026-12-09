@@ -432,7 +432,7 @@ def cmd_storm_test(extra: list[str]) -> int:
     return _script("storm_test.py", extra)
 
 
-@command("REMOVED (Netdata sink on TrueNAS decommissioned 2026-12-07): was st1008f-metricsd install",
+@command("install + start st1008f-metricsd (1 s sensor gauges -> statsd_exporter on lizard)",
          args="[--ip A.B.C.D]", kind="hardware")
 def cmd_openwrt_metrics(extra: list[str]) -> int:
     return _script("openwrt_metrics.py", extra)

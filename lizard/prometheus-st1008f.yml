@@ -1,0 +1,19 @@
+# Included by /etc/prometheus/prometheus.yml via `scrape_config_files: [/etc/prometheus/scrape.d/*.yml]`.
+# Targets: /etc/prometheus/targets/st1008f-snmp.json (rendered by scripts/lizard_metrics.py).
+# 1 s: scrape_timeout 1 s = interval (Prometheus maximum); exporter's own SNMP timeout 800 ms.
+scrape_configs:
+  - job_name: st1008f_snmp
+    scrape_interval: 1s
+    scrape_timeout: 1s
+    metrics_path: /snmp
+    params: {module: [ifx], auth: [st1008f]}
+    file_sd_configs: [{files: ['/etc/prometheus/targets/st1008f-snmp.json']}]
+    relabel_configs:
+      - {source_labels: [__address__], target_label: __param_target}
+      - {source_labels: [__param_target], target_label: instance}
+      - {target_label: __address__, replacement: '127.0.0.1:9117'}
+  - job_name: st1008f_sensors
+    scrape_interval: 1s
+    scrape_timeout: 1s
+    honor_labels: true
+    static_configs: [{targets: ['127.0.0.1:9102']}]

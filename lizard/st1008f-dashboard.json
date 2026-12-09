@@ -1,0 +1,213 @@
+{
+ "uid": "st1008f",
+ "title": "st1008f switches (1 s)",
+ "schemaVersion": 39,
+ "version": 1,
+ "refresh": "5s",
+ "time": {
+  "from": "now-15m",
+  "to": "now"
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "timeseries",
+   "title": "Port RX (bit/s)",
+   "datasource": "Prometheus",
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bps"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "expr": "rate(ifHCInOctets{job=\"st1008f_snmp\",ifName=~\"lan.*\"}[5s])*8",
+     "legendFormat": "{{box}} {{ifName}}",
+     "refId": "A"
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "type": "timeseries",
+   "title": "Port TX (bit/s)",
+   "datasource": "Prometheus",
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bps"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "expr": "rate(ifHCOutOctets{job=\"st1008f_snmp\",ifName=~\"lan.*\"}[5s])*8",
+     "legendFormat": "{{box}} {{ifName}}",
+     "refId": "A"
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "timeseries",
+   "title": "SoC and PHY temperature (C)",
+   "datasource": "Prometheus",
+   "gridPos": {
+    "x": 0,
+    "y": 8,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "celsius"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "expr": "st1008f_hwmon_temp_millicelsius{sensor!~\"sfp.*\"}/1000",
+     "legendFormat": "{{node}} {{sensor}}",
+     "refId": "A"
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "type": "timeseries",
+   "title": "SFP temperature (C)",
+   "datasource": "Prometheus",
+   "gridPos": {
+    "x": 12,
+    "y": 8,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "celsius"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "expr": "st1008f_hwmon_temp_millicelsius{sensor=~\"sfp.*\"}/1000",
+     "legendFormat": "{{node}} {{sensor}}",
+     "refId": "A"
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "type": "timeseries",
+   "title": "SFP TX power (uW)",
+   "datasource": "Prometheus",
+   "gridPos": {
+    "x": 0,
+    "y": 16,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "expr": "st1008f_hwmon_tx_microwatts",
+     "legendFormat": "{{node}} {{sensor}}",
+     "refId": "A"
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "type": "timeseries",
+   "title": "SFP RX power (uW)",
+   "datasource": "Prometheus",
+   "gridPos": {
+    "x": 12,
+    "y": 16,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "expr": "st1008f_hwmon_rx_microwatts",
+     "legendFormat": "{{node}} {{sensor}}",
+     "refId": "A"
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "type": "timeseries",
+   "title": "SFP Vcc (mV) / bias (mA)",
+   "datasource": "Prometheus",
+   "gridPos": {
+    "x": 0,
+    "y": 24,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "expr": "st1008f_hwmon_vcc_millivolts or st1008f_hwmon_bias_milliamps",
+     "legendFormat": "{{node}} {{sensor}} {{__name__}}",
+     "refId": "A"
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "type": "timeseries",
+   "title": "Load average 1 min",
+   "datasource": "Prometheus",
+   "gridPos": {
+    "x": 12,
+    "y": 24,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "expr": "st1008f_load1",
+     "legendFormat": "{{node}}",
+     "refId": "A"
+    }
+   ]
+  }
+ ]
+}

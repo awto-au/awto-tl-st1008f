@@ -134,8 +134,12 @@ End-to-end workflow: [../README.md#workflow](../README.md#workflow).
 - If SSH is unavailable on sw2, `./dev.py console-logs --interrupt` interrupts the foreground console command, captures both buffers through the daemon, and restores kernel console logging. Files are saved under `tmp/switch-logs/console-<ts>/`.
 
 ### openwrt_metrics.py
-- Purpose: install + start `st1008f-metricsd` (1 s SoC/SFP DDM gauges to Netdata statsd on TrueNAS; REMOVED, TrueNAS decommissioned 2026-12-07) on a running OpenWrt (docs/MONITORING.md). Any unit.
-- Run: `./dev.py openwrt-metrics [--ip A.B.C.D]`. Log: `tmp/logs/openwrt_metrics.log`.
+- Purpose: install + start `st1008f-metricsd` (1 s SoC/SFP DDM gauges to statsd_exporter on lizard; `--conf-only` for the lab unit) on a running OpenWrt (docs/MONITORING.md). Any unit.
+- Run: `./dev.py openwrt-metrics [--ip A.B.C.D] [--conf-only]`. Log: `tmp/logs/openwrt_metrics.log`.
+
+### lizard_metrics.py
+- Purpose: deploy/check the collector on lizard (snmp_exporter, statsd_exporter, Prometheus jobs, Grafana dashboard; docs/MONITORING.md). Needs sudo on lizard.
+- Run: `python3 scripts/lizard_metrics.py install|status|verify`. Log: `tmp/logs/lizard_metrics.log`. Tests: `scripts/test_lizard_metrics.py`.
 
 ### openwrt_hostname.py
 - Purpose: hostname (+ snmpd sysName) = registry box name from `boards.HOSTNAMES` (st1008f-1, st1008f-2). Any unit.

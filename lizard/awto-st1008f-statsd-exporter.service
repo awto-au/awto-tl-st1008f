@@ -1,0 +1,16 @@
+[Unit]
+Description=statsd_exporter for st1008f-metricsd (TCP 8125 in, 127.0.0.1:9102 out)
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/local/bin/statsd_exporter --statsd.listen-tcp=:8125 --statsd.listen-udp= --statsd.mapping-config=/etc/awto-st1008f/statsd-mapping.yml --web.listen-address=127.0.0.1:9102
+Restart=on-failure
+# switches are the only senders; no auth on statsd, so limit peers to the two units + loopback
+IPAddressDeny=any
+IPAddressAllow=localhost
+IPAddressAllow=192.168.25.48
+IPAddressAllow=192.168.25.56
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=snmp_exporter for the st1008f switches (ifXTable, 1 s)
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+LoadCredential=snmp.yml:/etc/awto-st1008f/snmp.yml
+ExecStart=/usr/local/bin/snmp_exporter --config.file=%d/snmp.yml --web.listen-address=127.0.0.1:9117
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,30 @@
+# snmp_exporter config for the switches: ifXTable columns only (docs/MONITORING.md).
+# Placeholder is replaced by scripts/lizard_metrics.py at install (lizard copy is mode 600, read via LoadCredential).
+auths:
+  st1008f:
+    community: @COMMUNITY@
+    version: 2
+modules:
+  ifx:
+    timeout: 800ms
+    retries: 0
+    max_repetitions: 25
+    walk:
+      - 1.3.6.1.2.1.31.1.1.1.1    # ifName
+      - 1.3.6.1.2.1.31.1.1.1.6    # ifHCInOctets
+      - 1.3.6.1.2.1.31.1.1.1.10   # ifHCOutOctets
+      - 1.3.6.1.2.1.31.1.1.1.7    # ifHCInUcastPkts
+      - 1.3.6.1.2.1.31.1.1.1.11   # ifHCOutUcastPkts
+      - 1.3.6.1.2.1.31.1.1.1.15   # ifHighSpeed
+    metrics:
+      - &m
+        name: ifHCInOctets
+        oid: 1.3.6.1.2.1.31.1.1.1.6
+        type: counter
+        help: Octets received (IF-MIB ifXTable)
+        indexes: [{labelname: ifIndex, type: gauge}]
+        lookups: [{labels: [ifIndex], labelname: ifName, oid: 1.3.6.1.2.1.31.1.1.1.1, type: DisplayString}]
+      - {<<: *m, name: ifHCOutOctets, oid: 1.3.6.1.2.1.31.1.1.1.10, help: Octets sent}
+      - {<<: *m, name: ifHCInUcastPkts, oid: 1.3.6.1.2.1.31.1.1.1.7, help: Unicast packets received}
+      - {<<: *m, name: ifHCOutUcastPkts, oid: 1.3.6.1.2.1.31.1.1.1.11, help: Unicast packets sent}
+      - {<<: *m, name: ifHighSpeed, oid: 1.3.6.1.2.1.31.1.1.1.15, type: gauge, help: Link speed in Mbit/s}

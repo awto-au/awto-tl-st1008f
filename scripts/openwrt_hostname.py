@@ -41,7 +41,7 @@ def main() -> int:
         return 2
     r = subprocess.run([*SSH, f"root@{a.ip}",
                         f"uci set system.@system[0].hostname='{name}'; uci commit system; "
-                        # snmpd keeps its own sysName (Netdata names SNMP nodes by it)
+                        # snmpd keeps its own sysName (Prometheus labels come from the target IP, not sysName)
                         f"uci -q get snmpd.@system[0] >/dev/null && {{ uci set snmpd.@system[0].sysName='{name}'; "
                         "uci commit snmpd; /etc/init.d/snmpd restart; }; "
                         "/etc/init.d/system reload; sleep 1; cat /proc/sys/kernel/hostname"],
