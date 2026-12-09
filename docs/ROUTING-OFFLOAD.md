@@ -280,6 +280,16 @@ OpenWrt-on-7.3 (linux-next 20261009, SMP, `ramload openwrt-ours`), one 10G SR in
 - Found on this pass: `nd_tbl` is only a template on next-20261009 (per-netns ND tables); the first v6 route add oopsed in `neigh_lookup`. Fixed in `300-10` (macro to `nd_table(&init_net)`).
 - `check-log`: CLEAN.
 
+## Routed 1G peer, CPU path (2026-12-09, #190)
+
+- Conditions: sw2 flash rc6k (md5 `b72606b99f0de67091323449b5f612c3`, 7.4-rc6, slot a), `l3_onlink` / `l3_default_v4` / `l3_default_v6` all 0 (CPU routing), `mode route` (no NAT, no flowtable), selwyn load1 6.1 / 7.4 on 16 CPUs (flagged uncontrolled), one run per direction, `scripts/nat_bench_peer.py`, logs `tmp/logs/nat_bench_peer.log`, `tmp/logs/nat_bench.jsonl`.
+- Path: selwyn enp6s0 (10G, sw2 lan4) VLAN 991 netns natlan 10.99.1.2 -> sw2 switch.991 10.99.1.1 -> routed -> switch.1 192.168.25.56 -> house LAN -> lizard eno1 (1000 Mb/s) 192.168.25.11. Peer route `10.99.1.0/24 via 192.168.25.56` added for the run and deleted after.
+- Routed, not bridged: ping natlan -> lizard TTL 63 (3/3); no NAT (peer sees 10.99.1.2).
+- iperf3 -P4 -t10 -O2: forward (selwyn -> lizard) 941.4 Mbit/s, 115 retransmits; reverse (-R) 927.2 Mbit/s, 0 retransmits. iperf bytes tx / rx fwd 1178730496 / 1178206208, rev 1166802944 / 1158938624.
+- sw2 CPU during the runs: cpu0 62 % / 90 % busy (softirq 60 % / 89 %), cpu1 9 % / 13 %; irq/s 26 k / 58 k. The `eth0` pps counters in the row read ~20-55 pps (not the CPU-port rate; not used).
+- 1G line rate (~941 Mbit/s TCP goodput) reached through the CPU routing path; the 10G side is not the limit. The reverse run is near CPU saturation (cpu0 softirq 89 %).
+- 10G peer (woomera) down: 10G routed test with a real peer stays open (#190).
+
 ## Pending
 
 - True all-port routed test (ingress ≠ egress port, #22) needs a clean **second 10G endpoint** — host has one 10G SFP+ (single-port ConnectX), twin is SFP+-only.
