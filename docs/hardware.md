@@ -33,6 +33,9 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
   - Upstream diff r36962 → 1daf141 touching the PHY path: only `hack-6.18/726` (Aquantia USXGMII provisioning, ea3d1aeb5d). Not proven to be the cause.
 - **2.5G link works** (2026-10-13T09:35+11:00, sw2 flash OpenWrt main 1daf141 / 6.18.55, cage 2 FS SFP-10G-T ↔ Selwyn enp5s0 RTL8125): `lan2: Link is Up - 2.5Gbps/Full - flow control rx/tx` 40 s after boot (host side 10GBASE-R, pause rate matching); host `Speed: 2500Mb/s`. No link while sw2 sits in U-Boot (the module powers its PHY down with TX-disable asserted).
   - iperf3 host ↔ sw2 over IPv6 link-local (`%enp5s0`, no routing change): host→sw2 350 Mbit/s (41 retrans), sw2→host 222 Mbit/s = sw2's CPU path ceiling, not the link. A wire-speed 2.5G test needs a second host behind sw2 (#90).
+- **Mode list (#210, 2026-12-09T11:50+11:00, sw2 lan3/lan4 on 7.4-rc6, `ethtool` read-only):** Supported/Advertised = 1000/2500/5000/10000baseT/Full (no 10/100/half, masked by 300-56) **plus** 1000baseKX, 10000baseKX4, 10000baseKR from the AQR113C PMA abilities. The reported "1000baseT/Full only" did not reproduce; the defect is the three backplane modes.
+  - Fix: 300-64 `aqr113c_get_features()` clears KX/KX4/KR and 10/100. Only the AQR113C entry; GLC-T (88E1111) and fibre unchanged. Verify after flash: `ethtool lan3`.
+  - U-Boot: no module mode list exists (`cmd_rtk.c` handles only the 88E1111 reg 4 10/100 clear), no twin needed.
 - Suspect second defect: `rtldsa_93xx_phylink_mac_link_up` sets `RTL930X_FORCE_EN` only for the CPU port and phy-handle ports, so SFP ports may ignore rate-matching pause at 10G.
 
 ### SFP module behaviour (observed 2026-10-10 to 2026-10-13; our U-Boot `rtk sfp`)
