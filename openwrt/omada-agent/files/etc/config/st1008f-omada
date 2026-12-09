@@ -1,0 +1,19 @@
+config agent 'main'
+	option enabled '0'
+	# Omada controller IPv4; unicast only, no broadcast discovery
+	option controller ''
+	# empty = 02: + low 5 bytes of eth0
+	option mac ''
+	option inform_interval '10'
+	list interface 'lan1'
+	list interface 'lan2'
+	list interface 'lan3'
+	list interface 'lan4'
+	list interface 'lan5'
+	list interface 'lan6'
+	list interface 'lan7'
+	list interface 'lan8'
+	# optional managed-reconnect credentials (site Device Account)
+	option controller_id ''
+	option managed_username ''
+	option managed_password ''

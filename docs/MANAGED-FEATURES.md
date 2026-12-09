@@ -294,10 +294,20 @@ Wire format:
 - Discovery: broadcast UDP 29810, 4-byte big-endian length + JSON; MAC in the header, IP in `body.deviceInfo`; the device takes the controller address from the UDP reply source. Corroborated by `github.com/chrstnwhlrt/omada-discovery-proxy`.
 - Management/adoption: TCP 29814 + HTTPS 8043.
 - Adopt response: `deviceInfo{model, modelVer, hwVer, hwId, oemId, sn, ip, fwVer}` + `devCap` + `portCap` + `poeCap` + `lagCap` + component-version map + `controllerSetting`.
-- Open: the 8043 handshake and message signing (controller strings: "osg unsupport signature components"). Next step = LAN capture of a real adoption (owner's OC200 + Omada switches).
+- v6.3.0.45 (sandbox, 2026-12-09): adoption is TLS 29814 only (no 8043 handshake, no message signing); the device proves the Device Account with `SHA256(SHA256(user+MD5(pw))+randomKey)` and needs no client cert while `secureCap` is omitted. Firmware download is the only 8043 use. Detail and the Rust agent: awto-omada `agent/README.md`.
 - TP-Link 8-port switch GPL tarball: not downloadable from the research environment; the device agent is likely absent from GPL anyway.
 
-Agent build order: 8043 handshake/signing → model string + component map → config translation (port profiles / VLANs → DSA + uci) as one OpenWrt package.
+Agent build order: ~~8043 handshake/signing~~ (not needed, above) → model string + component map (done: synthetic `SG2008XF`, 8x SFP+, observe-only components) → config translation (port profiles / VLANs → DSA + uci) as one OpenWrt package.
+
+#### Omada agent on the switch (#79, M0 sandbox only)
+
+- Agent: awto-omada `agent/` (Rust, observe-only). Cross-build `scripts/build_omada_agent.py` (nightly `-Zbuild-std`, OpenWrt mips_24kc musl toolchain): 1,183,700 B stripped, xz ~397 KB; runs under `qemu-mips-static` with the image's musl.
+- Slot budget: firmware_a/b 14,848 KiB (15,204,352 B); rc6k sysupgrade 11,272,880 B -> 3,931,472 B free; 2,747,772 B free after adding the uncompressed binary.
+- Package: `openwrt/omada-agent/files/` (procd init `st1008f-omada-agent`, UCI `/etc/config/st1008f-omada`, keep.d for `/etc/st1008f-omada.state`). Disabled: no rc.d link, `enabled '0'`, empty `controller`.
+- Overlay (binary + `tl-st1008f.json` capability from awto-omada) is staged to `tmp/omada-agent/overlay/`; `build_openwrt.py` does not include it yet.
+- Unicast only: the agent sends discovery to the configured controller address, never broadcast.
+- Synthetic identity: model `SG2008XF`, MAC `02:` + low 5 bytes of eth0 (locally administered), `hwId`/`oemId` synthetic (no firmware catalog match), no `upgrade` component.
+- Not deployed to sw1/sw2; no image built.
 
 ### Stacking
 

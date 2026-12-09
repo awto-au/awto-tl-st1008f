@@ -1,0 +1,44 @@
+#!/bin/sh /etc/rc.common
+# Omada observe-only device agent (#79). Off unless: no rc.d link, uci enabled=1, controller set, binary + capability present.
+START=99
+USE_PROCD=1
+
+CONF=st1008f-omada
+RUN_JSON=/var/run/omada-agent.json
+
+# uci value or empty
+opt() { uci -q get "$CONF.main.$1"; }
+
+start_service() {
+	[ "$(opt enabled)" = 1 ] || return 0
+	local controller mac cid user pass iv
+	controller=$(opt controller)
+	[ -n "$controller" ] || { logger -t omada-agent "uci $CONF.main.controller unset; not starting"; return 0; }
+	[ -x /usr/sbin/omada-agent ] && [ -f /usr/share/omada-agent/tl-st1008f.json ] || {
+		logger -t omada-agent "binary or capability file missing; not starting"; return 0; }
+	# Synthetic device MAC: locally administered (02:), low 5 bytes of eth0, unique per unit.
+	mac=$(opt mac)
+	[ -n "$mac" ] || mac="02:$(cut -d: -f2-6 /sys/class/net/eth0/address)"
+	cid=$(opt controller_id); user=$(opt managed_username); pass=$(opt managed_password)
+	iv=$(opt inform_interval); [ -n "$iv" ] || iv=10
+	umask 077
+	{
+		printf '{"controller":"%s","mac":"%s","interfaces":[' "$controller" "$mac"
+		local sep= i
+		for i in $(uci -q get $CONF.main.interface); do printf '%s"%s"' "$sep" "$i"; sep=,; done
+		printf '],"capability_file":"/usr/share/omada-agent/tl-st1008f.json","state_file":"/etc/st1008f-omada.state"'
+		printf ',"inform_interval_secs":%s,"insecure_tls":true' "$iv"
+		[ -n "$cid" ] && printf ',"controller_id":"%s","managed_username":"%s","managed_password":"%s"' "$cid" "$user" "$pass"
+		printf '}\n'
+	} > "$RUN_JSON"
+	procd_open_instance
+	procd_set_param command /usr/sbin/omada-agent --config "$RUN_JSON"
+	procd_set_param nice 10
+	procd_set_param respawn 3600 5 0
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_reload_trigger "$CONF"
+}

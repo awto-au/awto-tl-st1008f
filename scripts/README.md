@@ -687,3 +687,7 @@ Log: `tmp/logs/patch_rebase.log`.
 - Run: `python3 scripts/iperf_hwloop.py [--dur 10] [--udp-mbit 1000]`.
 - Line-rate iperf3 from selwyn (netns on VLANs 991/992) through sw2, ASIC-switched out lan3 -> cable -> lan6 and back. Loop detect off on both switches for the run, watchdogs + restore.
 - Log: `tmp/logs/iperf_hwloop.log`.
+
+### build_omada_agent.py
+- Purpose: cross-build the awto-omada Rust agent for the switch (mips_24kc musl, nightly `-Zbuild-std`) and stage the overlay `tmp/omada-agent/overlay/` (`openwrt/omada-agent/files` + binary + capability JSON); prints size vs the 14,848 KiB slot (#79).
+- Run: `ST1008F_OPENWRT_TREE=<tree> python3 scripts/build_omada_agent.py` (`AWTO_OMADA_REPO` default `../awto-omada`). Log `tmp/logs/build_omada_agent.log`. Builds no image.
