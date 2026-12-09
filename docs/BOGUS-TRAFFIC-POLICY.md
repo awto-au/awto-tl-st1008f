@@ -37,7 +37,8 @@ Source: repo review + live register read 2026-12-09 (sw2, flash rc6i, 7.4-rc6, `
 - Storm control (STORM-PROTECTION.md, 300-26): rate limiter, not a class filter; BPDU/RMA/RTKPKT bypass on.
 - Attack prevention: `ATK_PRVNT_PORT_EN` 0xA1A8, `ATK_PRVNT_CTRL` 0xA1AC, `ATK_PRVNT_STS` 0xA1C4; 19 checks (DA=SA, LAND, blat, POD, smurf, SYN+FIN, NULL, XMAS, IPV4_INVLD, ARP_INVLD, ...), per port, drop or trap; stock off, ours unused.
   - `PORT_EN` is a per-port bit; the check bits and drop/trap bit in `_CTRL`/`_ACT` are global. `IPV4_INVLD` and `ARP_INVLD` exist only in `_STS` (ARP action in `_ARP_INVLD_PORT_ACT`), no `_CTRL` bit.
-  - Register write + readback + restore verified on sw2 lan1 (p0, no link): `PORT_EN` bit 0, `_CTRL` = 0xF01F (DA=SA, LAND, UDP/TCP blat, POD, NULL, XMAS, SYN+FIN, SYN+RST), `_ACT` 0 = drop; read back as written, originals restored identical (`policy_regs.py --atk-test 1`). No frame sent: a hit test needs a cabled port; `_STS` stayed 0.
+  - Register write + readback + restore verified on sw2 lan1 (p0, no link): `PORT_EN` bit 0, `_CTRL` = 0xF01F (DA=SA, LAND, UDP/TCP blat, POD, NULL, XMAS, SYN+FIN, SYN+RST), `_ACT` 0 = drop; read back as written, originals restored identical (`policy_regs.py --atk-test 1`).
+  - Hit test on a cabled port: see Hit tests below.
 - uRPF: `L3_PORT_IP_ROUTE_CTRL` 0xAB7C, `L3_PORT_IP6_ROUTE_CTRL` 0xABF0, `URPF_BASE_SEL`; per port, fields `URPF_CHK_EN`, `URPF_CHK_MODE`, `URPF_DFLT_ROUTE_EN`, `URPF_FAIL_ACT`; all 0 live.
 - Per-route HW counters `L3_ENTRY_COUNTER_CTRL` 0xAC64 / `_DATA` 0xAC74: 4 sets, 64-bit; unused.
 - PIE / tc flower (ROUTING-OFFLOAD.md:127-198, 300-37):
@@ -45,15 +46,37 @@ Source: repo review + live register read 2026-12-09 (sw2, flash rc6i, 7.4-rc6, `
   - Actions: drop, trap, redirect, mirred, vlan; `pass` and `goto` refused.
   - Capacity 1024 v4 / 512 v6 distinct /32 or /128 rules; rules per ingress port; lowest prio wins; trap works as a permit (100/100 with `nat_bench.py mode route`).
   - Hit counters via tc stats (hardware).
-- NAT mode: `l3_default_v4` stays 0, the chip L3 forwards nothing, every packet reaches the CPU. Whether the L3 exception controls act in NAT mode (router-MAC lookup) is inferred yes, not measured (needs `nat_bench` netns setup and a counter-19 delta; open item 3).
+- NAT mode: `l3_default_v4` stays 0, the chip L3 forwards nothing, every packet reaches the CPU. The L3 exception controls still act on frames to the router MAC: measured, see Hit tests below.
+
+## Hit tests (sw2, 2026-12-09, flash rc6i, kernel 7.4-rc6, default clocks, `scripts/policy_hit_test.py`, log `tmp/logs/policy_hit_test.log`)
+- Bench: selwyn 10G NIC direct on sw2 lan8 (p27, 10000 Mb/s), `NAT_SW_PORT=lan8 nat_bench.py setup` + `mode route`; `l3_default_v4=0`, `l3_onlink=0` (CPU routes); fw4 forward rule accepts the test SVIs. Frames are raw AF_PACKET from netns natlan (VLAN 991) to the router MAC, routed to 10.99.2.2 in netns natwan (VLAN 992), where a second raw socket counts arrivals. nat_bench state torn down afterwards.
+- Counters: `drop_counters.py` read-clear before each phase, one phase per case, 10 frames per class plus 10 control SYNs. 1 phase = 1 run, no repeats.
+
+### ATK (open item 2, done)
+- Set written on p27 only: `_CTRL` 0x7003 (DA=SA, LAND, NULL, XMAS, SYN+FIN), `_ACT` 0 (drop), `PORT_EN` 0x08000000. Read back as written; originals (all 0x0) restored and read back identical; `_STS` back to 0 after the run.
+- ATK off (baseline and after restore): 10/10 of every class reach natwan, drop counters empty.
+- ATK on, NULL and XMAS with TCP seq 0: LAND 0/10, SYN+FIN 0/10, NULL 0/10, XMAS 0/10 at natwan, control SYN 10/10. Drop counter 48 ATTACK_PREVENT = 40. `_STS` = 0x7002 (SYN_FIN, XMAS, NULL, LAND). `switch.991` rx +11 (10 control + sentinel).
+- NULL and XMAS frames with TCP seq 1 are not matched (first run: 20/20 passed, counter 48 = 20, `_STS` 0x4002 = SYN_FIN + LAND). The chip's NULL/XMAS checks need seq 0 (classic scan signature), not the flags alone.
+- DA=SA not hit-tested: a frame with SA = router MAC would move the router MAC in the FDB.
+- Control SYN is never dropped; the checks cannot hit normal test traffic (iperf3 sets seq and ACK).
+
+### L3 exception controls in NAT mode (open item 3, done)
+- Yes, they act: with `l3_default_v4=0` the frames to the router MAC are dropped in hardware before the CPU (`switch.991` rx +11 per phase = 10 control + sentinel only).
+- 10 frames each, TTL 64, TCP SYN, to the router MAC:
+  - A DIP 127.0.0.2, SIP 10.99.1.2: 0 at natwan, reason 19 L3_BAD_IP = 10.
+  - B SIP 127.0.0.1, DIP 10.99.2.2: 0 at natwan, reason 19 = 10.
+  - C SIP 127.0.0.1, DIP 127.0.0.2: 0 at natwan, reason 19 = 10.
+  - D bad IPv4 header checksum, valid addresses: 0 at natwan, reason 18 IP4_IP6_HEADER_ERROR = 10.
+  - Control SYN: 10/10 at natwan in every phase, no drop reason.
+- Result: `BAD_DIP`/`BAD_SIP` (0xAB4C, both 0 = drop live) and `IP_HDR_ERR` (0xAB44, 0 = drop) work on a NAT box with chip defaults; PIE is not needed for 127/8 as a source or destination.
 
 ## IPv4 classes
 Legend: HW = already in hardware.
 - src 0.0.0.0/8: invalid. `ZERO_SIP_ACT` = 0 drop live on UC v4/v6 and MC. Not tested per frame.
-- src 127/8, 224/4, 240/4, 255.255.255.255: martian source. `BAD_SIP_ACT` = 0 drop live (0xAB4C), so HW drops what the chip classes as a bad SIP; the class set is not in the SDK, not tested per prefix. Test with `l3_offload_h.py`-style frames, else PIE.
+- src 127/8, 224/4, 240/4, 255.255.255.255: martian source. `BAD_SIP_ACT` = 0 drop live (0xAB4C), so HW drops what the chip classes as a bad SIP; src 127.0.0.1 verified dropped (counter 19, NAT mode); 224/4, 240/4, 255.255.255.255 not tested per prefix. Test with `l3_offload_h.py`-style frames, else PIE.
 - src RFC1918 / 100.64/10 from WAN: spoof. uRPF strict on the WAN port, or PIE on the WAN ingress port only (test LAN is 10.99.x).
 - src 169.254/16: PIE rule. HW no.
-- dst 127/8: `BAD_DIP_ACT` drop, chip default, HW yes (check h). Pin the register in the driver, add a counter.
+- dst 127/8: `BAD_DIP_ACT` drop, chip default, HW yes (check h; also NAT mode, counter 19, Hit tests). Pin the register in the driver, add a counter.
 - dst 0.0.0.0/8: not covered by `BAD_DIP_ACT` (0.0.0.1 forwarded 2/2). Trap row exists only while `l3_default_v4=1` (`otto_l3_martian_sync()`). Hardware drop works as a PIE rule `tc flower skip_sw dst_ip 0.0.0.0/8 action drop` per ingress port (#195, check h; [ROUTING-OFFLOAD.md](ROUTING-OFFLOAD.md)); not yet installed by default.
 - dst 240/4, 255.255.255.255 in a unicast frame: not tested. Extend `l3_offload_h.py`.
 - dst 169.254/16, RFC1918 toward WAN: ASIC cannot tell WAN from LAN except by ingress port; PIE per LAN port.
@@ -61,10 +84,10 @@ Legend: HW = already in hardware.
 - dst 255.255.255.255 / directed broadcast: BC storm meter 10000 pps. DHCP discover must reach the CPU, so scope the rule by dst_mac = router MAC.
 - TTL <= 1: do NOT drop; traceroute and ICMP time-exceeded need the CPU (trap).
 - IP options: `HDR_OPT_ACT` = 2 live (forward, route), reason 21; set 0 (drop) for UC and MC (register write; tc cannot match options). Not applied.
-- Malformed header: `IP_HDR_ERR_ACT` live = 0 (drop, multicast stays bridged); the SDK construct writes 3 (forward MC bridged, UC dropped), not what is live. Counter 18 not exercised.
+- Malformed header: `IP_HDR_ERR_ACT` live = 0 (drop, multicast stays bridged); the SDK construct writes 3 (forward MC bridged, UC dropped), not what is live. Bad IPv4 header checksum to the router MAC: dropped, counter 18 (Hit tests).
 - Fragments: legitimate, NAT handles them; do not drop generally.
 - DMAC != router MAC: `DMAC_MISMATCH_ACT`, reason 20, HW yes.
-- LAND, smurf, blat, POD, SYN+FIN, XMAS, NULL: set all 19 ATK checks to drop on WAN ports. Highest value, lowest effort.
+- LAND, smurf, blat, POD, SYN+FIN, XMAS, NULL: set ATK checks to drop on WAN ports. LAND, SYN+FIN, NULL, XMAS verified in hardware (Hit tests); smurf, blat, POD not hit-tested. Highest value, lowest effort.
 
 ## IPv6 classes
 v6 is routed, not NATed: the ASIC forwards it and nftables does not see it (ROUTING-OFFLOAD.md:129), so any bogus v6 not dropped is delivered. Live `L3_IP6UC_ROUTE_CTRL`: `DMAC_MISMATCH_ACT` = 3 (forward, bridge), `IP6_HDR_ERR_ACT` = 0 (drop).
@@ -116,7 +139,7 @@ v6 is routed, not NATed: the ASIC forwards it and nftables does not see it (ROUT
 
 ## Open items
 1. Done 2026-12-09: action-code encodings and field lists (Action codes above); live values of all policy registers (Live values above).
-2. Hit test of the ATK drops: register path verified on an unlinked port only; needs a cabled port plus a crafted frame (LAND, NULL, XMAS) and `_STS` / drop counter 48.
-3. Do the L3 exception controls act in NAT mode (`l3_default_v4=0`)? Not measured. Test: NAT-mode bench, frame to the router MAC with DIP 127.0.0.2, `drop_counters.py` delta of reason 19 (L3_BAD_IP). If not, PIE is the only v4 option on a NAT box.
+2. Done 2026-12-09: ATK hit test (Hit tests above). Open: smurf, blat, POD, DA=SA frames; ATK on a port that also carries real traffic.
+3. Done 2026-12-09: L3 exception controls act in NAT mode (Hit tests above). Open: dst 0/8, 240/4, 255.255.255.255 and v6 equivalents per frame.
 4. RA guard and the ICMPv6 allow list need the ICMP flower key or `pass`; until then only ICMP-type-independent classes go in.
 5. Owner decisions U/I/H/P/R/S (ROUTING-OFFLOAD.md:167-173) gate the v6 rules.
