@@ -226,6 +226,8 @@ CONFIG_PACKAGE_tc-full=y
 CONFIG_PACKAGE_kmod-netconsole=y
 CONFIG_PACKAGE_ethtool-full=y
 CONFIG_PACKAGE_lldpd=y
+CONFIG_PACKAGE_dnsmasq=y
+CONFIG_PACKAGE_odhcpd-ipv6only=y
 # CONFIG_PACKAGE_ustp is not set
 CONFIG_KERNEL_DYNAMIC_DEBUG=y
 CONFIG_KERNEL_PERF_EVENTS=y
@@ -678,6 +680,28 @@ AFTER_NETWORK = [
 ]
 
 
+# Installed, no rc.d link at image build (default dhcp config serves lan; router profile = #215).
+# IPKG_INSTROOT is set only while the image is built: on the box `/etc/init.d/<n> enable` still works.
+BUILD_OFF = [
+    ("dnsmasq", "package/network/services/dnsmasq/files/dnsmasq.init"),
+    ("odhcpd", "package/network/services/odhcpd/files/odhcpd.init"),
+]
+
+
+def init_build_off(dst: Path) -> None:
+    for name, glob in BUILD_OFF:
+        src = TREE / glob
+        text = src.read_text()
+        text, n = re.subn(r"^(START|STOP)=(\d+)$", r'[ -n "$IPKG_INSTROOT" ] || \1=\2', text, flags=re.M)
+        if not n:
+            sys.exit(f"{name}: no START= in {src}")
+        out = dst / "etc/init.d" / name
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text)
+        out.chmod(0o755)
+        log(f"{name}: files/ += init without rc.d link at build (#215)")
+
+
 def init_after_network(dst: Path) -> None:
     for name, glob, start in AFTER_NETWORK:
         srcs = sorted(TREE.glob(glob))
@@ -709,6 +733,7 @@ def default_boot_files(on: bool) -> str:
         log("snmp-pass: overlay missing (run scripts/build_snmp_pass.py): image has no st1008f-snmp-pass binary")
     rc_common_stamps(dst)
     init_after_network(dst)
+    init_build_off(dst)
     selftest_files(dst)
     nat_tuning_files(dst)
     if not on:

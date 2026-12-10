@@ -380,3 +380,4 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 
 - rc6m = rc6l + `3cf80fe` (`st1008f-ab.sh` fwtool trailer trim, fwtool in `RAMFS_COPY_BIN`) + `dd6e197` (`st1008f-optics` re-reads slow hwmon dirs every 5th pass) + `head -c -4` (drops the `deadc0de` end marker, #212). Same snmp helper overlay.
 - `tmp/openwrt-7.4-bump35f-rc6m-flash-sysupgrade.bin` 11,535,024 B, md5 `7ff86ccec61e934a429f7d952163658f` (417 s, rc6d recipe env); ramload key `openwrt-ours-rc6m`. State: [DEFAULT-BOOT.md](DEFAULT-BOOT.md).
+- rc6n = rc6m + `dnsmasq`, `odhcpd-ipv6only` installed without rc.d links (#215, [ER605-TO-1008-MINIMAL.md](ER605-TO-1008-MINIMAL.md)). `tmp/openwrt-7.4-bump35f-rc6n-flash-sysupgrade.bin` 11,797,168 B, md5 `2ec9602e6e75ffbc4c18c8704501c8b4` (361 s, rc6d recipe env); ramload key `openwrt-ours-rc6n`; candidate, not flashed.

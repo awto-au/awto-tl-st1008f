@@ -46,15 +46,14 @@ Source: `tmp/openwrt-build/bin/targets/realtek/rtl930x/*.manifest` (local build 
 | zc fast path + flowtable feed | present (`55-st1008f-zc` hotplug; NAT.md) |
 | odhcp6c (DHCPv6 client, PD) | present |
 | netifd, dropbear, uhttpd + luci, snmpd, lldpd, collectd | present |
-| dnsmasq | MISSING (DHCPv4 server + DNS forwarder) |
-| odhcpd-ipv6only (RA, DHCPv6 server on LAN) | MISSING |
+| dnsmasq 2.93 (DHCPv4 server + DNS forwarder), odhcpd-ipv6only (RA, DHCPv6 on LAN) | installed in rc6n (candidate, not flashed), no rc.d link: not started at boot |
 | ppp, ppp-mod-pppoe | missing, not needed (WAN is DHCP) |
 | NTP client | `sysntpd` is busybox ntpd (in base); check it is enabled |
 | remote syslog | logd (base); config only |
 | VPN, DDNS, UPnP, SQM packages | missing, not needed |
 | fw4 zones, WAN/LAN network, DHCP config | no router config shipped: `lan` is 192.168.1.1 static or the default-boot fallback; `uci-defaults` carry only steering, offload, SNMP, optics; one `mgmt-fallback` input rule for `lan*` |
 
-Image size: `squashfs-sysupgrade.bin` 11,272,499 B in a 14.5 MiB (15,204,352 B) slot, headroom about 3.9 MB (manifest 2026-12-07, this build; later builds not re-measured).
+Image size (sysupgrade, 14.5 MiB = 15,204,352 B slot; rc6d recipe build 2026-12-10): rc6m 11,535,024 B, rc6n 11,797,168 B (+262,144 B = one 256 KiB step; dnsmasq 231,668 B + odhcpd 108,736 B unpacked), headroom 3,407,184 B.
 
 ## Minimal equivalents
 
@@ -71,7 +70,7 @@ Path column: ASIC = routed in the switch, bypasses nftables (ROUTING-OFFLOAD.md)
 - Packages: odhcp6c (present), odhcpd-ipv6only (add).
 - UCI: `network.wan6.proto=dhcpv6`, `reqprefix=60`, `reqaddress=try`; `network.lan.ip6assign=64`; `dhcp.lan.ra=server`, `dhcp.lan.dhcpv6=disabled`, `dhcp.lan.ra_slaac=1`, RDNSS via `dhcp.lan.dns` (default).
 - Path: routed IPv6 TCP/UDP can ride zc (`300-63`, no NAT rewrite); RA, ICMPv6, fragments CPU. ASIC v6 default routing (`l3_default_v6`) skips the firewall: leave off unless the PIE drop rules (ROUTING-OFFLOAD.md) are chosen.
-- Size: odhcpd-ipv6only small, not measured. Gap: the ER605 PD size comes from the ISP; confirm `reqprefix` against the lease (ER605 asked /60).
+- Size: odhcpd binary 108,736 B (rc6n). Gap: the ER605 PD size comes from the ISP; confirm `reqprefix` against the lease (ER605 asked /60).
 
 ### NAT (masquerade) + firewall
 - Packages: firewall4 (present).
@@ -86,7 +85,7 @@ Path column: ASIC = routed in the switch, bypasses nftables (ROUTING-OFFLOAD.md)
 ### DHCPv4 server + reservations
 - Package: dnsmasq (add).
 - UCI: `dhcp.lan.start=100 limit=50 leasetime=2h`; `dhcp.lan.dhcpv4=server`; one `config host` per reservation (`name`, `mac`, `ip`), 33 entries; `dhcp.@dnsmasq[0].domain=<local domain>`, `local=/<domain>/`, `expandhosts=1`.
-- Path: CPU (control plane, low rate). Size: not measured (dnsmasq vs dnsmasq-full: the ER605 needs no ipset/dnssec/DHCPv6 in dnsmasq, take plain `dnsmasq`). Gap: the 33 reservations come from `ip-registry.toml` (awto-terminal) and Omada; generate the `config host` list from the registry with a script, do not hand-copy.
+- Path: CPU (control plane, low rate). Size: dnsmasq binary 231,668 B (rc6n; dnsmasq vs dnsmasq-full: the ER605 needs no ipset/dnssec/DHCPv6 in dnsmasq, take plain `dnsmasq`; RA/DHCPv6 are odhcpd's job). Reservations: `scripts/dhcp_hosts_from_registry.py` renders `config host` from `ip-registry.toml` (modes reserved|both, status active|planned) to `tmp/dhcp-hosts.uci` and cross-checks `private/er605/dhcp_reservations.json` by MAC+IP.
 - Keep the same pool and lease so clients stay put at cut-over; the ER605 must be off when ours serves (one DHCP server).
 
 ### DNS
@@ -134,10 +133,16 @@ Path column: ASIC = routed in the switch, bypasses nftables (ROUTING-OFFLOAD.md)
 - PPPoE (`ppp`, `ppp-mod-pppoe`): WAN is DHCP.
 - Omada gateway adoption of the image: separate work in #215/#79; this doc covers only function.
 
+## Done (2026-12-10, #215)
+
+- Image: `dnsmasq` + `odhcpd-ipv6only` added to `SEED` in `build_openwrt.py`; image `tmp/openwrt-7.4-bump35f-rc6n-flash-sysupgrade.bin` 11,797,168 B, md5 `2ec9602e6e75ffbc4c18c8704501c8b4` (361 s, rc6d recipe env, ramload key `openwrt-ours-rc6n`). Not flashed.
+- Default off: the stock `dhcp` config serves DHCPv4 on `lan`, so `BUILD_OFF` stages the two init scripts with `START`/`STOP` set only when `IPKG_INSTROOT` is empty. Image has no `/etc/rc.d/*dnsmasq` or `*odhcpd` link (unsquashfs of the sysupgrade rootfs); `/etc/init.d/<n> enable` on the box still works. Behaviour matches rc6m (192.168.0.1 fallback, `mgmt-fallback`).
+- Reservations (`dhcp_hosts_from_registry.py`, registry vs 33 ER605 entries): 29 match by MAC+IP, 0 conflicts, 0 registry-only, 4 ER605-only: `.64` truenas (registry `legacy`, decommissioned), `.31` `.32` `.33` selwyn NICs (registry mode `static`, ER605 still has a reservation).
+
 ## Gaps needing code or a decision
 
-- Reservations: script that renders `dhcp` `config host` lines from `ip-registry.toml` (+ Omada reservations as cross-check); no code exists.
-- Image: add `dnsmasq`, `odhcpd-ipv6only` to the package set (`build_openwrt.py` `SEED` / `FEED_PKGS`); measure the size delta on the next build (headroom above).
+- Reservations: decide the 4 ER605-only entries (drop truenas; selwyn static NICs keep or drop) before cut-over.
+- Image: rc6n not yet booted or flashed; start the services only from the router profile.
 - Default router config: no uci-defaults sets WAN/LAN/zones; needs a `uci-defaults` (house router profile) that does not collide with the default-boot 192.168.0.1 fallback and the `mgmt-fallback` rule.
 - DHCP DNS `auto`: confirm what the ER605 hands out (live lease capture, not possible through the API).
 - ALG: decide yes/no; if yes the helper kmods and a stack-path exception for those flows.
