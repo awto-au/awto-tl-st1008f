@@ -101,6 +101,12 @@ static int phy_link(int cage)
 	return !!(lo & 0x04);
 }
 
+/* 1 up, 0 down, -1 unreadable (not an 88E1111): the window scan needs it, the SGMII MAC link reads up with no partner */
+int rtk_sfp_phy_link(int cage)
+{
+	return phy_link(cage);
+}
+
 static void scan(struct lc *c, bool ids)
 {
 	u8 id[96];

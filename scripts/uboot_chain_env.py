@@ -13,6 +13,7 @@
 - selftest: host-only check of the turbo profile validator (swcore keys).
 - turbo show|set PROFILE: `st1008f_turbo` in the stock env = override of the built-in turbo default (bootsel.c TURBO_DEFAULT; applied in M1 and M3, M2 stock).
   No profile (or stock values) = stock clocks in every mode; apply never writes one (owner 2026-10-13).
+- netwin-cage show|set N|off --ssh --ip A.B.C.D: `netwin_cage` in the stock env pins the M2 window to one cage, no scan (#222).
 - --ssh --ip A.B.C.D (apply, revert, turbo): from a running OpenWrt (sw1: no console) with
   `fw_setenv -s` (uboot-envtools, /etc/fw_env.config = u-boot-env mtd 0x0 0x10000, #86): one env
   write, then `fw_printenv` read-back. apply --ssh pulls the jffs2-log slot and CRC-checks it first.
@@ -58,6 +59,7 @@ VARS = {  # saved in this order; bootcmd last
 # Turbo profile (#46). Value sets mirror uboot-port clocks.c cpu_code / mem_bins / lx_pts + sram
 OBSOLETE_VARS = ("st1008f_turbo_all", "st1008f_netwin")  # removed 2026-11-18/19 (docs/MODE-SWITCH.md)
 TURBO_VAR = "st1008f_turbo"
+PIN_VAR = "netwin_cage"  # M2 window pins this cage, no scan (bootsel.c netwin, #222)
 STOCK_NOTE = "NOTE: M1 and M3 boot at the built-in turbo profile (cpu 1350, ddr 662, lx 306, sram 500), M2 at stock clocks; override: ./dev.py uboot-chain-env turbo set PROFILE|off [--ssh --ip IP] (#46)"
 TURBO_SETS = {"cpu": {800, 1000, 1050} | set(range(1100, 1426, 25)),
               "ddr": {800, 775, 750, 725, 700, 675, 662, 650, 625, 600, 550, 500, 450, 400, 350, 300},
@@ -324,7 +326,7 @@ def ssh_env(ip: str) -> dict[str, str]:
     return dict(ln.split("=", 1) for ln in out.splitlines() if "=" in ln)
 
 
-def env_ssh(ip: str, mode: str, profile: str | None, allow_fallback: bool) -> int:
+def env_ssh(ip: str, mode: str, profile: str | None, allow_fallback: bool, var: str = TURBO_VAR) -> int:
     """apply | revert | turbo over SSH: checks, one fw_setenv -s write, read-back."""
     flash_guard.check_range(0xE0000, 0x10000, f"uboot-chain-env {mode} --ssh")
     mtd = ssh(ip, "cat /proc/mtd", SSH_S * 2).decode()
@@ -356,7 +358,7 @@ def env_ssh(ip: str, mode: str, profile: str | None, allow_fallback: bool) -> in
     elif mode == "revert":
         want = {"bootcmd": "boota", "ub_ld": "", "ub_ck": "", "ub_go": ""}
     else:
-        want = {TURBO_VAR: profile, **{v: "" for v in OBSOLETE_VARS if v in env}}  # stale settings from removed features
+        want = {var: profile, **{v: "" for v in OBSOLETE_VARS if v in env}}  # stale settings from removed features
     for v in want.values():
         flash_guard.check_cmd(v)
     script = "".join(f"{k} {v}\n" if v else f"{k}\n" for k, v in want.items()).encode()
@@ -372,7 +374,7 @@ def env_ssh(ip: str, mode: str, profile: str | None, allow_fallback: bool) -> in
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("mode", choices=["test", "test-bad", "apply", "revert", "boot", "prompt", "set-mac", "turbo", "hang-test", "selftest"])
+    ap.add_argument("mode", choices=["test", "test-bad", "apply", "revert", "boot", "prompt", "set-mac", "turbo", "netwin-cage", "hang-test", "selftest"])
     ap.add_argument("--slot", choices=["a", "b"], default="b", help="hang-test: slot to boot with init=/bin/sh")
     ap.add_argument("args", nargs="*", help="set-mac: [MAC] (default random, locally administered); "
                     "turbo: show | set PROFILE")
@@ -401,6 +403,17 @@ def main() -> int:
             profile = ""  # unset st1008f_turbo: the built-in default applies
         elif a.args != ["show"]:
             ap.error("turbo show | turbo set PROFILE | turbo off (--ssh)")
+    if a.mode == "netwin-cage":
+        if not (a.ssh and a.ip):
+            ap.error("netwin-cage show | set 1-8 | off needs --ssh --ip A.B.C.D")
+        if a.args == ["show"]:
+            log(f"{PIN_VAR} on {a.ip}: {ssh_env(a.ip).get(PIN_VAR, '(unset = scan)')}")
+            return 0
+        if a.args == ["off"]:
+            return env_ssh(a.ip, "turbo", "", False, PIN_VAR)
+        if len(a.args) == 2 and a.args[0] == "set" and a.args[1] in list("12345678"):
+            return env_ssh(a.ip, "turbo", a.args[1], False, PIN_VAR)
+        ap.error("netwin-cage show | set 1-8 | off")
     if a.ssh:
         if not a.ip or a.mode not in ("apply", "revert", "turbo"):
             ap.error("--ssh --ip A.B.C.D: apply | revert | turbo only")

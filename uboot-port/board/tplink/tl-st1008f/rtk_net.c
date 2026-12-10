@@ -70,6 +70,9 @@ enum { MEDIA_NONE, MEDIA_10G, MEDIA_1G, MEDIA_2_5G, MEDIA_100M, MEDIA_DAC50, MED
 #define CLK_TRIES	20	/* stock CMU toggle retries (sds_mode_10gr_set); 3 x ready in a row ends it */
 
 static bool constructed, net_on;
+/* quick path / power-up window: the stock-text trace and per-step OK lines stay off (check-log, #221) */
+bool rtk_quiet;
+#define trace(...)	do { if (!rtk_quiet) printf(__VA_ARGS__); } while (0)
 static u8 media[NPORTS];		/* stock port10gMedia[]; 0 = NONE until network on */
 static bool admin[NPORTS];
 static bool f100m[12];			/* SDK fiber100m_info.chage_flag */
@@ -428,7 +431,7 @@ static void rx_calibrate(unsigned int sds, bool dac)
 	if (e && !strcmp(e, "0"))
 		return;
 	if (rx_idle(sds)) {
-		printf("rtk: sds %u rx cal skipped (no signal)\n", sds);
+		trace("rtk: sds %u rx cal skipped (no signal)\n", sds);
 		return;
 	}
 	rtpcs_rxcal_ctrl_init(&cal_ctrl, cal_sds, ARRAY_SIZE(cal_sds), &cal_ops);
@@ -438,7 +441,8 @@ static void rx_calibrate(unsigned int sds, bool dac)
 		s->rxcal_tries = i;
 		ret = rtpcs_930x_sds_rx_calibrate(s);
 	}
-	printf("rtk: sds %u rx cal %s (%d tries)\n", sds, ret ? "FAILED" : "ok", i - 1);
+	if (ret || !rtk_quiet)
+		printf("rtk: sds %u rx cal %s (%d tries)\n", sds, ret ? "FAILED" : "ok", i - 1);
 }
 
 static int sds_mode_set(unsigned int sds, int mode)
@@ -615,7 +619,7 @@ static void construct(void)
 	const struct sds_cfg *t;
 
 	for (i = 0; i < ARRAY_SIZE(rtcore); i++) {	/* stock banner and step order */
-		printf("%s\n", rtcore[i]);
+		trace("%s\n", rtcore[i]);
 		if (!strcmp(rtcore[i], "  NIC probe (unit 0)"))
 			sw_w(MAC_FORCE(CPU_PORT), CPU_FORCE);
 		if (!strcmp(rtcore[i], "  MAC init (unit 0)")) {	/* stock mac_driver_init order */
@@ -625,21 +629,21 @@ static void construct(void)
 		}
 	}
 	rows = RTL930X_SW_APPLY(NULL, rtl930x_sw_construct, sw_defaults_cats());	/* SDK default_init */
-	printf("    Disable PHY Polling\n");
+	trace("    Disable PHY Polling\n");
 	sw_rmw(SMI_POLL_CTRL, 0x0fffffff, 0);
 	mdelay(3);
-	printf("    PHY Reset\n");			/* no PHY on this board */
-	printf("    MAC Construct\n");		/* polarity normal (profile), raw page 6/0 */
+	trace("    PHY Reset\n");			/* no PHY on this board */
+	trace("    MAC Construct\n");		/* polarity normal (profile), raw page 6/0 */
 	for (s = 2; s <= 9; s++) {
 		hfw(s, 6, 2, 13, 13, 0);
 		hfw(s, 0, 0, 9, 9, 0);
 		hfw(s, 6, 2, 14, 14, 0);
 		hfw(s, 0, 0, 8, 8, 0);
 	}
-	printf("    Turn Off Serdes\n");
+	trace("    Turn Off Serdes\n");
 	for (s = 0; s < 12; s++)
 		rtk_mac_mode_set(s, 0x1f);
-	printf("    Serdes Construct\n");
+	trace("    Serdes Construct\n");
 	for (s = 2; s <= 9; s++) {
 		t = s & 1 ? sds_10gr_odd : sds_10gr_even;
 		n = s & 1 ? ARRAY_SIZE(sds_10gr_odd) : ARRAY_SIZE(sds_10gr_even);
@@ -647,19 +651,19 @@ static void construct(void)
 			wr(dsds(s, t[i].page), t[i].page, t[i].reg, t[i].data);
 		hfw(s, 0x1f, 0xb, 1, 1, 1);	/* mac_default_10gmedia_fiber */
 	}
-	printf("    PHY Construct\n");
-	printf("    Turn On Serdes\n");
+	trace("    PHY Construct\n");
+	trace("    Turn On Serdes\n");
 	for (s = 2; s <= 9; s++)
 		construct_force(s, M_10GR);
-	printf("    Mac_Polling_PHY Config\n");
+	trace("    Mac_Polling_PHY Config\n");
 	sw_rmw(SMI_PRVTE_POLL, 0x0fffffff, 0);
-	printf("    Enable PHY Polling\n");
+	trace("    Enable PHY Polling\n");
 	sw_rmw(SMI_POLL_CTRL, 0x0fffffff, ETHER_PMASK);
-	printf("    Misc\n");
-	printf("  PHY init (unit 0)\n");
+	trace("    Misc\n");
+	trace("  PHY init (unit 0)\n");
 	for (s = 2; s <= 9; s++)
 		dfw(s, 0, 4, 2, 2, 1);		/* phy_9300_init: fiberNwayForceLink */
-	printf("  Mgmt_dev init (unit 0) \n");
+	trace("  Mgmt_dev init (unit 0) \n");
 	rows += RTL930X_SW_APPLY(NULL, rtl930x_sw_dal, sw_defaults_cats());	/* bootloader dal_longan_init */
 	printf("rtk: switch defaults %u rows (env rtk_sw_defaults=%s)\n", rows, env_get("rtk_sw_defaults") ?: "all");
 	constructed = true;
@@ -762,10 +766,11 @@ static void network_on(bool quick)
 	ulong t0 = get_timer(0), t1;
 
 	io_err = 0;
+	rtk_quiet = quick;
 	if (!constructed)
 		construct();
 	rtk_presence_pins_gpio();	/* before cage_media/power sum read the cages (#29) */
-	printf("Please wait for PHY init-time ...\n\n");
+	trace("Please wait for PHY init-time ...\n\n");
 	for (c = 1; c <= (quick ? 1 : NCAGES); c++) {
 		port = rtk_cage_port[c - 1];
 		phy_enable(port, true);
@@ -800,7 +805,60 @@ static void network_on(bool quick)
 		       get_timer(t0));
 		rtk_led_error("sds-io");
 	}
+	rtk_quiet = false;
 	printf("rtk: network on done (%lu ms)\n", get_timer(t0));	/* the end marker scripts wait on */
+}
+
+/* Power-up window scan (bootsel.c netwin, #222): chip construct + guards without any cage; the caller
+ * brings cages up one at a time with rtk_cage_up(), waits with rtk_cage_link_wait(), parks with rtk_cage_down(). */
+void rtk_network_open(void)
+{
+	rtk_quiet = true;
+	io_err = 0;
+	if (!constructed)
+		construct();
+	rtk_presence_pins_gpio();
+	rtk_iso_guard();
+	rtk_storm_defaults();	/* #111 */
+	net_on = true;
+}
+
+void rtk_network_open_done(void)
+{
+	rtk_quiet = false;
+	if (io_err) {
+		printf("rtk: %d SerDes access errors during network open\n", io_err);
+		rtk_led_error("sds-io");
+	}
+}
+
+/* ms until cage's link is up, -1 = not up after limit_ms. Polls every 10 ms (the quick path's pace).
+ * 88E1111 copper: the MAC link reads up with no partner, so the module PHY must agree (unreadable PHY: MAC only). */
+int rtk_cage_link_wait(int cage, ulong limit_ms)
+{
+	u32 bit = BIT(rtk_cage_port[cage - 1]);
+	ulong t0 = get_timer(0), dt;
+
+	do {
+		sw_r(RTL9300_MAC_LINK_STS);	/* latched low: second read = now */
+		if ((sw_r(RTL9300_MAC_LINK_STS) & bit) && rtk_sfp_phy_link(cage) != 0)
+			return get_timer(t0);
+		mdelay(10);
+		dt = get_timer(t0);
+	} while (dt < limit_ms);
+	return -1;
+}
+
+/* SerDes of an unlinked cage off again, so two unlinked cages never face each other powered (DAC loops) */
+void rtk_cage_down(int cage)
+{
+	phy_enable(rtk_cage_port[cage - 1], false);
+}
+
+/* True when the cage's module is a copper SGMII one (its link takes a copper autoneg on top) */
+bool rtk_cage_is_sgmii(int cage)
+{
+	return media[rtk_cage_port[cage - 1]] == MEDIA_SGMII;
 }
 
 /* linkcheck: power one cage's SerDes with its module's media (a stock flow may have left it off) */
@@ -821,8 +879,11 @@ int rtk_network(int argc, char *const argv[])
 	int c;
 
 	if (!strcmp(argv[2], "on")) {
-		printf("Enable network\n");
-		network_on(argc > 3 && !strcmp(argv[3], "quick"));
+		bool quick = argc > 3 && !strcmp(argv[3], "quick");
+
+		if (!quick)
+			printf("Enable network\n");
+		network_on(quick);
 		return 0;
 	}
 	printf("Disable network\n");

@@ -7,6 +7,9 @@
  */
 
 #include <command.h>
+#include <dm.h>
+#include <i2c.h>
+#include <time.h>
 #include <env.h>
 #include <image.h>
 #include <malloc.h>
@@ -390,7 +393,8 @@ static void bb_read(void)
 }
 
 /* Power-up network window (#80), M2 only (the escape position, #46); M1/M3: no cost, no setting needed.
- * Before the autoboot window: `rtk network on`, light cage 1 only (as st1008_ramload.py laser/ports_only), 192.168.1.1, netconsole broadcast (255.255.255.255): an ESC sent
+ * Before the autoboot window: scan the cages one lit at a time (#222), keep the first with link (stock env
+ * `netwin_cage` N pins one cage, no scan), 192.168.1.1, netconsole broadcast (255.255.255.255): an ESC sent
  * to UDP :6666 stops autoboot over the network. REC_NETWIN still set at the next boot = the bring-up hung: skip once. */
 #define REC_NETWIN	(REC + 4)
 #define REC_NETWIN_MAGIC	0x4e57494e	/* "NWIN" */
@@ -398,22 +402,42 @@ static void bb_read(void)
  * any mode on the next boot and is cleared here before use, so it is never left set (#114). */
 #define REC_NETWIN_REQ	(REC + 5)
 #define REC_NETWIN_REQ_MAGIC	0x4e575251	/* "NWRQ" */
-/* rtk network on <= 15 s (host cap, ~8 s typical, st1008_ramload.py) + 7 port commands ~2 s = 17 s, x1.25 */
+/* Per cage, re-armed at each cage: one bring-up <= 15 s (host cap, st1008_ramload.py) + port/laser steps ~2 s = 17 s, x1.25 */
 #define NETWIN_WDT_MS	22000
-#define NETWIN_CAGE	1
+/* Per-cage MAC link wait, expiry = cage dark again, next cage. Fibre/DAC: stock fixed link settle 2 s
+ * (rtk_net.c SETTLE_MS) x1.25. Copper SGMII: attach to link-up 2.4 s (#178 2026-11-20) x1.25. */
+#define NETWIN_LINK_MS		2500
+#define NETWIN_LINK_MS_COPPER	3000
+#define NETWIN_PIN_VAR	"netwin_cage"
 #define NETWIN_IP	"192.168.1.1"
 #define NETWIN_NC	"255.255.255.255"	/* net.c: only 0xFFFFFFFF skips ARP; a directed .255 waits for an ARP reply nobody sends */
 #define NETWIN_STDIO	"serial@2000,nc"	/* stdio name of uart0 (DTS serial@2000); plain "serial" is rejected, errno 22 */
 /* ESC window: the far bridge port forwards 4 s after link-up (2 x forward_delay 2 s, CLAUDE.md), link-up is
  * ~0.4 s before the window opens, host ESC reaction ~1 s: 4.6 s x1.25 = 6 s (#114). Expiry: autoboot. M2 only. */
 #define NETWIN_BOOTDELAY	"6"
-static const u8 cage_port[8] = { 0, 8, 16, 20, 24, 25, 26, 27 };	/* cage 1-8 -> SDK port (docs/hardware.md) */
+
+/* Light only `cage`: laser mask first (the module PHY answers only with TX-disable released), copper modules
+ * ignore TX-disable so every other port is admin-disabled, then SerDes + module PHY. Never two cages lit. */
+static void netwin_cage_on(int cage)
+{
+	struct udevice *dev = rtk_chip(EXP_BUS, EXP_ADDR);
+	u8 out = 0xff & ~BIT(cage - 1), cfg = 0;
+	int c;
+
+	if (!dev || dm_i2c_write(dev, EXP_OUT, &out, 1) || dm_i2c_write(dev, EXP_CFG, &cfg, 1))
+		puts("netwin: laser expander not responding: cage lasers unchanged\n");
+	for (c = 1; c <= NCAGES; c++)
+		rtk_port_admin_set(rtk_cage_port[c - 1], c == cage);
+	rtk_cage_up(cage);
+	rtk_sfp_copper_phy_init(cage);	/* 88E1111 only; after the laser step, a port disable resets it (#178) */
+}
 
 static bool netwin(void)
 {
-	char cmd[64];
-	int cage = NETWIN_CAGE, c;
-
+	char cmd[64], pinv[8], tried[160] = "", *e;
+	int cage, first = 1, last = NCAGES, win = 0, ms = -1, n = 0, pin = 0;
+	ulong limit = 0, t0;
+	bool copper;
 	bool req = __raw_readl(REC_NETWIN_REQ) == REC_NETWIN_REQ_MAGIC;
 
 	__raw_writel(0, REC_NETWIN_REQ);
@@ -426,19 +450,45 @@ static bool netwin(void)
 		return false;
 	}
 	__raw_writel(REC_NETWIN_MAGIC, REC_NETWIN);
-	wdt_on(NETWIN_WDT_MS);
-	run_command("rtk network on quick", 0);
-	snprintf(cmd, sizeof(cmd), "rtk i2c write 8 1 0x%02x; rtk i2c write 8 3 0", 0xff & ~(1 << (cage - 1)));
-	run_command(cmd, 0);
-	for (c = 1; c <= 8; c++) {	/* copper modules ignore TX-disable: admin-disable the other ports */
-		if (c == cage)
-			continue;
-		snprintf(cmd, sizeof(cmd), "rtk port disable %d", cage_port[c - 1]);
-		run_command(cmd, 0);
+	e = st1008f_stock_env(NETWIN_PIN_VAR, pinv, sizeof(pinv));
+	if (e && *e) {
+		pin = dectoul(e, NULL);
+		if (pin < 1 || pin > NCAGES) {
+			n += snprintf(tried + n, sizeof(tried) - n, "%s=%s invalid, scanning; ", NETWIN_PIN_VAR, e);
+			pin = 0;
+		} else {
+			first = last = pin;
+		}
 	}
-	/* copper module PHY: answers only with TX-disable released, and a port disable resets it; so after the laser step (#178) */
-	snprintf(cmd, sizeof(cmd), "rtk sfp %d phy init", cage);
-	run_command(cmd, 0);
+	wdt_on(NETWIN_WDT_MS);
+	rtk_network_open();
+	for (cage = first; cage <= last && !win; cage++) {
+		if (!pin && rtk_sfp_present(cage) == 0) {	/* MOD-DEF0: empty cage, nothing to light */
+			n += snprintf(tried + n, sizeof(tried) - n, "%d empty; ", cage);
+			continue;
+		}
+		wdt_on(NETWIN_WDT_MS);
+		netwin_cage_on(cage);
+		copper = rtk_sfp_phy_link(cage) >= 0;	/* readable 88E1111 */
+		limit = copper ? NETWIN_LINK_MS_COPPER : NETWIN_LINK_MS;
+		t0 = get_timer(0);
+		ms = rtk_cage_link_wait(cage, limit);
+		if (ms >= 0) {
+			win = cage;
+			if (copper)
+				rtk_sfp_copper_phy_check(cage);
+			break;
+		}
+		n += snprintf(tried + n, sizeof(tried) - n, "%d no link in %lu ms (limit %lu); ", cage,
+			      get_timer(t0), limit);
+		rtk_cage_down(cage);
+	}
+	cage = win ?: pin ?: 1;
+	if (!win)	/* nothing linked: the window stays on the pinned / first cage, lit as before the scan */
+		netwin_cage_on(cage);
+	rtk_network_open_done();
+	snprintf(cmd, sizeof(cmd), "%d", cage);
+	env_set("ethport", cmd);	/* rtl930x-eth lights this cage at start */
 	/* net.c on_ipaddr/on_netmask skip programmatic env_set(): the live net_ip would stay the stock value */
 	run_command("setenv ipaddr " NETWIN_IP "; setenv netmask 255.255.255.0", 0);
 	env_set("ncip", NETWIN_NC);
@@ -447,7 +497,12 @@ static bool netwin(void)
 	env_set("stderr", NETWIN_STDIO);
 	wdt_off();
 	__raw_writel(0, REC_NETWIN);
-	printf("netwin: cage %d up, " NETWIN_IP ", netconsole broadcast " NETWIN_NC "; ESC to UDP :6666 stops autoboot\n", cage);
+	if (win)
+		printf("netwin: cage %d up, link after %d ms (limit %lu); %s" NETWIN_IP ", netconsole broadcast " NETWIN_NC "; ESC to UDP :6666 stops autoboot\n",
+		       cage, ms, limit, tried);
+	else
+		printf("netwin: no link, cage %d lit; %s" NETWIN_IP ", netconsole broadcast " NETWIN_NC "; ESC to UDP :6666 stops autoboot\n",
+		       cage, tried);
 	return true;
 }
 

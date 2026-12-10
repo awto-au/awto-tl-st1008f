@@ -557,8 +557,10 @@ int rtk_sfp_copper_phy_init(int cage)
 	if (id != SFP_PHY_88E1111)
 		return 0;
 	r = sfp_phy_init(&ops, id);
-	if (r == 1)
-		printf("rtk: cage %d: copper PHY %s: SGMII, autoneg restarted\n", cage, sfp_phy_name(id));
+	if (r == 1) {
+		if (!rtk_quiet)
+			printf("rtk: cage %d: copper PHY %s: SGMII, autoneg restarted\n", cage, sfp_phy_name(id));
+	}
 	else if (r == -SFP_E_TIMEOUT)
 		printf("rtk: cage %d: copper PHY reset did not clear in 600 ms\n", cage);
 	else if (r < 0)

@@ -114,6 +114,14 @@ int rtk_loopdetect(int argc, char *const argv[]);
 int rtk_spg(int argc, char *const argv[]);
 int rtk_cage_lit(int cage, char *why, int n);	/* 1 = lit or unknown (fail-safe), 0 = dark */
 void rtk_cage_up(int cage);	/* rtk_net.c: SerDes on with the module's media (linkcheck) */
+void rtk_network_open(void);	/* rtk_net.c: chip construct + guards, no cage, quiet (window scan, #222) */
+void rtk_network_open_done(void);
+int rtk_sfp_phy_link(int cage);	/* rtk_linkcheck.c: 88E1111 copper link, -1 unreadable */
+int rtk_cage_link_wait(int cage, ulong limit_ms);	/* ms until MAC link up, -1 after limit_ms */
+void rtk_cage_down(int cage);
+bool rtk_cage_is_sgmii(int cage);
+extern bool rtk_quiet;		/* cmd_rtk.c copper PHY success line off in the window path */
+void rtk_port_admin_set(unsigned int port, bool en);	/* rtk_stock.c: `rtk port enable|disable` without the text */
 
 /* cmd_rtk.c: 88E1111 copper module PHY as Linux marvell.c sets it for SGMII (mode, soft reset, autoneg restart); 0 = done or not that PHY */
 int rtk_sfp_copper_phy_init(int cage);

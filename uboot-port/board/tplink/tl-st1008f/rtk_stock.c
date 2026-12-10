@@ -81,6 +81,12 @@ int rtk_unit(int argc, char *const argv[])
 	return 0;
 }
 
+void rtk_port_admin_set(unsigned int port, bool en)
+{
+	if (rtk_port_exists(port))
+		sw_rmw(PORT_CTRL(port), 3, en ? 3 : 0);
+}
+
 int rtk_port_admin(int argc, char *const argv[])
 {
 	bool en = !strcmp(argv[2], "enable");
@@ -90,8 +96,7 @@ int rtk_port_admin(int argc, char *const argv[])
 		return rtk_usage();
 	port = num(argv, 3);
 	printf("%s port (%d,%d)\n", en ? "Enable" : "Disable", g_unit, (int)port);
-	if (rtk_port_exists(port))	/* stock fails silently for other ports */
-		sw_rmw(PORT_CTRL(port), 3, en ? 3 : 0);
+	rtk_port_admin_set(port, en);	/* stock fails silently for other ports */
 	return 0;
 }
 

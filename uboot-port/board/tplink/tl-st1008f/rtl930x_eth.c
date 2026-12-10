@@ -75,7 +75,7 @@ struct rtl930x_eth_priv {
 	unsigned int rx_idx[NRX], tx_idx, port, cage;
 	int rx_pend;			/* flat RX slot handed to the stack, -1 = none */
 	ulong rx_ring_frames[NRX];
-	bool hw_ready, rx_any, sram, any_port;
+	bool hw_ready, rx_any, sram, any_port, stopped;
 	u32 dma_if_ctrl;		/* doorbell base from rtl930x_nic_enable() */
 	ulong rx_other, rx_bad, tx_timeout, tx_rekick;
 	struct rtl930x_nic_rx_tag last;	/* tag of the last RX frame */
@@ -247,6 +247,7 @@ static int rtl930x_eth_start(struct udevice *dev)
 		       sw_r(MAC_LINK_STS) & BIT(p->port) ? "up" : "down");
 	}
 	p->dma_if_ctrl = rtl930x_nic_enable(NULL);
+	p->stopped = false;
 	return 0;
 }
 
@@ -260,6 +261,9 @@ static int tx_port(struct rtl930x_eth_priv *p, void *packet, int length, unsigne
 
 	if (length > BUF_SIZE - FCS_LEN)
 		return -EMSGSIZE;
+	/* bootm halts the NIC (eth_halt), netconsole keeps sending with state-only init: no start(), CPU port TX off */
+	if (p->stopped)
+		return -ENETDOWN;
 	while (p->d->tx_ring[i] & RTL930X_NIC_OWN) {
 		if (timer_get_us() - t0 > TX_SLOT_US) {
 			p->tx_timeout++;
@@ -414,6 +418,7 @@ static void rtl930x_eth_stop(struct udevice *dev)
 			printf("rtl930x-eth: stop: TX slot %u not fetched after %d us\n", i, TX_SLOT_US);
 		}
 	rtl930x_nic_rmw(NULL, RTL930X_NIC_L2_PORT_CTRL, 3, 0);
+	p->stopped = true;
 }
 
 /* before the OS (bootm: DM_FLAG_ACTIVE_DMA): no DMA into memory the kernel reuses */

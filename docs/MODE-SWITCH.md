@@ -7,7 +7,7 @@ The 3-position slider on the unit. Read once at power-up by our U-Boot and by Li
 | Position | Clocks (CPU / DDR) | Switching in Linux | U-Boot network window |
 |---|---|---|---|
 | M1 | turbo profile (built-in default) | on: all cages bridged and forwarding, STP on | off |
-| M2 | stock 800 / 600, always | off: every cage reaches only the CPU (see note) | on: cage 1, 192.168.1.1 |
+| M2 | stock 800 / 600, always | off: every cage reaches only the CPU (see note) | on: first cage with link, 192.168.1.1 |
 | M3 | turbo profile, as M1 | off, as M2 | off |
 | any (fault fallback), invalid slider | stock | off, as M2 | off |
 
@@ -32,7 +32,11 @@ The 3-position slider on the unit. Read once at power-up by our U-Boot and by Li
 
 ## M2 network window (#80)
 
-- Before the autoboot window U-Boot starts the switch network (`rtk network on quick`: cage 1 only, 2.6 s measured 2026-11-20, #114), lights cage 1 only, sets 192.168.1.1/24, sends its console text as a broadcast (255.255.255.255) and listens on UDP :6666 for a 6 s window (far bridge forwards 4 s after link-up + ESC reaction).
+- Before the autoboot window U-Boot opens the switch network quietly (no cage), then scans cages 1-8 in order, one lit at a time (#222): empty cages (MOD-DEF0) skipped; per cage laser mask + other ports admin-disabled + SerDes + copper PHY init, wait for link, dark again on expiry. First cage with link is kept (env `ethport` set to it); none = cage 1 lit as before. Sets 192.168.1.1/24, sends its console text as a broadcast (255.255.255.255) and listens on UDP :6666 for a 6 s window (far bridge forwards 4 s after link-up + ESC reaction).
+- Per-cage link wait: 2.5 s fibre/DAC (stock fixed link settle 2 s, x1.25), 3 s when the module PHY is a readable 88E1111 (copper attach to link 2.4 s, #178 2026-11-20, x1.25). Expiry: cage dark, next; `netwin:` line lists each failed cage with elapsed ms and limit. Worst case = populated cages x 3 s (no link anywhere).
+- Copper 88E1111: the MAC link bit reads up with no partner, so link = MAC up and module PHY BMSR link up (`rtk_sfp_phy_link`).
+- Pin: stock env `netwin_cage` 1-8 = that cage only, no scan (`./dev.py uboot-chain-env netwin-cage set N|off|show --ssh --ip A.B.C.D`); invalid value = scan.
+- U-Boot-only (`bootsel.c`, `rtk_net.c`); no Linux twin. The Linux side lights every cage itself.
 - ESC sent to UDP :6666 stops autoboot; `./dev.py netboot IMAGE` does that from the host and boots an image from RAM, no serial cable.
 - Cost: only in M2 (M1/M3 unchanged unless the one-shot request below is set).
 - One-shot window in any mode (#114): Linux writes `0x4e575251` ("NWRQ") to phys `0x0e000014` (the reserved record page, survives the reset: `devmem 0x0e000014 32 0x4e575251; reboot -f`); U-Boot clears it at the next boot and opens the network window even in M1/M3. No flash write. `./dev.py netboot --reboot ssh` does this itself. Measured 2026-11-20T23:0x+11:00 on sw2 (U-Boot 20261120-224023): plain M1 boot = 13.1 s from the banner to `Starting kernel` (turbo applied at 3.5 s, image copy ~9.5 s); M1 with the one-shot request = 20.2 s (network on 2.6 s, window 6 s); request word reads 0 afterwards. M1 and M3 boots are unchanged.
@@ -49,6 +53,16 @@ The 3-position slider on the unit. Read once at power-up by our U-Boot and by Li
 - Linux in M2: `position` = M2, `/var/run/st1008f-mode` = `m2 good isolated cmdline`; 7 of 8 ports `isolated on`, one off (lan2, the US-48 `st1008f_open` port). Bridge state read-only over ssh; no port changes.
 - `./dev.py check-log --boot -1`: Linux stages clean, 64 UNKNOWN lines in stage `uboot-mainline`, all from the M2 window path: `rtk network on` init trace (56 lines), `Disable port (0,N)`, `netwin:` / `rtk: cage 1:` lines, `rtl930x-eth: TX slot N not fetched after 115 us` (x4) and `stop: TX slot N ...` (x2). Not allowlisted on purpose; cause to fix in U-Boot: #221.
 - Not tested: netboot from a host in cage 1, M1 vs M2 turbo comparison (slider back to M1).
+
+### Scan and quiet window (#222, #221)
+
+- U-Boot 20261211-092146, sw2, soft reboot, no cabling or SFP change. The slider read M1 at that time, so the window was opened with the one-shot request (`devmem 0x0e000014 32 0x4e575251; reboot -f`, same code path as M2).
+- 2026-12-11T09:22+11:00: `netwin: cage 5 up, link after 0 ms (limit 2500); 1 no link in 3008 ms (limit 3000); 2 ... 3 ... 4 no link in ~3001 ms (limit 3000)`. Cage 1 = GLC-T with no partner: no link (module PHY BMSR), scan moved on; cages 3-4 no link (partner SerDes dark); cage 5 linked at once. Linux booted.
+- Pin, 2026-12-11T09:23+11:00, `netwin_cage=1`: `netwin: no link, cage 1 lit; 1 no link in 3008 ms (limit 3000)`, no scan; reverted (`netwin-cage off`, read back unset).
+- #221, M2 boot 2026-12-10T21:57+11:00 (build 20261210-215653, cage-1-only window): UNKNOWN lines 64 -> 2 (`netwin:` line, `Autoboot in 6 s`); no `rtk network on` trace, no `Disable port`, no `TX slot ... not fetched`.
+- TX warning cause: bootm calls `eth_halt()` (netconsole build), `rtl930x_eth_stop` turns the CPU-port MAC off, netconsole then sends with state-only init (no `start()`), so every slot stays owned. Fix: `stopped` flag, sends return -ENETDOWN silently until `start()`.
+- Open: in the M1 one-shot window the switch-core clock change (turbo `swcore`) also stops TX: ~37 `TX slot ... not fetched / still owned` lines after `bootsel: M1: turbo`. Not in M2 (stock clocks). Not fixed.
+- Open: the two remaining status lines need allowlist entries or a decision; none added.
 
 ## How to read the position
 
