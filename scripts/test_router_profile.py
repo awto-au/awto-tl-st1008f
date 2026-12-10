@@ -358,6 +358,11 @@ class Static(unittest.TestCase):
         for bad in ("lan_fb", "192.168.0.", "mgmt-fallback", "192.168.25.57"):
             self.assertNotIn(bad, body, bad)
 
+    def test_dhcp_dns_is_router_itself(self):
+        # ER605 lease capture (docs/ER605-TO-1008-MINIMAL.md#er605-dhcp-lease-capture-2026-12-10): option 6 = router; dnsmasq default, no override
+        body = re.sub(r"^\s*#.*$", "", self.base + self.wrap, flags=re.M)
+        self.assertNotRegex(body, r"dhcp_option|dhcp-option|dhcp\.lan\.dns")
+
     def test_no_explicit_helper_sections(self):
         for f in SHARE.iterdir():
             self.assertNotRegex(f.read_text(), r"nathelper|nf_conntrack_helper|='helper'")

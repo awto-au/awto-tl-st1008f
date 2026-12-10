@@ -4,7 +4,7 @@
 - Source: live OC200 Omada Open API, site `Sapphire`, GET only, read 2026-12-10. ER605 v1.0, fw 1.3.2 (build 20251030), MAC 60-A4-B7-5F-AE-BB, LAN IP 192.168.25.254.
 - Raw dump: `private/er605/*.json` (gitignored, tokens redacted). Not in the repo: public WAN IP, DDNS, SNMP community, VPN users (none configured anyway).
 - Rule: one NAT interface only. Multi-WAN, load balance, link backup: not carried over (none configured on the ER605 either).
-- Not readable through the Open API: live DHCP lease table (-35912) and the gateway IPv6 detail (-39501). The DHCP DNS value `auto` is not resolved to an address by the API (see Gaps).
+- Not readable through the Open API: live DHCP lease table (-35912) and the gateway IPv6 detail (-39501). The DHCP DNS value `auto` is resolved by a lease capture ([below](#er605-dhcp-lease-capture-2026-12-10)).
 
 ## ER605 feature set in use
 
@@ -90,7 +90,7 @@ Path column: ASIC = routed in the switch, bypasses nftables (ROUTING-OFFLOAD.md)
 
 ### DNS
 - ER605: forwarder only, no cache, no records. Equivalent: dnsmasq with `option noresolv 0`, upstream from WAN DHCP (`peerdns=1`), `cachesize` default (a cache is free, not an ER605 feature, optional).
-- DHCP option 6: `auto` = hand out the router (needs lease capture to confirm). Ours: `dhcp.lan.dhcp_option='6,192.168.25.254'` or leave default (dnsmasq advertises itself).
+- DHCP option 6: `auto` = the router itself (captured, [below](#er605-dhcp-lease-capture-2026-12-10)). Ours: leave default (dnsmasq advertises its own LAN address); no `dhcp_option` override in the profile.
 - Path: CPU. Size: part of dnsmasq.
 
 ### Port forwards (2, disabled)
@@ -144,7 +144,6 @@ Path column: ASIC = routed in the switch, bypasses nftables (ROUTING-OFFLOAD.md)
 - Reservations: decide the 4 ER605-only entries (drop truenas; selwyn static NICs keep or drop) before cut-over.
 - Image: rc6o (rc6n + profile overrides + ALG kmods) flashed on sw2 only; services start only from the router profile.
 - Router profile: opt-in (below), tested on sw2 against a fake ISP ([test environment](#router-test-environment-2026-12-10)); WAN port/VLAN still open for the real cut-over.
-- DHCP DNS `auto`: confirm what the ER605 hands out (live lease capture, not possible through the API).
 - ALG (owner 2026-12-10): carry over ftp, h323, pptp, sip(udp); ESP/IKE = generic conntrack (the kernel has no ESP helper). Helper-tracked flows leave the zero-copy path; SIP over TCP not covered (fw4's table has udp only).
 - PD size: confirm /60 vs ISP offer when ours first requests it.
 - ASIC routing stays off for the NAT box; the ASIC path for non-NAT/IPv6 traffic bypasses fw4 (#59, ROUTING-OFFLOAD.md), so no ASIC offload of WAN-facing flows in the first cut.
@@ -176,7 +175,7 @@ Path column: ASIC = routed in the switch, bypasses nftables (ROUTING-OFFLOAD.md)
 - ALG: kmods `nathelper` (ftp), `-h323`, `-pptp`, `-sip` in the image (autoloaded at every boot, also with the profile off: ftp/h323/pptp/sip flows are helper-tracked and off the zero-copy path in any boot); fw4 binds them from its built-in helper table (`auto_helper`, set explicitly on the wan zone). pptp prints a kernel deprecation notice (allowlisted).
 - WAN port STP: `wan-bpdu` (fw4 include, written by apply) drops 01:80:c2:00:00:00 both ways with tc flower `skip_hw` on the WAN port; LAN ports keep STP. The kernel bridge has no per-port BPDU filter.
 - Overrides (`st1008f.router.*`, defaults = house values; used by the test environment): `lan_ip`, `lan_prefix`, `wan_flags` (`u*` default, `t`), `syslog_ip`, `syslog_port`, `domain`, `hosts_file`, `lan_vlan` + `lan_vlan_ports` (LAN on its own bridge VLAN), `snmp_community`, `snmp_source`. `wan_port` + `wan_vlan` still mandatory.
-- Not covered: DHCP DNS `auto` capture, cut-over; port forwards exist only as the test rule.
+- Not covered: cut-over; port forwards exist only as the test rule.
 - Stock defaults already match most timeouts: `11-nf-conntrack.conf` has established 7440, udp 60, udp_stream 180; only icmp 30 is new. Syncookies is the kernel default.
 - Tests: `python -m unittest scripts/test_router_profile.py` (real wrapper against a fake `uci`, no hardware).
 - fw4 start order: build log warns `firewall init not in buildroot, START unchanged` in rc6l, rc6m and rc6n alike (glob `build_dir/.../firewall4-*/root/...` never matches; build_dir holds only `version.date`). rc6m rootfs has `S19firewall` before `S20network`. Correctness holds: `hotplug.d/iface/20-firewall` reloads fw4 on `ifup` of a zone interface. Cost: fw4 runs once before the bridge (1.4-2.1 s, #114) plus reloads.
@@ -235,5 +234,19 @@ Sources: `cabling_map.py --no-omada --no-diff` run 2026-12-10T21:15+11:00 (LLDP 
 ### Unknown
 - Physical ER605 LAN cable end (SG2008P port 8 is from the 2026-11-09 Omada topology only). Needs SG2008P LLDP/FDB for port 8 (Omada read or switch CLI; not done here).
 - ISP medium (ONT/modem model, port), and whether the ISP binds the DHCP lease to the ER605 WAN MAC (default MAC, no clone configured). If it does, a first request from the 1008 may be refused until the lease expires or the MAC is cloned.
-- PD size /60 vs ISP offer, DHCP DNS `auto` (unchanged from the gaps above).
+- PD size /60 vs ISP offer.
 - Which port the ISP cable uses on the ER605 side is known (port 1); the far end is not on any 1008, so how long the cable is and whether it reaches sw1 is a site question.
+
+## ER605 DHCP lease capture (2026-12-10)
+- Method: `scripts/dhcp_capture_er605.py`; one DISCOVER/REQUEST from a throwaway netns + macvlan (random locally-administered MAC) on selwyn's house-LAN NIC (enp5s0), released (udhcpc `-R`), netns removed. Selwyn's own config untouched. Log `tmp/logs/dhcp_capture_er605.log`. Owner-approved one request, 2026-12-10T21:25+11:00.
+- Server 192.168.25.254; lease offered .139 (pool .100-.149).
+- Offer = ACK options:
+  - 1 subnet mask 255.255.255.0; 3 router 192.168.25.254; 28 broadcast 192.168.25.255
+  - 6 DNS servers 192.168.25.254, 192.168.25.254 (router twice)
+  - 15 domain `dnt.com.au`
+  - 51 lease 7200 s (T1 3600, T2 6300)
+  - 42 NTP: absent; 119 search list: absent; 12 hostname: absent
+- Profile: nothing to change.
+  - Option 6: leave dnsmasq default (advertises its own LAN address = the router once it owns .254); no `dhcp_option`. Pinned by `test_dhcp_dns_is_router_itself`.
+  - Option 15: profile already sets dnsmasq `domain` from the registry (`dnt.com.au`).
+  - Lease 2 h and router = LAN IP already match. No NTP option: clients keep their own sources.
