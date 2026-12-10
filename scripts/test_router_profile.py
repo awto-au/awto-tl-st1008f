@@ -223,6 +223,9 @@ class Profile(unittest.TestCase):
         self.assertEqual(fw["cfg2"][2]["flow_offloading"], "1")
         self.assertEqual(fw["cfg4"][2]["masq"], "1")
         self.assertEqual(fw["cfg3"][2]["network"], ["lan", "lan_fb", "lan6"])
+        self.assertEqual(fw["cfg4"][2]["auto_helper"], "1")
+        self.assertEqual(fw["st1008f_wan_bpdu"][2]["path"], "/usr/share/st1008f-router/wan-bpdu")
+        self.assertEqual((b.dirs["S"] / "wan_port").read_text().strip(), "lan8")
         d = {s[0]: s for s in db["dhcp"]}
         self.assertNotIn("ignore", d["lan"][2])
         self.assertEqual((d["lan"][2]["start"], d["lan"][2]["limit"], d["lan"][2]["leasetime"]), ("100", "50", "2h"))

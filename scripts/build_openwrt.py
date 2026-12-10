@@ -228,6 +228,10 @@ CONFIG_PACKAGE_ethtool-full=y
 CONFIG_PACKAGE_lldpd=y
 CONFIG_PACKAGE_dnsmasq=y
 CONFIG_PACKAGE_odhcpd-ipv6only=y
+CONFIG_PACKAGE_kmod-nf-nathelper=y
+CONFIG_PACKAGE_kmod-nf-nathelper-h323=y
+CONFIG_PACKAGE_kmod-nf-nathelper-pptp=y
+CONFIG_PACKAGE_kmod-nf-nathelper-sip=y
 # CONFIG_PACKAGE_ustp is not set
 CONFIG_KERNEL_DYNAMIC_DEBUG=y
 CONFIG_KERNEL_PERF_EVENTS=y

@@ -30,6 +30,14 @@ set firewall.@defaults[0].flow_offloading='1'
 set firewall.@defaults[0].flow_offloading_hw='@OFFLOAD_HW@'
 set firewall.@WAN_ZONE@.masq='1'
 set firewall.@WAN_ZONE@.mtu_fix='1'
+# NAT ALGs (owner 2026-12-10): ftp, h323 (Q.931 + RAS), pptp, sip(udp) via fw4's built-in helper table, bound by auto_helper;
+# the modules ship in the image. ESP/IKE: generic conntrack, no helper exists in the kernel.
+set firewall.@WAN_ZONE@.auto_helper='1'
+# no STP on the WAN port: BPDUs dropped both ways by tc (script runs on every fw4 load)
+set firewall.st1008f_wan_bpdu='include'
+set firewall.st1008f_wan_bpdu.type='script'
+set firewall.st1008f_wan_bpdu.path='/usr/share/st1008f-router/wan-bpdu'
+set firewall.st1008f_wan_bpdu.fw4_compatible='1'
 # DHCPv4 + RA/SLAAC on lan (dnsmasq = v4 + DNS forwarder, odhcpd = RA/RDNSS)
 delete dhcp.lan.ignore
 set dhcp.lan.interface='lan'

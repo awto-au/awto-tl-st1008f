@@ -1,0 +1,10 @@
+#!/bin/sh
+# fw4 include (#215): drop STP BPDUs both ways on the router profile's WAN port (STP stays on for the LAN ports).
+# tc flower skip_hw on lan<N>; the port comes from the profile state file, absent = profile off = nothing to do.
+p=$(cat /etc/st1008f-router/wan_port 2>/dev/null) || exit 0
+[ -n "$p" ] || exit 0
+tc qdisc add dev "$p" clsact 2>/dev/null	# exists already on these ports (flower offload, #66)
+for d in egress ingress; do
+	tc filter del dev "$p" $d pref 1 2>/dev/null
+	tc filter add dev "$p" $d pref 1 protocol all flower dst_mac 01:80:c2:00:00:00 skip_hw action drop
+done
