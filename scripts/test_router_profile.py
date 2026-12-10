@@ -83,7 +83,9 @@ if cmd == "batch":
 elif cmd in ("set", "add_list", "del_list", "delete", "get"):
     rc = do(" ".join([cmd] + args[1:]))
 elif cmd == "show":
+    if len(args) > 1 and not db.get(args[1]): sys.exit(1)
     for pkg, secs in db.items():
+        if len(args) > 1 and pkg != args[1].split(".")[0]: continue
         cnt = {}
         for n, ty, o in secs:
             i = cnt.get(ty, 0); cnt[ty] = i + 1
@@ -123,18 +125,26 @@ BASE = {
         ["cfg6", "dnsmasq", {"domain": "lan", "local": "/lan/"}],
         ["lan", "dhcp", {"interface": "lan", "ignore": "1", "dhcpv6": "disabled", "ra": "disabled"}],
     ],
-    "system": [["cfg7", "system", {"hostname": "OpenWrt"}]],
+    "system": [["cfg7", "system", {"hostname": "OpenWrt"}],
+               ["ntp", "timeserver", {"enabled": "1", "enable_server": "1", "server": ["pool.example"]}]],
+    "snmpd": [["cfg8", "agent", {"agentaddress": "UDP:161"}],
+              ["public", "com2sec", {"secname": "ro", "source": "default", "community": "public"}],
+              ["public6", "com2sec6", {"secname": "ro", "source": "default", "community": "public"}],
+              ["cfg9", "system", {"sysLocation": "office", "sysContact": "x@y"}],
+              ["st1008f_pass_1", "pass", {"miboid": ".1.3.6.1.2.1.99", "persist": "1"}]],
     "st1008f": [["mgmt", "mgmt", {"fallback": "192.168.25.57/24"}]],
 }
 
 
 class Box:
-    def __init__(self, tmp: Path, extra=None):
+    def __init__(self, tmp: Path, extra=None, drop=()):
         self.tmp = tmp
         self.state = tmp / "state.json"
         self.calls = tmp / "calls.log"
         self.calls.write_text("")
         db = json.loads(json.dumps(BASE))
+        for k in drop:
+            db.pop(k)
         if extra:
             db["st1008f"].append(["router", "router", dict(extra)])
         self.state.write_text(json.dumps(db))
@@ -142,7 +152,7 @@ class Box:
         bin_.mkdir()
         (bin_ / "uci").write_text(FAKE_UCI % {"py": sys.executable, "state": str(self.state)})
         (bin_ / "uci").chmod(0o755)
-        for n in ("sysctl", "network", "firewall", "dnsmasq", "odhcpd"):
+        for n in ("sysctl", "network", "firewall", "dnsmasq", "odhcpd", "snmpd", "sysntpd"):
             f = bin_ / n
             f.write_text(FAKE_INIT % {"calls": self.calls})
             f.chmod(0o755)
@@ -237,6 +247,7 @@ class Profile(unittest.TestCase):
         c = b.calls_text()
         self.assertIn("dnsmasq enable", c)
         self.assertIn("odhcpd enable", c)
+        self.assertNotIn("snmpd", c)
         self.assertNotIn("reload", c)  # no live effect without --now
         self.assertIn("nf_conntrack_tcp_timeout_established=7440", b.dirs["SYSCTL"].read_text())
         self.assertEqual(b.run("apply").returncode, 1)  # twice refused
@@ -244,12 +255,65 @@ class Profile(unittest.TestCase):
         r = b.run("revert")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         after = b.db()
-        for pkg in ("network", "firewall", "dhcp", "system", "st1008f"):
+        for pkg in ("network", "firewall", "dhcp", "system", "snmpd", "st1008f"):
             self.assertEqual(after[pkg], before[pkg], pkg)
         self.assertFalse(b.dirs["SYSCTL"].exists())
         self.assertFalse(b.dirs["S"].exists())
         self.assertIn("dnsmasq disable", b.calls_text())
         self.assertEqual(b.run("revert").returncode, 1)
+
+    def test_ntp_default(self):
+        b = Box(self.tmp, {"wan_port": "lan8", "wan_vlan": "2"})
+        self.assertEqual(b.run("apply").returncode, 0)
+        n = b.sec("system", "ntp")[2]
+        self.assertEqual((n["enabled"], n["enable_server"], n["server"]), ("1", "0", ["pool.example"]))
+        # no snmp_community: snmpd config and service untouched, skipped message
+        self.assertEqual(b.db()["snmpd"], BASE["snmpd"])
+        self.assertNotIn("snmpd", b.calls_text())
+        self.assertFalse((b.dirs["S"] / "prior.snmpd.uci").exists())
+        self.assertEqual(b.run("revert").returncode, 0)
+        self.assertEqual(b.db()["system"], BASE["system"])
+
+    def test_ntp_pool_when_no_servers(self):
+        b = Box(self.tmp, {"wan_port": "lan8", "wan_vlan": "2"})
+        db = b.db()
+        db["system"] = [BASE["system"][0]]
+        b.state.write_text(json.dumps(db))
+        self.assertEqual(b.run("apply").returncode, 0)
+        self.assertEqual(len(b.sec("system", "ntp")[2]["server"]), 4)
+        self.assertEqual(b.run("revert").returncode, 0)
+        self.assertEqual(b.db()["system"], db["system"])
+
+    def test_snmp_apply_revert(self):
+        b = Box(self.tmp, {"wan_port": "lan8", "wan_vlan": "2", "snmp_community": "fake-Comm_1"})
+        before = b.db()
+        r = b.run("apply")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("fake-Comm_1", r.stdout + r.stderr)
+        sn = {s[0]: s for s in b.db()["snmpd"]}
+        self.assertEqual((sn["public"][2]["community"], sn["public"][2]["source"]), ("fake-Comm_1", "192.168.25.0/24"))
+        self.assertNotIn("public6", sn)
+        self.assertEqual(sn["cfg9"][2]["sysLocation"], "")
+        self.assertEqual(sn["st1008f_pass_1"], before["snmpd"][4])  # pass helper config untouched
+        self.assertIn("snmpd enable", b.calls_text())
+        self.assertNotIn("fake-Comm_1", b.run("status").stdout)
+        self.assertEqual(b.run("revert").returncode, 0)
+        self.assertEqual(b.db()["snmpd"], before["snmpd"])
+        self.assertEqual(b.db()["system"], before["system"])
+
+    def test_snmp_without_snmpd_config(self):
+        b = Box(self.tmp, {"wan_port": "lan8", "wan_vlan": "2", "snmp_community": "c"}, drop=("snmpd",))
+        r = b.run("apply")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("snmp: skipped", r.stdout)
+        self.assertNotIn("snmpd", b.db())
+        self.assertEqual(b.run("revert").returncode, 0)
+
+    def test_bad_snmp_values(self):
+        for extra in ({"snmp_community": "a b"}, {"snmp_community": "a'b"}, {"snmp_community": "x", "snmp_source": "1.2.3.4;x"}):
+            b = Box(Path(tempfile.mkdtemp(dir=self.tmp)), {"wan_port": "lan8", "wan_vlan": "2", **extra})
+            self.assertEqual(b.run("apply").returncode, 1, extra)
+            self.assertEqual(b.db()["snmpd"], BASE["snmpd"])
 
     def test_overrides_and_revert(self):
         ov = {"wan_port": "lan8", "wan_vlan": "992", "wan_flags": "t", "lan_ip": "10.99.1.254", "lan_prefix": "27",
@@ -267,7 +331,7 @@ class Profile(unittest.TestCase):
         self.assertEqual(d["cfg6"][2]["domain"], "test.invalid")
         self.assertEqual(b.db()["system"][0][2]["log_ip"], "10.99.1.3")
         self.assertEqual(b.run("revert").returncode, 0)
-        for pkg in ("network", "firewall", "dhcp", "system", "st1008f"):
+        for pkg in ("network", "firewall", "dhcp", "system", "snmpd", "st1008f"):
             self.assertEqual(b.db()[pkg], before[pkg], pkg)
 
     def test_bad_overrides(self):

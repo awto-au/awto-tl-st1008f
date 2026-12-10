@@ -1,0 +1,5 @@
+# NTP as the ER605 has it (ntp.json: ntpEnable=false = no NTP service for the LAN): client on, server off.
+# Server list is not in the ER605 dump; the wrapper keeps the image list or adds the OpenWrt pool.
+set system.ntp='timeserver'
+set system.ntp.enabled='1'
+set system.ntp.enable_server='0'

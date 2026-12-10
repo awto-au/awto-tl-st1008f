@@ -109,9 +109,9 @@ Path column: ASIC = routed in the switch, bypasses nftables (ROUTING-OFFLOAD.md)
 - No IPTV/mDNS/multicast routing configured. Not needed on the first cut. ASIC IGMP snooping on the switch is separate (switch features).
 
 ### SNMP, syslog, NTP
-- SNMP: snmpd present (`luci-app-snmpd`); config only. Community stays out of the repo.
+- SNMP: snmpd present (`luci-app-snmpd`); config only. Community stays out of the repo; the profile takes it from the device option `st1008f.router.snmp_community` (set from secrets `omada.snmp_community`, e.g. by `openwrt_snmp.py`; never in the repo).
 - Syslog: `system.@system[0].log_ip=192.168.25.11 log_port=514 log_proto=udp`. Size 0.
-- NTP: `system.ntp.enabled=1` with the default pool, or the LAN NTP host if one exists.
+- NTP: ER605 dump has only `ntpEnable=false` (no NTP service for the LAN, no server list). Profile: `system.ntp.enabled=1`, `enable_server=0`; image server list kept, else the OpenWrt pool.
 
 ## Ordered minimal first cut (house LAN)
 
@@ -161,7 +161,12 @@ Path column: ASIC = routed in the switch, bypasses nftables (ROUTING-OFFLOAD.md)
   - dhcp: `lan` start 100 limit 50 leasetime 2h, `ignore` removed, `ra=server`, `ra_slaac=1`, `dhcpv6=disabled`; local domain from the registry; 29 reservations from the registry; no local records added;
   - syslog 192.168.25.11:514 udp; `/etc/sysctl.d/12-st1008f-router.conf` (tcp established 7440, udp 60, udp_stream 180, icmp 30, syncookies 1);
   - `dnsmasq` and `odhcpd` enabled; running system unchanged until `--now` (network + firewall reload, services restart; drops a LAN SSH session) or a reboot.
-- revert: `uci import` of the saved four packages, services disabled and stopped, sysctl file and `/etc/st1008f-router/` removed. Changes to those four packages made after apply are lost.
+- SNMP (apply, only if `st1008f.router.snmp_community` is set and `/etc/config/snmpd` exists; else skipped with a message):
+  - `snmpd.public` com2sec: community from the option, source `st1008f.router.snmp_source` (default 192.168.25.0/24), `public6` deleted (v2c read-only, v3 off), sysLocation/sysContact emptied (ER605 values), snmpd enabled.
+  - `st1008f_pass_*` sections (`st1008f-snmp-pass-config`) untouched. Community charset `A-Za-z0-9._~@%+=:,-`; never printed by apply/status.
+  - Prior `snmpd` package and enabled state saved and restored by revert; profile off = snmpd config unchanged.
+- NTP (apply): `system.ntp` client on, server off (ER605 value), server list kept or OpenWrt pool added; `--now` restarts `sysntpd`.
+- revert: `uci import` of the saved packages (network, firewall, dhcp, system, snmpd when applied), services disabled and stopped, sysctl file and `/etc/st1008f-router/` removed. Changes to those four packages made after apply are lost.
 - Fallback interaction (not touched by the profile):
   - `network.lan_fb` 192.168.0.1/24 stays an alias on `switch.1` next to 192.168.25.254; DHCP serves only `lan`.
   - `st1008f-mgmt-fallback` puts `st1008f.mgmt.fallback` (192.168.25.57/24) only on `lanN` that are NOT bridge members, `noprefixroute`, own table 57, forwarding 0; input accept via `iifname "lan*"`. It overlaps the new LAN subnet but adds no main-table route.
@@ -170,8 +175,8 @@ Path column: ASIC = routed in the switch, bypasses nftables (ROUTING-OFFLOAD.md)
 - Owner decisions 2026-12-10: pool stays .100-.149; reservation names stay in local DNS; ALGs carried over (below); no STP on the WAN port.
 - ALG: kmods `nathelper` (ftp), `-h323`, `-pptp`, `-sip` in the image (autoloaded at every boot, also with the profile off: ftp/h323/pptp/sip flows are helper-tracked and off the zero-copy path in any boot); fw4 binds them from its built-in helper table (`auto_helper`, set explicitly on the wan zone). pptp prints a kernel deprecation notice (allowlisted).
 - WAN port STP: `wan-bpdu` (fw4 include, written by apply) drops 01:80:c2:00:00:00 both ways with tc flower `skip_hw` on the WAN port; LAN ports keep STP. The kernel bridge has no per-port BPDU filter.
-- Overrides (`st1008f.router.*`, defaults = house values; used by the test environment): `lan_ip`, `lan_prefix`, `wan_flags` (`u*` default, `t`), `syslog_ip`, `syslog_port`, `domain`, `hosts_file`, `lan_vlan` + `lan_vlan_ports` (LAN on its own bridge VLAN). `wan_port` + `wan_vlan` still mandatory.
-- Not covered: SNMP, NTP, DHCP DNS `auto` capture, cut-over; port forwards exist only as the test rule.
+- Overrides (`st1008f.router.*`, defaults = house values; used by the test environment): `lan_ip`, `lan_prefix`, `wan_flags` (`u*` default, `t`), `syslog_ip`, `syslog_port`, `domain`, `hosts_file`, `lan_vlan` + `lan_vlan_ports` (LAN on its own bridge VLAN), `snmp_community`, `snmp_source`. `wan_port` + `wan_vlan` still mandatory.
+- Not covered: DHCP DNS `auto` capture, cut-over; port forwards exist only as the test rule.
 - Stock defaults already match most timeouts: `11-nf-conntrack.conf` has established 7440, udp 60, udp_stream 180; only icmp 30 is new. Syncookies is the kernel default.
 - Tests: `python -m unittest scripts/test_router_profile.py` (real wrapper against a fake `uci`, no hardware).
 - fw4 start order: build log warns `firewall init not in buildroot, START unchanged` in rc6l, rc6m and rc6n alike (glob `build_dir/.../firewall4-*/root/...` never matches; build_dir holds only `version.date`). rc6m rootfs has `S19firewall` before `S20network`. Correctness holds: `hotplug.d/iface/20-firewall` reloads fw4 on `ifup` of a zone interface. Cost: fw4 runs once before the bridge (1.4-2.1 s, #114) plus reloads.

@@ -19,7 +19,9 @@ live() {	# --now: apply to the running system (drops the session if you are on t
 	/etc/init.d/log restart	# system.log_ip is read at log start
 	/etc/init.d/network reload
 	/etc/init.d/firewall reload
-	for s in dnsmasq odhcpd; do /etc/init.d/$s restart; done
+	for s in dnsmasq odhcpd sysntpd; do /etc/init.d/$s restart; done
+	[ -e $S/snmpd.applied ] && /etc/init.d/snmpd restart
+	return 0
 }
 
 apply() {
@@ -32,6 +34,7 @@ apply() {
 	# overrides (st1008f.router.*): house values by default; set for the test environment only
 	lan_ip=$(optd lan_ip 192.168.25.254) lan_prefix=$(optd lan_prefix 24) wflags=$(optd wan_flags 'u*')
 	slip=$(optd syslog_ip 192.168.25.11) slport=$(optd syslog_port 514) hosts=$(optd hosts_file $D/hosts.uci)
+	snmpc=$(opt snmp_community) snmpsrc=$(optd snmp_source 192.168.25.0/24)
 	domain=$(opt domain) lanvid=$(opt lan_vlan) lanports=$(opt lan_vlan_ports)
 	case $lan_ip in ''|*[!0-9.]*) die "lan_ip '$lan_ip' not an IPv4 address" ;; esac
 	case $slip in ''|*[!0-9.]*) die "syslog_ip '$slip' not an IPv4 address" ;; esac
@@ -39,6 +42,8 @@ apply() {
 	[ "$lan_prefix" -ge 8 ] && [ "$lan_prefix" -le 30 ] || die "lan_prefix must be 8-30"
 	case $slport in ''|*[!0-9]*) die "syslog_port '$slport' not a number" ;; esac
 	case $wflags in 'u*'|t) ;; *) die "wan_flags '$wflags' must be 'u*' (untagged, PVID) or t (tagged)" ;; esac
+	case $snmpc in *[!A-Za-z0-9._~@%+=:,-]*) die "snmp_community has characters outside A-Za-z0-9._~@%+=:,-" ;; esac
+	case $snmpsrc in ''|*[!0-9./]*) die "snmp_source '$snmpsrc' not an IPv4 CIDR" ;; esac
 	case $domain in *[!a-z0-9.-]*) die "domain '$domain' invalid" ;; esac
 	if [ -n "$lanvid" ]; then
 		case $lanvid in *[!0-9]*) die "lan_vlan '$lanvid' not a number" ;; esac
@@ -63,6 +68,13 @@ apply() {
 	echo "$port" > $S/wan_port
 	date > $S/applied	# set before any change: a failed apply can still be reverted
 	for p in $PKGS; do uci export $p > $S/prior.$p.uci || die "export $p failed"; done
+	# SNMP: only when the image has snmpd config and a community is set (device-local, never in the repo)
+	snmp=0; [ -n "$snmpc" ] && uci -q show snmpd >/dev/null && snmp=1
+	if [ $snmp = 1 ]; then
+		uci export snmpd > $S/prior.snmpd.uci || die "export snmpd failed"
+		/etc/init.d/snmpd enabled && echo 1 > $S/snmpd.enabled || echo 0 > $S/snmpd.enabled
+		: > $S/snmpd.applied
+	fi
 	sed -e "s/@WAN_VID@/$vid/g" -e "s/@WAN_PORT@/$port/g" -e "s/@OFFLOAD_HW@/$hw/" -e "s/@WAN_ZONE@/$zone/" \
 		-e "s/@LAN_IP@/$lan_ip/" -e "s/@LAN_MASK@/$(mask $lan_prefix)/" -e "s/@WAN_FLAGS@/$wflags/" \
 		-e "s/@SYSLOG_IP@/$slip/" -e "s/@SYSLOG_PORT@/$slport/" \
@@ -72,6 +84,15 @@ apply() {
 		uci set dhcp.@dnsmasq[0].domain="$domain"; uci set dhcp.@dnsmasq[0].local="/$domain/"
 	else uci -q batch < $D/domain.uci; fi
 	uci -q batch < $hosts
+	uci -q batch < $D/ntp.uci	# ER605: NTP server off (client stays); servers: keep the image list, else the OpenWrt pool
+	[ -n "$(uci -q get system.ntp.server)" ] || for n in 0 1 2 3; do uci add_list system.ntp.server="$n.openwrt.pool.ntp.org"; done
+	if [ $snmp = 1 ]; then	# ER605: SNMP v2c on, v3 off, empty location/contact; IPv4 only, read-only, LAN source
+		uci set snmpd.public=com2sec; uci set snmpd.public.secname=ro
+		uci set snmpd.public.source="$snmpsrc"; uci set snmpd.public.community="$snmpc"
+		uci -q delete snmpd.public6
+		uci set snmpd.@system[0].sysLocation=''; uci set snmpd.@system[0].sysContact=''
+		uci commit snmpd
+	fi
 	if [ -n "$lanvid" ]; then	# LAN on its own bridge VLAN (test environment: keeps DHCP/RA off VLAN 1)
 		uci set network.st1008f_lan_vlan=bridge-vlan; uci set network.st1008f_lan_vlan.device=switch
 		uci set network.st1008f_lan_vlan.vlan="$lanvid"
@@ -82,6 +103,8 @@ apply() {
 	cp $D/sysctl.conf $SYSCTL
 	/etc/init.d/dnsmasq enable
 	/etc/init.d/odhcpd enable
+	[ $snmp = 1 ] && /etc/init.d/snmpd enable
+	[ $snmp = 1 ] || echo "snmp: skipped (no st1008f.router.snmp_community or no snmpd config)"
 	echo "applied: wan=switch.$vid ($ent moved out of VLAN 1), lan $lan_ip/$lan_prefix, dnsmasq+odhcpd enabled"
 	live "$1"
 }
@@ -93,6 +116,13 @@ revert() {
 	for p in $PKGS; do [ -s $S/prior.$p.uci ] || die "saved prior $p missing"; done
 	for p in $PKGS; do uci import $p < $S/prior.$p.uci && uci commit $p; done
 	for s in dnsmasq odhcpd; do /etc/init.d/$s disable; /etc/init.d/$s stop; done
+	if [ -e $S/snmpd.applied ]; then
+		[ -s $S/prior.snmpd.uci ] || die "saved prior snmpd missing"
+		uci import snmpd < $S/prior.snmpd.uci && uci commit snmpd
+		[ "$(cat $S/snmpd.enabled)" = 1 ] || { /etc/init.d/snmpd disable; /etc/init.d/snmpd stop; }
+		[ "$1" = --now ] && [ "$(cat $S/snmpd.enabled)" = 1 ] && /etc/init.d/snmpd restart
+	fi
+	[ "$1" = --now ] && /etc/init.d/sysntpd restart
 	rm -f $SYSCTL
 	rm -rf $S
 	echo "reverted: prior network/firewall/dhcp/system restored, services disabled"
@@ -105,6 +135,7 @@ revert() {
 status() {
 	[ -e $S/applied ] && echo "applied $(cat $S/applied)" || echo "not applied"
 	echo "wan_port=$(opt wan_port) wan_vlan=$(opt wan_vlan)"
+	[ -e $S/snmpd.applied ] && echo "snmpd profile community set" || echo "snmpd untouched"
 	for s in dnsmasq odhcpd; do /etc/init.d/$s enabled && echo "$s enabled" || echo "$s disabled"; done
 }
 
