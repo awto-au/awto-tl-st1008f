@@ -190,8 +190,9 @@ def host_teardown() -> None:
                 H(["kill", pid])
     for ns in NS:
         H(["ip", "netns", "del", ns])
+    # netns deletion releases the macvlans asynchronously: retry the VLAN sub-interface delete for up to 5 s
     for vid in (LAN_VID, WAN_VID):
-        H(["ip", "link", "del", f"{NIC}.{vid}"])
+        wait_for(lambda: (H(["ip", "link", "del", f"{NIC}.{vid}"]), H(["ip", "link", "show", f"{NIC}.{vid}"]).returncode != 0)[1], 5, 0.5)
 
 
 def host_setup() -> None:
