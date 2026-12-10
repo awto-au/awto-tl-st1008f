@@ -288,7 +288,22 @@ OpenWrt-on-7.3 (linux-next 20261009, SMP, `ramload openwrt-ours`), one 10G SR in
 - iperf3 -P4 -t10 -O2: forward (selwyn -> lizard) 941.4 Mbit/s, 115 retransmits; reverse (-R) 927.2 Mbit/s, 0 retransmits. iperf bytes tx / rx fwd 1178730496 / 1178206208, rev 1166802944 / 1158938624.
 - sw2 CPU during the runs: cpu0 62 % / 90 % busy (softirq 60 % / 89 %), cpu1 9 % / 13 %; irq/s 26 k / 58 k. The `eth0` pps counters in the row read ~20-55 pps (not the CPU-port rate; not used).
 - 1G line rate (~941 Mbit/s TCP goodput) reached through the CPU routing path; the 10G side is not the limit. The reverse run is near CPU saturation (cpu0 softirq 89 %).
-- 10G peer (woomera) down: 10G routed test with a real peer stays open (#190).
+
+## Routed 10G peer, CPU vs ASIC (2026-12-10, #190)
+
+- Conditions: sw2 7.4-rc6 slot b (flash image), `mode route` (no NAT, no flowtable), selwyn load1 2.2 on 16 CPUs, iperf3 `-P4 -t10 -O2`, one run per direction per path, `scripts/nat_bench_peer.py --peer woomera --offload`, logs `tmp/logs/nat_bench_peer.log`, `tmp/logs/nat_bench.jsonl`.
+- Path: selwyn enp6s0 (Realtek 10G, sw2 lan4) VLAN 991 netns natlan 10.99.1.2 -> sw2 switch.991 10.99.1.1 -> routed (ping TTL 63) -> switch.1 192.168.25.56 -> sw2 lan6 (10G SR) -> UNVR woomera enp0s2 192.168.25.41 (10G). Port found with `cabling_map.py` 2026-12-10 (FDB `74:ac:b9:41:a8:12` on sw2 lan6).
+- Peer changes, restored at exit: route `10.99.1.0/24 via 192.168.25.56` in main and in table 102 (woomera has `ip rule from 192.168.25.41 lookup 102`; without the table-102 route replies go to the router and the ping fails), one `iperf3 -s -1 -B 192.168.25.41`.
+
+| Path | Forward Mbit/s | Reverse Mbit/s | sw2 cpu0 busy | irq/s |
+|---|---|---|---|---|
+| CPU (`l3_onlink=0`) | 1740 (590 retrans) | 1736 (453 retrans) | 90 % / 89 % | 35.8 k / 34.2 k |
+| ASIC (`l3_onlink=1`) | 9390 (177 retrans) | 9391 (4617 retrans) | 2.1 % / 2.0 % | 13 / 13 |
+
+- CPU path: cpu0 softirq 89 % (cpu1 7-9 %), so the single-core softirq path is the limit at ~1.74 Gbit/s.
+- ASIC path: host row `10.99.1.2/32` `fwd` NH 516 `chk,dec` (HIT 1); woomera MAC in NH 515. Line rate (~9.39 Gbit/s TCP goodput); CPU idle.
+- Reverse ASIC run has 4617 retransmits at line rate (peer/host side not analysed); goodput unaffected.
+- `l3_onlink` returned to 0 after the run; woomera routes removed.
 
 ## Pending
 
