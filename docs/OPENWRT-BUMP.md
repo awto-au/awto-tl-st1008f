@@ -417,3 +417,13 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 - Default recipe: `./dev.py build-openwrt --kernel mainline --flash --tag <t>` needs no `ST1008F_*` override (`tmp/benv*.sh`, `ST1008F_PATCH_DIR`, `ST1008F_TREE_PATCH`, `ST1008F_OPENWRT_TREE` are for bumps on copies only). `tmp/openwrt-build`: run `build-openwrt --update` before the next default build.
 - Ramload key `openwrt-ours-a16b` -> `tmp/tftp/openwrt-7.4-a16b-rc6-flash-initramfs.bin` (needs `ST1008F_UBOOT_BIN=uboot-mainline.bin`).
 - Not built or flashed by this change; sw1 stays on rc6m.
+
+### Build rc6p 2026-12-11 (#204, #215)
+
+- Default recipe, no `ST1008F_*` overrides: `build_snmp_pass.py`, then `./dev.py build-openwrt --kernel mainline --flash --tag=-a16b-rc6p-flash` (665 s). Tree at pin `a16b5d82d7`.
+- Default needed a fix: `--update` moves `tmp/openwrt-build` to newest OpenWrt main (8e7c59532f), where `300-26` fails on 6.18. `clone()` now resets a tree not at `OWRT_COMMIT` to the pin; use `--update` only to probe newer main.
+- Content: a16b series + router profile fixes (syslog restart on `--now`, revert `--now` PD/BPDU cleanup), SNMP v2c + NTP profile (c4c4493), snmp-pass helper. `st1008f-router-profile` in the image is byte-identical to `openwrt/linkcheck/files/usr/sbin/`.
+- Image `tmp/openwrt-7.4-a16b-rc6p-flash-sysupgrade.bin`: 11,797,168 B (slot 15,204,352 B), md5 `f8dba1a42ec93da3d262aea5666a92fb`. Initramfs (Realtek magic) md5 `575d08d392ec1b0420b768c556573407`, 11,026,319 B.
+- Image has `/usr/libexec/st1008f-snmp-pass`, `/usr/sbin/st1008f-snmp-pass-config`, `/etc/init.d/dnsmasq` + `odhcpd`, no `rc.d` link for either.
+- Build warnings: one, `firewall` init START unchanged (init.d/firewall not in buildroot yet at that step).
+- Ramload key `openwrt-ours-rc6p` (needs `ST1008F_UBOOT_BIN=uboot-mainline.bin`). Not flashed or ramloaded.

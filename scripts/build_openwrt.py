@@ -426,6 +426,10 @@ def clone(update: bool) -> None:
         reset_overlay()
         if run(["git", "fetch", "origin", "main"], T_GIT) or run(["git", "reset", "--hard", "FETCH_HEAD"], 60):
             sys.exit("update failed")
+    elif not git("rev-parse", "HEAD").startswith(OWRT_COMMIT):  # default build = the pin, not whatever the tree was left at
+        reset_overlay()
+        if run(["git", "reset", "--hard", OWRT_COMMIT], 60):
+            sys.exit(f"reset to pin {OWRT_COMMIT} failed")
     log(f"OpenWrt main @ {git('log', '-1', '--format=%H %cI %s')}")
 
 

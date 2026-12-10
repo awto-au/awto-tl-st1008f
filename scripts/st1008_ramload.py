@@ -86,6 +86,7 @@ IMAGES = {
     "openwrt-ours-rc6m": ("openwrt-7.4-bump35f-rc6m-flash-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6l + sysupgrade trailer trim + optics slow cadence (#79, #212); needs ST1008F_UBOOT_BIN=uboot-mainline.bin
     "openwrt-ours-rc6n": ("openwrt-7.4-bump35f-rc6n-flash-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6m + dnsmasq/odhcpd-ipv6only installed, no rc.d link (#215); needs ST1008F_UBOOT_BIN=uboot-mainline.bin
     "openwrt-ours-rc6o": ("openwrt-7.4-bump35f-rc6o-flash-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6n + st1008f-router-profile overrides (#215); needs ST1008F_UBOOT_BIN=uboot-mainline.bin
+    "openwrt-ours-rc6p": ("openwrt-7.4-a16b-rc6p-flash-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # a16b5d82d7 pin + router profile fixes, SNMP+NTP profile (#215, #204); needs ST1008F_UBOOT_BIN=uboot-mainline.bin
     "openwrt-ours-a16b": ("openwrt-7.4-a16b-rc6-flash-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6o content on OpenWrt pin a16b5d82d7 + v7.4-rc6 (#204); needs ST1008F_UBOOT_BIN=uboot-mainline.bin
     "openwrt-ours-rc6j": ("openwrt-7.4-bump35f-rc6j-flash-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6i + st1008f-policy (ATK drops + dst-0/8 PIE drop, #209); needs ST1008F_UBOOT_BIN=uboot-mainline.bin
     "openwrt-ours-glct": ("openwrt-ours-glct-rc6-initramfs.bin", 0x84f00000, "bootm", OW_READY, 40),  # rc6 series + parked 300-57 (GLC-T 1000BASE-X, #188)
