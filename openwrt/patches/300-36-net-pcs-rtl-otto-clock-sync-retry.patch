@@ -8,29 +8,31 @@ Subject: [PATCH] net: pcs: rtl-otto: rewrite the SerDes mode and wait again when
 - Warn per retry, error only when all 3 fail. No change when the first wait succeeds.
 - Untested on the failing path (1 sighting); see #137.
 ---
+diff --git a/drivers/net/pcs/pcs-rtl-otto.c b/drivers/net/pcs/pcs-rtl-otto.c
+index 00cfb656a8de..18d294fcb468 100644
 --- a/drivers/net/pcs/pcs-rtl-otto.c
 +++ b/drivers/net/pcs/pcs-rtl-otto.c
-@@ -2463,7 +2463,8 @@
+@@ -2566,7 +2566,8 @@ static int rtpcs_930x_sds_init_state_machine(struct rtpcs_serdes *sds,
  static int rtpcs_930x_sds_set_mode(struct rtpcs_serdes *sds, enum rtpcs_sds_mode hw_mode,
  				   enum rtpcs_sds_usxgmii_submode submode)
  {
 -	int ret;
 +	bool ip_mode = true;
 +	int ret, try, unsynced = 0;
-
+ 
  	switch (hw_mode) {
  	case RTPCS_SDS_MODE_SGMII:
-@@ -2475,15 +2476,27 @@
+@@ -2578,15 +2579,27 @@ static int rtpcs_930x_sds_set_mode(struct rtpcs_serdes *sds, enum rtpcs_sds_mode
  		break;
-
+ 
  	default:
 +		ip_mode = false;
- 		ret = rtpcs_93xx_sds_set_mac_driven_mode(sds, hw_mode, submode);
+ 		ret = rtpcs_93xx_sds_set_swcore_mode(sds, hw_mode, submode);
  		break;
  	}
  	if (ret)
  		return ret;
-
+ 
 -	if (sds->type == RTPCS_SDS_TYPE_10G && hw_mode != RTPCS_SDS_MODE_OFF &&
 -	    rtpcs_930x_sds_wait_clock_ready(sds))
 -		dev_err(sds->ctrl->dev, "SerDes %d could not sync clock\n", sds->id);
@@ -41,13 +43,13 @@ Subject: [PATCH] net: pcs: rtl-otto: rewrite the SerDes mode and wait again when
 +			if (!unsynced || !ip_mode || try == 2)
 +				break;
 +			dev_warn(sds->ctrl->dev, "SerDes %d clock not ready, retry %d\n", sds->id, try + 1);
-+			ret = rtpcs_93xx_sds_set_ip_mode(sds, hw_mode);
++			ret = rtpcs_93xx_sds_set_mode_override(sds, hw_mode);
 +			if (ret)
 +				return ret;
 +		}
 +		if (unsynced)
 +			dev_err(sds->ctrl->dev, "SerDes %d could not sync clock\n", sds->id);
 +	}
-
+ 
  	if (rtpcs_930x_sds_init_state_machine(sds, hw_mode))
  		dev_err(sds->ctrl->dev, "SerDes %d could not reset state machine\n", sds->id);

@@ -8,10 +8,10 @@ Subject: realtek: rteth (rtl838x_eth) RTL930x paths on the NIC core shared with 
 - Behaviour change: NIC reset self-clear limit 1 s -> 62.5 ms (SDK fixed 50 ms x1.25), warns on expiry.
 ---
 diff --git a/drivers/net/ethernet/realtek/rtl838x_eth.c b/drivers/net/ethernet/realtek/rtl838x_eth.c
-index aa63d53a83c8..e5ec41d88358 100644
+index 734754448327..24e2878ad1de 100644
 --- a/drivers/net/ethernet/realtek/rtl838x_eth.c
 +++ b/drivers/net/ethernet/realtek/rtl838x_eth.c
-@@ -31,6 +31,42 @@
+@@ -31,6 +31,43 @@
  
  #include "rtl838x_eth.h"
  
@@ -31,6 +31,7 @@ index aa63d53a83c8..e5ec41d88358 100644
 +
 +#define rtl930x_nic_msleep	msleep
 +#define rtl930x_nic_udelay	udelay
++#define RTL930X_NIC_UNKN_UC_TO_CPU	0	/* DSA keeps the CPU out of the mask (OpenWrt 10658eef27) */
 +#include "rtl930x_nic.h"
 +
 +/* the generic paths below use the RTETH_930X_* and ring names: both must match the core */
@@ -54,7 +55,7 @@ index aa63d53a83c8..e5ec41d88358 100644
  static void rteth_838x_create_tx_header(struct rteth_frag *frag, unsigned int port, int prio)
  {
  	/* cpu_tag[0] is reserved on the RTL83XX SoCs */
-@@ -67,6 +103,11 @@ static void rteth_839x_create_tx_header(struct rteth_frag *frag, unsigned int po
+@@ -67,6 +104,11 @@ static void rteth_839x_create_tx_header(struct rteth_frag *frag, unsigned int po
  		frag->cpu_tag[2] |= ((prio & 0x7) | BIT(3)) << 8;
  }
  
@@ -66,7 +67,7 @@ index aa63d53a83c8..e5ec41d88358 100644
  static void rteth_93xx_create_tx_header(struct rteth_frag *frag, unsigned int port, int prio)
  {
  	frag->cpu_tag[0] = 0x8000;  /* CPU tag marker */
-@@ -170,6 +211,11 @@ static void rteth_83xx_update_counter(struct rteth_ctrl *ctrl, int ring, int rel
+@@ -170,6 +212,11 @@ static void rteth_83xx_update_counter(struct rteth_ctrl *ctrl, int ring, int rel
  	/* Free floating rings without space tracking */
  }
  
@@ -78,7 +79,7 @@ index aa63d53a83c8..e5ec41d88358 100644
  static void rteth_93xx_update_counter(struct rteth_ctrl *ctrl, int ring, int released)
  {
  	int shift = (ring % 3) * 10;
-@@ -222,6 +268,22 @@ static bool rteth_839x_decode_tag(struct rteth_frag *frag, struct rteth_dsa_tag
+@@ -228,6 +275,22 @@ static bool rteth_839x_decode_tag(struct rteth_frag *frag, struct rteth_dsa_tag
  	return t->l2_offloaded;
  }
  
@@ -101,7 +102,7 @@ index aa63d53a83c8..e5ec41d88358 100644
  static bool rteth_93xx_decode_tag(struct rteth_frag *frag, struct rteth_dsa_tag *t)
  {
  	t->port = (frag->cpu_tag[0] >> 8) & 0x3f;
-@@ -313,6 +375,26 @@ static void rteth_93xx_set_hol(struct rteth_ctrl *ctrl)
+@@ -323,6 +386,26 @@ static void rteth_93xx_set_hol(struct rteth_ctrl *ctrl)
  	}
  }
  
@@ -128,7 +129,7 @@ index aa63d53a83c8..e5ec41d88358 100644
  static void rteth_93xx_hw_reset(struct rteth_ctrl *ctrl)
  {
  	rteth_nic_reset(ctrl, 0x6);
-@@ -424,11 +506,7 @@ static void rteth_839x_set_max_packet_length(struct rteth_ctrl *ctrl, int len)
+@@ -434,11 +517,7 @@ static void rteth_839x_set_max_packet_length(struct rteth_ctrl *ctrl, int len)
  
  static void rteth_930x_set_max_packet_length(struct rteth_ctrl *ctrl, int len)
  {
@@ -141,7 +142,7 @@ index aa63d53a83c8..e5ec41d88358 100644
  	rteth_930x_cache_dma_if_ctrl(ctrl);
  }
  
-@@ -494,15 +572,7 @@ static void rteth_839x_hw_en_rxtx(struct rteth_ctrl *ctrl)
+@@ -502,18 +581,7 @@ static void rteth_839x_hw_en_rxtx(struct rteth_ctrl *ctrl)
  
  static void rteth_930x_hw_en_rxtx(struct rteth_ctrl *ctrl)
  {
@@ -152,23 +153,26 @@ index aa63d53a83c8..e5ec41d88358 100644
 -	/* Restart TX/RX to CPU port, enable CRC checking */
 -	regmap_set_bits(ctrl->map, ctrl->cfg->mac_l2_port_ctrl, 0x3 | BIT(4));
 -
--	regmap_set_bits(ctrl->map, RTETH_930X_L2_UNKN_UC_FLD_PMSK, BIT(ctrl->cfg->cpu_port));
+-	/* Do not join the CPU to L2_UNKN_UC_FLD_PMSK. DSA programs that
+-	 * mask to front-panel ports only so FDB-miss unicast is not DMA'd
+-	 * to the MIPS core; broadcast flood still includes the CPU.
+-	 */
 -	regmap_write(ctrl->map, ctrl->cfg->mac_force_mode_ctrl, 0x217);
 +	ctrl->dma_if_ctrl_val = rtl930x_nic_enable(ctrl->map);
  
  	/*
  	 * The ethernet driver hands over an uncomputed layer 2 FCS in its
-@@ -828,8 +898,7 @@ static void rteth_930x_hw_stop(struct rteth_ctrl *ctrl)
- {
- 	/* TODO: L2 flush needed */
+@@ -873,8 +941,7 @@ static void rteth_839x_hw_stop(struct rteth_ctrl *ctrl)
  
+ static void rteth_930x_hw_stop(struct rteth_ctrl *ctrl)
+ {
 -	/* CPU-Port: Link down */
 -	regmap_clear_bits(ctrl->map, ctrl->cfg->mac_force_mode_ctrl, 0x3);
 +	rtl930x_nic_link_down(ctrl->map);
  }
  
  static void rteth_931x_hw_stop(struct rteth_ctrl *ctrl)
-@@ -1110,8 +1179,8 @@ static void rteth_83xx_tx_kick(struct rteth_ctrl *ctrl, int ring)
+@@ -1168,8 +1235,8 @@ static void rteth_83xx_tx_kick(struct rteth_ctrl *ctrl, int ring)
   */
  static void rteth_930x_tx_kick(struct rteth_ctrl *ctrl, int ring)
  {
@@ -179,8 +183,8 @@ index aa63d53a83c8..e5ec41d88358 100644
  }
  
  static int rteth_start_xmit(struct sk_buff *skb, struct net_device *dev)
-@@ -1691,15 +1760,15 @@ static const struct rteth_cfg rteth_930x_cfg = {
- 	.l2_tbl_flush_ctrl	= RTETH_930X_L2_TBL_FLUSH_CTRL,
+@@ -1738,15 +1805,15 @@ static const struct rteth_cfg rteth_930x_cfg = {
+ 	.mac_reg		= { RTETH_930X_MAC_L2_ADDR_CTRL },
  	.confirm_disable_irqs	= rteth_93xx_confirm_disable_irqs,
  	.enable_rx_irq		= rteth_93xx_enable_rx_irq,
 -	.update_counter		= rteth_93xx_update_counter,

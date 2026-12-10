@@ -31,7 +31,7 @@ DTS = "tplink-tl-st1008f-v2"
 OWRT = Path(os.environ.get("ST1008F_OWRT_PIN_TREE", ROOT / "tmp/openwrt")) / "target/linux/realtek"  # override: bump on a copy
 OWRT_FILES_DIR = OWRT / "files-6.18"
 # OpenWrt commit the verbatim patches/files and our forward-ports are taken against (#16).
-OWRT_COMMIT = os.environ.get("ST1008F_OWRT_COMMIT") or "dee2ff6a77b1fd0eea6825aabaf97cc35ba642e2"  # main 2026-11-21 (#185); was 27663a017a (2026-11-17), 7e8bfcfe76, b455c5b851
+OWRT_COMMIT = os.environ.get("ST1008F_OWRT_COMMIT") or "a16b5d82d74cb7571ddfdc268a23258461ab13c4"  # main 2026-12-10 (#204); was 35f268a4d4, dee2ff6a77 (#185)
 # Applied verbatim from OpenWrt realtek patches-6.18; status of every patch: docs/MAINLINE-PORT.md.
 OWRT_VERBATIM = ["300-01", "300-02", "300-03", "330", "331", "712", "714", "718", "722"]
 # Copied verbatim from files-6.18; 7.3 API fixes on top are in openwrt/patches/300-10.

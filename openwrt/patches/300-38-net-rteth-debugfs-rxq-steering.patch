@@ -7,16 +7,8 @@ Subject: [PATCH] net: rteth: debugfs rxq: steer RX reasons and flags to a CPU ri
   (docs/NAT-HISTORY.md, second CPU). Debug interface; no behaviour change until written.
 - Module parameter `tx_by_cpu` (run time): TX ring = forwarding CPU, reclaim only the own ring.
 ---
---- a/drivers/net/ethernet/realtek/rtl838x_eth.h
-+++ b/drivers/net/ethernet/realtek/rtl838x_eth.h
-@@ -271,6 +271,7 @@
- 	int			slot;
- 	struct rteth_ctrl	*ctrl;
- 	struct napi_struct	napi;
-+	unsigned long		pkts; /* frames received on this ring (debugfs rxq) */
- 	struct page_pool	*pool;
- 	struct sk_buff		*skb; /* unprocessed SKB from last receive loop */
- 	struct page		*page[RTETH_RX_RING_SIZE];
+diff --git a/drivers/net/ethernet/realtek/rtl838x_eth.c b/drivers/net/ethernet/realtek/rtl838x_eth.c
+index 210de6a13895..399f727b2a7f 100644
 --- a/drivers/net/ethernet/realtek/rtl838x_eth.c
 +++ b/drivers/net/ethernet/realtek/rtl838x_eth.c
 @@ -4,6 +4,7 @@
@@ -27,7 +19,7 @@ Subject: [PATCH] net: rteth: debugfs rxq: steer RX reasons and flags to a CPU ri
  #include <linux/dma-mapping.h>
  #include <linux/etherdevice.h>
  #include <linux/genalloc.h>
-@@ -37,6 +38,11 @@
+@@ -37,6 +38,11 @@ static uint sram_rings;
  module_param(sram_rings, uint, 0444);
  MODULE_PARM_DESC(sram_rings, "descriptor rings in the DT sram pool: bit 0 RX, bit 1 TX");
  
@@ -39,7 +31,7 @@ Subject: [PATCH] net: rteth: debugfs rxq: steer RX reasons and flags to a CPU ri
  /* RTL930x NIC core shared with U-Boot (awto-tl-st1008f shared/rtl930x-nic, #83); ctx = regmap */
  static inline u32 rtl930x_nic_rd(void *ctx, u32 off)
  {
-@@ -659,6 +665,9 @@
+@@ -678,6 +684,9 @@ static bool rteth_reclaim_tx_rings(struct rteth_ctrl *ctrl, int budget)
  	for (int r = 0; r < RTETH_TX_RINGS; r++) {
  		struct netdev_queue *txq;
  
@@ -49,7 +41,7 @@ Subject: [PATCH] net: rteth: debugfs rxq: steer RX reasons and flags to a CPU ri
  		/* Cached-memory fast path, made stable by the lock below */
  		if (READ_ONCE(ctrl->tx_info[r].send_count) ==
  		    READ_ONCE(ctrl->tx_info[r].clean_count))
-@@ -1451,6 +1460,85 @@
+@@ -1488,6 +1497,85 @@ static int rteth_hw_receive(struct rteth_rx_info *rx_info, int budget)
  	return work_done;
  }
  
@@ -135,15 +127,15 @@ Subject: [PATCH] net: rteth: debugfs rxq: steer RX reasons and flags to a CPU ri
  static int rteth_poll_rx(struct napi_struct *napi, int budget)
  {
  	struct rteth_rx_info *rx_q = container_of(napi, struct rteth_rx_info, napi);
-@@ -1461,6 +1549,7 @@
+@@ -1498,6 +1586,7 @@ static int rteth_poll_rx(struct napi_struct *napi, int budget)
  	tx_pending = rteth_reclaim_tx_rings(ctrl, budget);
  
- 	work_done = rteth_hw_receive(ctrl->dev, ring, budget);
+ 	work_done = rteth_hw_receive(rx_q, budget);
 +	rx_q->pkts += work_done;
  	if (tx_pending)
  		return budget;
  	if (work_done < budget && napi_complete_done(napi, work_done))
-@@ -1671,6 +1760,8 @@
+@@ -1708,6 +1797,8 @@ static void rteth_get_stats64(struct net_device *dev, struct rtnl_link_stats64 *
   */
  static u16 rteth_select_queue(struct net_device *dev, struct sk_buff *skb, struct net_device *sb_dev)
  {
@@ -152,7 +144,7 @@ Subject: [PATCH] net: rteth: debugfs rxq: steer RX reasons and flags to a CPU ri
  	return skb->priority >= TC_PRIO_CONTROL ? 1 : 0;
  }
  
-@@ -2038,6 +2129,7 @@
+@@ -2079,6 +2170,7 @@ static int rteth_probe(struct platform_device *pdev)
  	}
  
  	platform_set_drvdata(pdev, dev);
@@ -160,3 +152,15 @@ Subject: [PATCH] net: rteth: debugfs rxq: steer RX reasons and flags to a CPU ri
  
  	phy_mode = PHY_INTERFACE_MODE_NA;
  	err = of_get_phy_mode(dn, &phy_mode);
+diff --git a/drivers/net/ethernet/realtek/rtl838x_eth.h b/drivers/net/ethernet/realtek/rtl838x_eth.h
+index fb13815e52b6..67a6ec7fa11c 100644
+--- a/drivers/net/ethernet/realtek/rtl838x_eth.h
++++ b/drivers/net/ethernet/realtek/rtl838x_eth.h
+@@ -267,6 +267,7 @@ struct rteth_rx_info {
+ 	int			slot;
+ 	struct rteth_ctrl	*ctrl;
+ 	struct napi_struct	napi;
++	unsigned long		pkts; /* frames received on this ring (debugfs rxq) */
+ 	struct page_pool	*pool;
+ 	struct sk_buff		*skb; /* unprocessed SKB from last receive loop */
+ 	bool			more; /* last RX descriptor indicated a continuation */

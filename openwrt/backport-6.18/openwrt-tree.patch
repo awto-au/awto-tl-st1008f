@@ -36,9 +36,9 @@ index 6f25b4e3f3..52d9df9335 100644
 +	tplink,tl-st1008f-v2)
 +		st1008f_ab_upgrade "$1"	# /lib/upgrade/st1008f-ab.sh (#117)
 +		;;
+ 	zyxel,xgs1930-28|\
  	zyxel,xgs1930-28hp|\
  	zyxel,xgs2220-30hp|\
- 	zyxel,xmg1915-10e|\
 diff --git a/target/linux/realtek/dts/rtl9303_tplink_tl-st1008f-v2.dts b/target/linux/realtek/dts/rtl9303_tplink_tl-st1008f-v2.dts
 index d11a6fd30a..08afb2be47 100644
 --- a/target/linux/realtek/dts/rtl9303_tplink_tl-st1008f-v2.dts

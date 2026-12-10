@@ -6,9 +6,11 @@ The RX overlap probe ends before completion releases NAPI ownership.
 Bucket checks are bounded and reject pointers into ctrl before dereference.
 They locate a detection boundary, not necessarily the corrupting writer.
 ---
+diff --git a/drivers/net/ethernet/realtek/rtl838x_eth.c b/drivers/net/ethernet/realtek/rtl838x_eth.c
+index e5ef7394e788..b31dd7560ef2 100644
 --- a/drivers/net/ethernet/realtek/rtl838x_eth.c
 +++ b/drivers/net/ethernet/realtek/rtl838x_eth.c
-@@ -46,6 +46,115 @@
+@@ -46,6 +46,115 @@ module_param(sram_rings, uint, 0444);
  MODULE_PARM_DESC(sram_rings, "descriptor rings in the DT sram pool: bit 0 RX, bit 1 TX");
  
  /* 1 = TX ring follows the CPU that forwards (each VPE its own ring + reclaim, no shared ring lock) */
@@ -124,7 +126,7 @@ They locate a detection boundary, not necessarily the corrupting writer.
  static uint tx_by_cpu;
  module_param(tx_by_cpu, uint, 0644);
  MODULE_PARM_DESC(tx_by_cpu, "TX ring = CPU number (run time, for NAPI pinned per VPE, #65)");
-@@ -2016,7 +2125,9 @@
+@@ -2045,7 +2154,9 @@ static int rteth_hw_receive(struct rteth_rx_info *rx_info, int budget)
  				rx_bytes += skb->len;
  				rx_packets++;
  				skb->protocol = eth_type_trans(skb, dev);
@@ -134,7 +136,7 @@ They locate a detection boundary, not necessarily the corrupting writer.
  				skb = NULL;
  			}
  		}
-@@ -2215,10 +2326,14 @@
+@@ -2245,10 +2356,14 @@ static int rteth_poll_rx(struct napi_struct *napi, int budget)
  	int work_done, ring = rx_q->id;
  	bool tx_pending;
  
@@ -143,13 +145,13 @@ They locate a detection boundary, not necessarily the corrupting writer.
 +	if (budget)
 +		rteth_gro_diag_check(rx_q, "after-tx-reclaim");
  
- 	work_done = rteth_hw_receive(ctrl->dev, ring, budget);
+ 	work_done = rteth_hw_receive(rx_q, budget);
  	rx_q->pkts += work_done;
 +	rteth_gro_diag_exit(rx_q, budget);
  	if (tx_pending)
  		return budget;
  	if (work_done < budget && napi_complete_done(napi, work_done))
-@@ -2797,6 +2912,9 @@
+@@ -2831,6 +2946,9 @@ static int rteth_probe(struct platform_device *pdev)
  	for (int i = 0; i < RTETH_RX_RINGS; i++) {
  		ctrl->rx_info[i].id = i;
  		ctrl->rx_info[i].ctrl = ctrl;
@@ -159,9 +161,11 @@ They locate a detection boundary, not necessarily the corrupting writer.
  		netif_napi_add(dev, &ctrl->rx_info[i].napi, rteth_poll_rx);
  	}
  
+diff --git a/drivers/net/ethernet/realtek/rtl838x_eth.h b/drivers/net/ethernet/realtek/rtl838x_eth.h
+index 8ce284562389..8590d68e7ac9 100644
 --- a/drivers/net/ethernet/realtek/rtl838x_eth.h
 +++ b/drivers/net/ethernet/realtek/rtl838x_eth.h
-@@ -273,6 +273,10 @@
+@@ -267,6 +267,10 @@ struct rteth_rx_info {
  	int			slot;
  	struct rteth_ctrl	*ctrl;
  	struct napi_struct	napi;

@@ -11,11 +11,11 @@ Subject: [PATCH] net: rteth: two-ring split experiment: PIE CPU-queue rule, zc o
 - `cpuq0_drop_pages` (default 0 = keep): queue 0 threshold like 300-40's `cpuq_drop_pages`.
 - `rx_qid_stats=1`: frames per ring and CPU tag queue id, rxq lines `tagqid<Q>_ring<R>` (nonzero only); rxq also shows `napi_id_ringN` (thread `napi/eth0-<id>` = ring N).
 ---
-diff --git a/drivers/net/dsa/rtl83xx/otto_dsa.h b/drivers/net/dsa/rtl83xx/otto_dsa.h
-index dc3e039701e6..3f3b56248a48 100644
---- a/drivers/net/dsa/rtl83xx/otto_dsa.h
-+++ b/drivers/net/dsa/rtl83xx/otto_dsa.h
-@@ -287,6 +287,7 @@ struct pie_rule {
+diff --git a/drivers/net/dsa/rtl_otto/otto_dsa.h b/drivers/net/dsa/rtl_otto/otto_dsa.h
+index e8a429306c11..922dda03787b 100644
+--- a/drivers/net/dsa/rtl_otto/otto_dsa.h
++++ b/drivers/net/dsa/rtl_otto/otto_dsa.h
+@@ -302,6 +302,7 @@ struct pie_rule {
  	bool bypass_sel;	/* Bypass actions */
  	bool fwd_sa_lrn;	/* Learn the source address when forwarding */
  	bool fwd_mod_to_cpu;	/* Forward the modified VLAN tag format to CPU-port */
@@ -23,7 +23,7 @@ index dc3e039701e6..3f3b56248a48 100644
  
  	/* Fields used in predefined templates 0-2 on RTL8380 / 90 / 9300 */
  	u64 spm;		/* Source Port Matrix */
-@@ -351,6 +352,7 @@ struct pie_rule {
+@@ -366,6 +367,7 @@ struct pie_rule {
  	u16 otpid_data;
  	u16 itpid_data;
  	u16 shaper_data;
@@ -31,17 +31,17 @@ index dc3e039701e6..3f3b56248a48 100644
  
  	/* Bypass actions, ignored on RTL8380 */
  	bool bypass_all;	/* Not clear */
-diff --git a/drivers/net/dsa/rtl83xx/pie.c b/drivers/net/dsa/rtl83xx/pie.c
-index c9a420cc3ad0..d0ee40addadc 100644
---- a/drivers/net/dsa/rtl83xx/pie.c
-+++ b/drivers/net/dsa/rtl83xx/pie.c
+diff --git a/drivers/net/dsa/rtl_otto/otto_pie.c b/drivers/net/dsa/rtl_otto/otto_pie.c
+index 2802b1a11840..516bb1d46b33 100644
+--- a/drivers/net/dsa/rtl_otto/otto_pie.c
++++ b/drivers/net/dsa/rtl_otto/otto_pie.c
 @@ -7,6 +7,7 @@
  #include <linux/iopoll.h>
  #include <linux/lockdep.h>
  #include <linux/regmap.h>
 +#include <linux/seq_file.h>
  
- #include "pie.h"
+ #include "otto_pie.h"
  #include "otto_dsa.h"
 @@ -2332,10 +2333,13 @@ static void otto_pie_930x_write_action(u32 r[],  struct pie_rule *pr)
  	} else {
@@ -130,7 +130,7 @@ index c9a420cc3ad0..d0ee40addadc 100644
  {
  	u32 template_selectors;
 diff --git a/drivers/net/ethernet/realtek/rtl838x_eth.c b/drivers/net/ethernet/realtek/rtl838x_eth.c
-index 391da71ce0ca..6425f82eef4d 100644
+index a0424976ab3f..1d9973abf5df 100644
 --- a/drivers/net/ethernet/realtek/rtl838x_eth.c
 +++ b/drivers/net/ethernet/realtek/rtl838x_eth.c
 @@ -52,6 +52,14 @@ MODULE_PARM_DESC(tx_by_cpu, "TX ring = CPU number (run time, for NAPI pinned per
@@ -185,7 +185,7 @@ index 391da71ce0ca..6425f82eef4d 100644
  /* RTL930x NIC core shared with U-Boot (awto-tl-st1008f shared/rtl930x-nic, #83); ctx = regmap */
  static inline u32 rtl930x_nic_rd(void *ctx, u32 off)
  {
-@@ -865,6 +885,16 @@ static void rteth_839x_hw_init(struct rteth_ctrl *ctrl)
+@@ -952,6 +972,16 @@ static void rteth_839x_hw_init(struct rteth_ctrl *ctrl)
  	regmap_set_bits(ctrl->map, RTETH_839X_L2_CTRL_0, BIT(7));
  }
  
@@ -202,7 +202,7 @@ index 391da71ce0ca..6425f82eef4d 100644
  static void rteth_930x_hw_init(struct rteth_ctrl *ctrl)
  {
  	u64 q12 = 0;
-@@ -890,12 +920,8 @@ static void rteth_930x_hw_init(struct rteth_ctrl *ctrl)
+@@ -977,12 +1007,8 @@ static void rteth_930x_hw_init(struct rteth_ctrl *ctrl)
  	regmap_write(ctrl->map, RTETH_930X_QM_CPUQID2XGQID_CTRL + 4, upper_32_bits(q12));
  
  	/* boot value of 78 pages drops a forwarding burst on ring 1 long before the ring is full */
@@ -217,7 +217,7 @@ index 391da71ce0ca..6425f82eef4d 100644
  }
  
  static void rteth_931x_hw_init(struct rteth_ctrl *ctrl)
-@@ -1702,8 +1728,9 @@ static int zc_ft_cb(enum tc_setup_type type, void *type_data, void *cb_priv)
+@@ -1777,8 +1803,9 @@ static int zc_ft_setup(struct flow_block_offload *f, void *ident)
  static bool rteth_zc_forward(struct rteth_ctrl *ctrl, int ring, int slot, struct rteth_frag *frag)
  {
  	struct rteth_rx_info *rxi = &ctrl->rx_info[ring];
@@ -227,9 +227,9 @@ index 391da71ce0ca..6425f82eef4d 100644
 +	struct netdev_queue *txq = netdev_get_tx_queue(ctrl->dev, tr);
 +	struct rteth_tx_info *txi = &ctrl->tx_info[tr];
  	struct page *page = rxi->page[slot];
- 	unsigned int off = rxi->offset[slot] + ctrl->cfg->skb_headroom;
+ 	unsigned int off = rxi->offset[slot] + ctrl->rx_headroom;
  	unsigned int len = frag->len, l2 = ETH_HLEN, txslot;
-@@ -1851,15 +1878,15 @@ static bool rteth_zc_forward(struct rteth_ctrl *ctrl, int ring, int slot, struct
+@@ -1926,15 +1953,15 @@ static bool rteth_zc_forward(struct rteth_ctrl *ctrl, int ring, int slot, struct
  
  	__netif_tx_lock(txq, smp_processor_id());
  	txslot = txi->send_count & (RTETH_TX_RING_SIZE - 1);
@@ -249,7 +249,7 @@ index 391da71ce0ca..6425f82eef4d 100644
  	txi->skb[txslot] = RTETH_ZC_MARK;
  	txi->zc_page[txslot] = page;
  	txi->zc_pool[txslot] = rxi->pool;
-@@ -1872,34 +1899,35 @@ static bool rteth_zc_forward(struct rteth_ctrl *ctrl, int ring, int slot, struct
+@@ -1947,34 +1974,35 @@ static bool rteth_zc_forward(struct rteth_ctrl *ctrl, int ring, int slot, struct
  			tf->cpu_tag, 32, p);
  	}
  	dma_wmb();
@@ -293,9 +293,9 @@ index 391da71ce0ca..6425f82eef4d 100644
  	txi->kick_count = txi->send_count;
  	__netif_tx_unlock(txq);
  }
-@@ -1945,6 +1973,13 @@ static int rteth_hw_receive(struct net_device *dev, int ring, int budget)
- 		if (unlikely(!skb && !is_head))
+@@ -2024,6 +2052,13 @@ static int rteth_hw_receive(struct rteth_rx_info *rx_info, int budget)
  			goto recycle;
+ 		}
  
 +		if (is_head && READ_ONCE(rx_qid_stats)) {
 +			struct rteth_dsa_tag qt;
@@ -307,25 +307,25 @@ index 391da71ce0ca..6425f82eef4d 100644
  		/*
  		 * Avoid complex error handling by allocating the new page before SKB consumption.
  		 * In case of failure drop the data and reuse the existing page.
-@@ -1956,7 +1991,7 @@ static int rteth_hw_receive(struct net_device *dev, int ring, int budget)
+@@ -2035,7 +2070,7 @@ static int rteth_hw_receive(struct rteth_rx_info *rx_info, int budget)
  			goto recycle;
  		}
  
--		if (is_head && is_tail && READ_ONCE(zc) && ring == READ_ONCE(zc_ring) &&
-+		if (is_head && is_tail && READ_ONCE(zc) && rteth_zc_ring_match(ring) &&
- 		    rteth_zc_forward(ctrl, ring, slot, frag))
+-		if (is_head && !more && READ_ONCE(zc) && rx_info->id == READ_ONCE(zc_ring) &&
++		if (is_head && !more && READ_ONCE(zc) && rteth_zc_ring_match(rx_info->id) &&
+ 		    rteth_zc_forward(ctrl, rx_info->id, slot, frag))
  			goto zc_posted;
  
-@@ -1997,7 +2032,7 @@ static int rteth_hw_receive(struct net_device *dev, int ring, int budget)
+@@ -2074,7 +2109,7 @@ static int rteth_hw_receive(struct rteth_rx_info *rx_info, int budget)
  		rx_info->slot = (slot + 1) % RTETH_RX_RING_SIZE;
  	}
  
--	if (READ_ONCE(zc) && ring == READ_ONCE(zc_ring))
-+	if (READ_ONCE(zc) && rteth_zc_ring_match(ring))
+-	if (READ_ONCE(zc) && rx_info->id == READ_ONCE(zc_ring))
++	if (READ_ONCE(zc) && rteth_zc_ring_match(rx_info->id))
  		rteth_zc_kick(ctrl);
  
  	spin_lock(&ctrl->rx_lock);
-@@ -2034,7 +2069,26 @@ static int rteth_rxq_show(struct seq_file *m, void *unused)
+@@ -2112,7 +2147,26 @@ static int rteth_rxq_show(struct seq_file *m, void *unused)
  
  	for (int r = 0; r < RTETH_RX_RINGS; r++)
  		seq_printf(m, "ring%d_frames %lu\n", r, READ_ONCE(ctrl->rx_info[r].pkts));
@@ -353,7 +353,7 @@ index 391da71ce0ca..6425f82eef4d 100644
  	for (int i = 0; i < ARRAY_SIZE(rteth_rxq_fields); i++) {
  		regmap_read(ctrl->map, rteth_rxq_fields[i].reg, &v);
  		seq_printf(m, "%s %u\n", rteth_rxq_fields[i].name, (v >> rteth_rxq_fields[i].shift) & 0x1f);
-@@ -2070,6 +2124,66 @@ static ssize_t rteth_rxq_write(struct file *file, const char __user *buf, size_t
+@@ -2148,6 +2202,66 @@ static ssize_t rteth_rxq_write(struct file *file, const char __user *buf, size_t
  	return !strcmp(name, "all") ? len : -EINVAL;
  }
  
@@ -420,7 +420,7 @@ index 391da71ce0ca..6425f82eef4d 100644
  static int rteth_rxq_open(struct inode *inode, struct file *file)
  {
  	return single_open(file, rteth_rxq_show, inode->i_private);
-@@ -2090,6 +2204,7 @@ static void rteth_debugfs_init(struct rteth_ctrl *ctrl)
+@@ -2168,6 +2282,7 @@ static void rteth_debugfs_init(struct rteth_ctrl *ctrl)
  	struct dentry *dir = debugfs_create_dir("rteth", NULL);
  
  	debugfs_create_file("rxq", 0600, dir, ctrl, &rteth_rxq_fops);
@@ -429,10 +429,10 @@ index 391da71ce0ca..6425f82eef4d 100644
  }
  
 diff --git a/drivers/net/ethernet/realtek/rtl838x_eth.h b/drivers/net/ethernet/realtek/rtl838x_eth.h
-index 407027e05c24..f925c4059148 100644
+index 52b70e377ff0..0152543f521c 100644
 --- a/drivers/net/ethernet/realtek/rtl838x_eth.h
 +++ b/drivers/net/ethernet/realtek/rtl838x_eth.h
-@@ -274,6 +274,8 @@ struct rteth_rx_info {
+@@ -265,6 +265,8 @@ struct rteth_rx_info {
  	struct rteth_ctrl	*ctrl;
  	struct napi_struct	napi;
  	unsigned long		pkts; /* frames received on this ring (debugfs rxq) */
@@ -440,7 +440,7 @@ index 407027e05c24..f925c4059148 100644
 +	unsigned long		qid[32]; /* frames per CPU tag queue id, rx_qid_stats=1 (#146) */
  	struct page_pool	*pool;
  	struct sk_buff		*skb; /* unprocessed SKB from last receive loop */
- 	struct page		*page[RTETH_RX_RING_SIZE];
+ 	bool			more; /* last RX descriptor indicated a continuation */
 diff --git a/include/linux/soc/realtek/otto_common.h b/include/linux/soc/realtek/otto_common.h
 index fe7fc83c3829..5f504e7a3133 100644
 --- a/include/linux/soc/realtek/otto_common.h

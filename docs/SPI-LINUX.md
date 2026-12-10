@@ -33,7 +33,7 @@ Status: cause confirmed on the bench (2026-12-08, RAM-booted rc6e on sw2): 13h a
 |---|---|---|
 | `openwrt/patches/300-07` | spi-mem dirmap through the window (stock SFCR2, BBh) | in series; active on 7.4 (2026-10-12), self-check falls back to PIO on failure |
 | `openwrt/patches/300-50` | no unaligned u32 on transfer buffers | in series |
-| `openwrt/patches-bump35f/300-59` (also `openwrt/patches/`: applies after 300-07 + 50, not built there) | spi-mem `exec_op`: 03h/13h -> 0Bh/0Ch + 8 dummy clocks (param `fastread`, default 1); `sfcr2` param (window read mode, e.g. quad I/O, kept only if the self-check passes); `sfrdr` param (sample delay) | in series; `scripts/spi_objcheck.py` 7.4 flags 0 warnings; RAM ladder passes 122.5 MHz (rc6e); flash image rc6f |
+| `openwrt/patches/300-59` (applies after 300-07 + 50) | spi-mem `exec_op`: 03h/13h -> 0Bh/0Ch + 8 dummy clocks (param `fastread`, default 1); `sfcr2` param (window read mode, e.g. quad I/O, kept only if the self-check passes); `sfrdr` param (sample delay) | in series; `scripts/spi_objcheck.py` 7.4 flags 0 warnings; RAM ladder passes 122.5 MHz (rc6e); flash image rc6f |
 
 - `fastread`, `dirmap` are runtime parameters (`/sys/module/spi_realtek_rtl/parameters/`); `sfcr2`, `sfrdr` are read-only at runtime (set on the kernel command line `spi_realtek_rtl.sfcr2=0x...`).
 - DT opt-out `realtek,no-fast-read` is documented in `realtek,rtl-spi.yaml` (hunk inside 300-59, `flash@` child).

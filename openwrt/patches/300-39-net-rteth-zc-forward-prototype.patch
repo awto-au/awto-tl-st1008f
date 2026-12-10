@@ -9,17 +9,8 @@ Subject: [PATCH] net: rteth: in-place UDP forward without an skb, behind a modul
 - Flow table filled by the nftables flowtable (`flags offload`) through TC_SETUP_FT (DSA hands it to the conduit):
   per-flow match and rewrite (MACs, NAT address/port, VLAN pop/push, egress port), stats back to the flowtable.
 ---
---- a/drivers/net/ethernet/realtek/rtl838x_eth.h
-+++ b/drivers/net/ethernet/realtek/rtl838x_eth.h
-@@ -285,6 +285,8 @@
- 	unsigned long		packets;     /* under the txq lock (xmit) */
- 	unsigned long		bytes;
- 	struct sk_buff		*skb[RTETH_TX_RING_SIZE];
-+	struct page		*zc_page[RTETH_TX_RING_SIZE];     /* in-place forward (#148): RX page held until TX done */
-+	struct page_pool	*zc_pool[RTETH_TX_RING_SIZE];
- };
- 
- struct rteth_ctrl {
+diff --git a/drivers/net/ethernet/realtek/rtl838x_eth.c b/drivers/net/ethernet/realtek/rtl838x_eth.c
+index fffdb21698a5..a3dd44215864 100644
 --- a/drivers/net/ethernet/realtek/rtl838x_eth.c
 +++ b/drivers/net/ethernet/realtek/rtl838x_eth.c
 @@ -5,6 +5,10 @@
@@ -44,7 +35,7 @@ Subject: [PATCH] net: rteth: in-place UDP forward without an skb, behind a modul
  #include <net/dst_metadata.h>
  #include <net/page_pool/helpers.h>
  
-@@ -43,6 +50,49 @@
+@@ -43,6 +50,49 @@ static uint tx_by_cpu;
  module_param(tx_by_cpu, uint, 0644);
  MODULE_PARM_DESC(tx_by_cpu, "TX ring = CPU number (run time, for NAPI pinned per VPE, #65)");
  
@@ -94,7 +85,7 @@ Subject: [PATCH] net: rteth: in-place UDP forward without an skb, behind a modul
  /* RTL930x NIC core shared with U-Boot (awto-tl-st1008f shared/rtl930x-nic, #83); ctx = regmap */
  static inline u32 rtl930x_nic_rd(void *ctx, u32 off)
  {
-@@ -611,6 +661,12 @@
+@@ -630,6 +680,12 @@ static void rteth_free_tx_buffers(struct rteth_ctrl *ctrl)
  			if (!tx_info->skb[i])
  				continue;
  
@@ -107,7 +98,7 @@ Subject: [PATCH] net: rteth: in-place UDP forward without an skb, behind a modul
  			dma_unmap_single(&ctrl->pdev->dev, dma,
  					 tx_info->skb[i]->len, DMA_TO_DEVICE);
  			rteth_free_skb(&tx_info->skb[i]);
-@@ -640,6 +696,13 @@
+@@ -659,6 +715,13 @@ static void rteth_reclaim_tx_ring(struct rteth_ctrl *ctrl, int r, int budget)
  		if (ctrl->tx_data[r].ring[i] & RTETH_RING_OWN_HW)
  			break;
  
@@ -121,7 +112,7 @@ Subject: [PATCH] net: rteth: in-place UDP forward without an skb, behind a modul
  		dma_unmap_single(&ctrl->pdev->dev, ctrl->tx_data[r].frag[i].dma,
  				 tx_info->skb[i]->len, DMA_TO_DEVICE);
  		pkts++;
-@@ -1242,6 +1305,10 @@
+@@ -1321,6 +1384,10 @@ static int rteth_start_xmit(struct sk_buff *skb, struct net_device *dev)
  	if (port >= 0)
  		ctrl->cfg->create_tx_header(frag, port, ctrl->cfg->tx_queue_from_priority ?
  					    min_t(u32, skb->priority, 7) : 0);
@@ -132,7 +123,7 @@ Subject: [PATCH] net: rteth: in-place UDP forward without an skb, behind a modul
  
  	/* Hand frag over to switch */
  	dma_wmb();
-@@ -1359,6 +1426,463 @@
+@@ -1406,6 +1473,498 @@ static int rteth_append_skb(struct sk_buff *skb, struct rteth_rx_info *rx, unsig
  	return 0;
  }
  
@@ -429,7 +420,7 @@ Subject: [PATCH] net: rteth: in-place UDP forward without an skb, behind a modul
 +	struct netdev_queue *txq = netdev_get_tx_queue(ctrl->dev, 0);
 +	struct rteth_tx_info *txi = &ctrl->tx_info[0];
 +	struct page *page = rxi->page[slot];
-+	unsigned int off = rxi->offset[slot] + ctrl->cfg->skb_headroom;
++	unsigned int off = rxi->offset[slot] + ctrl->rx_headroom;
 +	unsigned int len = frag->len, l2 = ETH_HLEN, txslot;
 +	u8 *p = page_address(page) + off;
 +	struct zc_act sact, *a;
@@ -628,39 +619,39 @@ Subject: [PATCH] net: rteth: in-place UDP forward without an skb, behind a modul
 +	__netif_tx_unlock(txq);
 +}
 +
- static int rteth_hw_receive(struct net_device *dev, int ring, int budget)
+ static int rteth_hw_receive(struct rteth_rx_info *rx_info, int budget)
  {
- 	int slot, work_done = 0, rx_packets = 0, rx_bytes = 0, rx_dropped = 0, rx_errors = 0;
-@@ -1411,6 +1935,10 @@
+ 	struct rteth_ctrl *ctrl = rx_info->ctrl;
+@@ -1462,6 +2021,10 @@ static int rteth_hw_receive(struct rteth_rx_info *rx_info, int budget)
  			goto recycle;
  		}
  
-+		if (is_head && is_tail && READ_ONCE(zc) && ring == READ_ONCE(zc_ring) &&
-+		    rteth_zc_forward(ctrl, ring, slot, frag))
++		if (is_head && !more && READ_ONCE(zc) && rx_info->id == READ_ONCE(zc_ring) &&
++		    rteth_zc_forward(ctrl, rx_info->id, slot, frag))
 +			goto zc_posted;
 +
  		if (is_head) {
- 			skb = rteth_create_skb(ctrl, ring, slot);
+ 			skb = rteth_create_skb(rx_info, frag);
  			if (unlikely(!skb)) {
-@@ -1437,6 +1965,7 @@
+@@ -1486,6 +2049,7 @@ static int rteth_hw_receive(struct rteth_rx_info *rx_info, int budget)
  			}
  		}
  
 +zc_posted:
  		rx_info->page[slot] = new_page;
  		rx_info->offset[slot] = new_offset;
- 		ctrl->rx_data[ring].frag[slot].dma = page_pool_get_dma_addr(new_page) +
-@@ -1447,6 +1976,9 @@
+ 		rx_data->frag[slot].dma = page_pool_get_dma_addr(new_page) +
+@@ -1496,6 +2060,9 @@ static int rteth_hw_receive(struct rteth_rx_info *rx_info, int budget)
  		rx_info->slot = (slot + 1) % RTETH_RX_RING_SIZE;
  	}
  
-+	if (READ_ONCE(zc) && ring == READ_ONCE(zc_ring))
++	if (READ_ONCE(zc) && rx_info->id == READ_ONCE(zc_ring))
 +		rteth_zc_kick(ctrl);
 +
  	spin_lock(&ctrl->rx_lock);
- 	ctrl->cfg->update_counter(ctrl, ring, work_done);
+ 	ctrl->cfg->update_counter(ctrl, rx_info->id, work_done);
  	dev->stats.rx_packets += rx_packets;
-@@ -1481,6 +2013,7 @@
+@@ -1531,6 +2098,7 @@ static int rteth_rxq_show(struct seq_file *m, void *unused)
  
  	for (int r = 0; r < RTETH_RX_RINGS; r++)
  		seq_printf(m, "ring%d_frames %lu\n", r, READ_ONCE(ctrl->rx_info[r].pkts));
@@ -668,7 +659,7 @@ Subject: [PATCH] net: rteth: in-place UDP forward without an skb, behind a modul
  	for (int i = 0; i < ARRAY_SIZE(rteth_rxq_fields); i++) {
  		regmap_read(ctrl->map, rteth_rxq_fields[i].reg, &v);
  		seq_printf(m, "%s %u\n", rteth_rxq_fields[i].name, (v >> rteth_rxq_fields[i].shift) & 0x1f);
-@@ -1731,6 +2264,9 @@
+@@ -1781,6 +2349,9 @@ static int rteth_setup_tc(struct net_device *dev, enum tc_setup_type type, void
  	struct dsa_switch *ds;
  	struct dsa_port *dp;
  
@@ -678,3 +669,16 @@ Subject: [PATCH] net: rteth: in-place UDP forward without an skb, behind a modul
  	if (!netdev_uses_dsa(dev))
  		return -EOPNOTSUPP;
  
+diff --git a/drivers/net/ethernet/realtek/rtl838x_eth.h b/drivers/net/ethernet/realtek/rtl838x_eth.h
+index 88027407c7f1..52b70e377ff0 100644
+--- a/drivers/net/ethernet/realtek/rtl838x_eth.h
++++ b/drivers/net/ethernet/realtek/rtl838x_eth.h
+@@ -279,6 +279,8 @@ struct rteth_tx_info {
+ 	unsigned long		packets;     /* under the txq lock (xmit) */
+ 	unsigned long		bytes;
+ 	struct sk_buff		*skb[RTETH_TX_RING_SIZE];
++	struct page		*zc_page[RTETH_TX_RING_SIZE];     /* in-place forward (#148): RX page held until TX done */
++	struct page_pool	*zc_pool[RTETH_TX_RING_SIZE];
+ };
+ 
+ struct rteth_ctrl {

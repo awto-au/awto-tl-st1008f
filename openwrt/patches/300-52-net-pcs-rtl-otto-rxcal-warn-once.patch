@@ -5,9 +5,11 @@ Subject: [PATCH] net: pcs: rtl-otto: report a failed RX calibration once per epi
   ~120 lines/h per cage (sw2-lan6, woomera not sending 10GBASE-R, 2026-12-05).
 - First failure warns; repeats are dev_dbg; a passing calibration re-arms the warning.
 ---
+diff --git a/drivers/net/pcs/pcs-rtl-otto.c b/drivers/net/pcs/pcs-rtl-otto.c
+index 8751552e42ac..514fde41aa02 100644
 --- a/drivers/net/pcs/pcs-rtl-otto.c
 +++ b/drivers/net/pcs/pcs-rtl-otto.c
-@@ -670,6 +670,7 @@ struct rtpcs_serdes {
+@@ -674,6 +674,7 @@ struct rtpcs_serdes {
  	struct delayed_work cali_work;
  	enum rtpcs_rx_phase rx_phase;
  	u8 rxcal_tries;
@@ -15,8 +17,8 @@ Subject: [PATCH] net: pcs: rtl-otto: report a failed RX calibration once per epi
  	struct delayed_work linkmon_work;
  	u8 rxmon_down;
  	u64 rxmon_recovery_after;
-@@ -2160,8 +2161,16 @@ static void rtpcs_93xx_rx_cali_work_handler(struct work_struct *work)
- 					      msecs_to_jiffies(RTPCS_RXCAL_RETRY_MS));
+@@ -2220,8 +2221,16 @@ static void rtpcs_93xx_rx_cali_work_handler(struct work_struct *work)
+ 					   msecs_to_jiffies(RTPCS_RXCAL_RETRY_MS));
  			goto unlock;
  		}
 -		dev_warn(sds->ctrl->dev, "SerDes %u: RX calibration did not pass after %u attempts: %d\n",

@@ -404,3 +404,7 @@ Open items needing an owner decision:
 - sw2: rc6o in slots a+b (md5 of the image in [OPENWRT-BUMP.md](OPENWRT-BUMP.md)); sw1 untouched (rc6m). Profile off: nothing new running (no dnsmasq/odhcpd, no rc.d links, UCI unchanged), but the NAT helper modules (ftp, h323, pptp, sip) autoload at every boot, so those protocols' flows are helper-tracked in any boot.
 - sw2's kept config has no `network.lan_fb` (config predates the alias; uci-defaults run on first boot only).
 
+## Pins 2026-12-10 (#204)
+
+- Default build pin = OpenWrt `a16b5d82d7` + Linux v7.4-rc6; series `openwrt/patches/` (a16b rebase). No flash-layout, U-Boot or A/B change.
+- sw2 runs the a16b image (r39096-a16b5d82d7, slots a+b); sw1 not yet reflashed. Details: [OPENWRT-BUMP.md](OPENWRT-BUMP.md).

@@ -13,10 +13,10 @@ Subject: realtek: rteth (rtl838x_eth) TX: 32-slot ring, BQL, xmit_more doorbell 
 Not measured on hardware yet (perf counters / ftrace in the kernel config for that).
 ---
 diff --git a/drivers/net/ethernet/realtek/rtl838x_eth.c b/drivers/net/ethernet/realtek/rtl838x_eth.c
-index 78a2b97f7..59b8202c5 100644
+index 8464d1c8a8e4..106205e5a555 100644
 --- a/drivers/net/ethernet/realtek/rtl838x_eth.c
 +++ b/drivers/net/ethernet/realtek/rtl838x_eth.c
-@@ -602,12 +602,16 @@ static void rteth_free_tx_buffers(struct rteth_ctrl *ctrl)
+@@ -544,12 +544,16 @@ static void rteth_free_tx_buffers(struct rteth_ctrl *ctrl)
  		}
  		tx_info->send_count = 0;
  		tx_info->clean_count = 0;
@@ -33,7 +33,7 @@ index 78a2b97f7..59b8202c5 100644
  
  	BUILD_BUG_ON(RTETH_TX_RING_SIZE & (RTETH_TX_RING_SIZE - 1));
  
-@@ -619,14 +623,26 @@ static void rteth_reclaim_tx_ring(struct rteth_ctrl *ctrl, int r)
+@@ -561,14 +565,26 @@ static void rteth_reclaim_tx_ring(struct rteth_ctrl *ctrl, int r)
  
  		dma_unmap_single(&ctrl->pdev->dev, ctrl->tx_data[r].frag[i].dma,
  				 tx_info->skb[i]->len, DMA_TO_DEVICE);
@@ -61,7 +61,7 @@ index 78a2b97f7..59b8202c5 100644
  	for (int r = 0; r < RTETH_TX_RINGS; r++) {
  		struct netdev_queue *txq;
  
-@@ -638,12 +654,13 @@ static void rteth_reclaim_tx_rings(struct rteth_ctrl *ctrl)
+@@ -580,12 +596,13 @@ static void rteth_reclaim_tx_rings(struct rteth_ctrl *ctrl)
  		txq = netdev_get_tx_queue(ctrl->dev, r);
  
  		__netif_tx_lock(txq, smp_processor_id());
@@ -79,7 +79,7 @@ index 78a2b97f7..59b8202c5 100644
  }
  
  static void rteth_free_rx_buffers(struct rteth_ctrl *ctrl)
-@@ -1108,8 +1125,11 @@ static int rteth_get_dsa_port(struct sk_buff *skb, struct net_device *dev)
+@@ -1069,8 +1086,11 @@ static int rteth_get_dsa_port(struct sk_buff *skb, struct net_device *dev)
  static int rteth_start_xmit(struct sk_buff *skb, struct net_device *dev)
  {
  	int port, val, slot, len = skb->len, ring = skb_get_queue_mapping(skb);
@@ -91,7 +91,7 @@ index 78a2b97f7..59b8202c5 100644
  	struct rteth_frag *frag;
  	dma_addr_t packet_dma;
  
-@@ -1120,6 +1140,7 @@ static int rteth_start_xmit(struct sk_buff *skb, struct net_device *dev)
+@@ -1081,6 +1101,7 @@ static int rteth_start_xmit(struct sk_buff *skb, struct net_device *dev)
  
  	if (unlikely(packet_dma & RTETH_RING_OWN_HW)) {
  		netif_stop_subqueue(dev, ring);
@@ -99,7 +99,7 @@ index 78a2b97f7..59b8202c5 100644
  		if (net_ratelimit())
  			netdev_warn(dev, "tx ring %d busy, waiting for slot %d\n", ring, slot);
  
-@@ -1155,27 +1176,39 @@ static int rteth_start_xmit(struct sk_buff *skb, struct net_device *dev)
+@@ -1117,27 +1138,39 @@ static int rteth_start_xmit(struct sk_buff *skb, struct net_device *dev)
  	/* Hand frag over to switch */
  	dma_wmb();
  	ctrl->tx_data[ring].ring[slot] = packet_dma | RTETH_RING_OWN_HW;
@@ -149,7 +149,7 @@ index 78a2b97f7..59b8202c5 100644
  	return NETDEV_TX_OK;
  }
  
-@@ -1345,10 +1378,13 @@ static int rteth_poll_rx(struct napi_struct *napi, int budget)
+@@ -1332,10 +1365,13 @@ static int rteth_poll_rx(struct napi_struct *napi, int budget)
  	struct rteth_rx_info *rx_q = container_of(napi, struct rteth_rx_info, napi);
  	struct rteth_ctrl *ctrl = rx_q->ctrl;
  	int work_done, ring = rx_q->id;
@@ -158,18 +158,18 @@ index 78a2b97f7..59b8202c5 100644
 -	rteth_reclaim_tx_rings(ctrl);
 +	tx_pending = rteth_reclaim_tx_rings(ctrl);
  
- 	work_done = rteth_hw_receive(ctrl->dev, ring, budget);
+ 	work_done = rteth_hw_receive(rx_q, budget);
 +	if (tx_pending)
 +		return budget;
  	if (work_done < budget && napi_complete_done(napi, work_done))
  		ctrl->cfg->enable_rx_irq(ctrl, ring);
  
 diff --git a/drivers/net/ethernet/realtek/rtl838x_eth.h b/drivers/net/ethernet/realtek/rtl838x_eth.h
-index 9ced37515..8bfb665fc 100644
+index f8c36a226b53..3bd060999464 100644
 --- a/drivers/net/ethernet/realtek/rtl838x_eth.h
 +++ b/drivers/net/ethernet/realtek/rtl838x_eth.h
-@@ -195,7 +195,10 @@
- 
+@@ -198,7 +198,10 @@
+ #define RTETH_RX_ALIGN_LEN			96
  #define RTETH_RX_RING_SIZE			128
  #define RTETH_RX_RINGS				2
 -#define RTETH_TX_RING_SIZE			16

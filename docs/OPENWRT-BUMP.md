@@ -180,7 +180,7 @@ Images (`build_openwrt.py --kernel mainline [--debug]`, rc 0 each):
 - Done on copies, shared trees untouched (`tmp/openwrt`, `tmp/openwrt-build`, `tmp/linux-v7.4`, `openwrt/patches`): pin tree `/home/dan/st1008f-scratch/openwrt-bump35f-pin`, build tree `.../openwrt-bump35f`, Linux tree `.../linux-bump35f`, rebased series `openwrt/patches-bump35f/` (working copy `tmp/patches-bump35f/`), tree patch `openwrt/patches-bump35f/openwrt-tree.patch` (platform.sh context; working copy `tmp/bump35f-tree/`).
 - Env overrides (default = the shared paths): `ST1008F_OWRT_PIN_TREE`, `ST1008F_OWRT_COMMIT`, `ST1008F_PATCH_DIR`, `ST1008F_LINUX_TREE`, `ST1008F_OPENWRT_TREE`, `ST1008F_TREE_PATCH`. Source `tmp/benv.sh` (first four) for `patch_survey.py` / `patch_rebase.py` / `mainline_build_check.py`.
 - `scripts/patch_survey.py`: applies the whole series, continues after a failure, prints clean / offset / fuzz / REJECT per patch.
-- Adoption (after sw2 sign-off): `OWRT_COMMIT` + `tmp/openwrt` + feeds to the new pin, `openwrt/patches-bump35f/*.patch` over `openwrt/patches/` (then delete that dir), its `openwrt-tree.patch` over `openwrt/backport-6.18/openwrt-tree.patch`, then delete the overrides' use.
+- Adopted 2026-12-10 with the a16b bump (see below): series in `openwrt/patches/`, `openwrt-tree.patch` in `openwrt/backport-6.18/`, `patches-bump35f/` deleted (git history).
 
 ### Upstream renames and API changes that hit every patch
 
@@ -388,7 +388,7 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 
 - Pins: OpenWrt main `a16b5d82d7` (2026-12-10, 282 commits, 39 under `target/linux/realtek`); kernel stays `v7.4-rc6` (newest Linus tag in the store after fetch, no rc7 yet); feeds packages `9f4a0dc15a`, luci `26137045e8` (`FEEDS` in `build_openwrt.py`).
 - Done on scratch copies as for bump35f: pin tree `/home/dan/st1008f-scratch/openwrt-bumpa16b-pin` (worktree of the store), build tree `.../openwrt-bump35f` moved to the new commit (toolchain reused), Linux tree `.../linux-bump35f`. Env: `tmp/benv-a16b.sh` (pin, `ST1008F_PATCH_DIR=tmp/patches-bumpa16b`) + `ST1008F_OPENWRT_TREE`, `ST1008F_TREE_PATCH`.
-- Rebased series: `openwrt/patches-bumpa16b/` (54 patches + `openwrt-tree.patch`, applies unchanged). `openwrt/patches/` and `patches-bump35f/` untouched; adoption (move to `openwrt/patches/`, `OWRT_COMMIT` default) still waits for the owner.
+- Rebased series: `openwrt/patches-bumpa16b/` (54 patches + `openwrt-tree.patch`, applies unchanged). Adopted 2026-12-10 (below).
 - Upstream changes that hit us: L2 table / FDB rewrite (hold records, CAM), `l2_installed` -> `l2_hold`, fast-age route re-placement (`2977cfb8f2`), RX headroom by MTU (`ctrl->rx_headroom`, `skb_headroom` gone from `rteth_cfg`; RTL838x only changes behaviour), 838x/839x/930x/931x `hw_stop` no longer flushes L2, PCS work on `system_dfl_wq`.
 - Patches: 47 clean/offset, 3 verbatim with fuzz (300-01, 712, 722), 7 changed:
 
@@ -409,3 +409,11 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
   - `NAT_SW_PORT=lan4 zc_cell.py --secs 15`: nat-ft 731 / 731, zc forward 1768 / 1765 Mbit/s (rc6 session: 1754 / 1771); generator enp6s0 via lan4 (lan8 not cabled).
 - U-Boot twin: none; no shared/SFP/NIC-core change (the 300-20 edit only calls the existing `rtl930x_nic_link_down()`).
 - Not run: g/h L3 checks, M1/M3 slide and hotplug (owner at the box), #171 watch, GRO/#149/#160 retests, A/B trial-boot, 6.18 step-1 build, NAT matrices. Upstream fast-age route re-placement (`2977cfb8f2`, RTL839x-motivated; RTL930x leaves routes alone) is untested against our on-link host routes beyond the L3 checks above.
+
+### Adoption 2026-12-10 (#204, owner approved)
+
+- `openwrt/patches/` = the a16b series (54 patches; old 52 removed, 300-56 and 300-61 now in it); `openwrt/backport-6.18/openwrt-tree.patch` replaced by the a16b tree patch; `openwrt/patches-bump35f/` and `patches-bumpa16b/` deleted.
+- `OWRT_COMMIT` default (`scripts/mainline_build_check.py`) = `a16b5d82d7` (was still `dee2ff6a77`: the 35f bump only ever ran through env overrides); `FEEDS` in `build_openwrt.py` already pinned; `tmp/openwrt` moved to the pin.
+- Default recipe: `./dev.py build-openwrt --kernel mainline --flash --tag <t>` needs no `ST1008F_*` override (`tmp/benv*.sh`, `ST1008F_PATCH_DIR`, `ST1008F_TREE_PATCH`, `ST1008F_OPENWRT_TREE` are for bumps on copies only). `tmp/openwrt-build`: run `build-openwrt --update` before the next default build.
+- Ramload key `openwrt-ours-a16b` -> `tmp/tftp/openwrt-7.4-a16b-rc6-flash-initramfs.bin` (needs `ST1008F_UBOOT_BIN=uboot-mainline.bin`).
+- Not built or flashed by this change; sw1 stays on rc6m.

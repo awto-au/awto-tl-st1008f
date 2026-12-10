@@ -8,6 +8,8 @@ probe and procd opening /dev/watchdog was not covered.
 - drvdata is set before the early ping (ping reads it): without it a flash boot on 7.4 oopsed in probe (#120).
 Compile-checked on 7.3-rc6 (tmp/build-mips); not run. Upstreamable as-is.
 ---
+diff --git a/drivers/watchdog/realtek_otto_wdt.c b/drivers/watchdog/realtek_otto_wdt.c
+index 462e8d0f4368..5e895c6659d8 100644
 --- a/drivers/watchdog/realtek_otto_wdt.c
 +++ b/drivers/watchdog/realtek_otto_wdt.c
 @@ -279,6 +279,8 @@ static int otto_wdt_probe(struct platform_device *pdev)
@@ -18,11 +20,11 @@ Compile-checked on 7.3-rc6 (tmp/build-mips); not run. Upstreamable as-is.
 +	u32 v;
  	int ret;
  
- 	ctrl = devm_kzalloc(dev, sizeof(*ctrl), GFP_KERNEL);
+ 	ctrl = devm_kzalloc_obj(dev, *ctrl);
 @@ -301,6 +303,13 @@ static int otto_wdt_probe(struct platform_device *pdev)
  	if (ret)
  		return ret;
-
+ 
 +	/* Armed by the boot loader (ST1008F default boot, #73): keep it, the core pings until userspace */
 +	regmap_read(ctrl->regmap, OTTO_WDT_REG_CTRL, &v);
 +	running = v & OTTO_WDT_CTRL_ENABLE;
