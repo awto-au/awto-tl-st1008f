@@ -248,6 +248,32 @@ class Profile(unittest.TestCase):
         self.assertIn("dnsmasq disable", b.calls_text())
         self.assertEqual(b.run("revert").returncode, 1)
 
+    def test_overrides_and_revert(self):
+        ov = {"wan_port": "lan8", "wan_vlan": "992", "wan_flags": "t", "lan_ip": "10.99.1.254", "lan_prefix": "27",
+              "syslog_ip": "10.99.1.3", "domain": "test.invalid", "lan_vlan": "991", "lan_vlan_ports": "lan8:t"}
+        b = Box(self.tmp, ov)
+        before = b.db()
+        r = b.run("apply")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        n = {s[0]: s for s in b.db()["network"]}
+        self.assertEqual((n["lan"][2]["ipaddr"], n["lan"][2]["netmask"], n["lan"][2]["device"]),
+                         ("10.99.1.254", "255.255.255.224", "switch.991"))
+        self.assertEqual(n["st1008f_wan_vlan"][2]["ports"], ["lan8:t"])
+        self.assertEqual(n["st1008f_lan_vlan"][2]["ports"], ["lan8:t"])
+        d = {s[0]: s for s in b.db()["dhcp"]}
+        self.assertEqual(d["cfg6"][2]["domain"], "test.invalid")
+        self.assertEqual(b.db()["system"][0][2]["log_ip"], "10.99.1.3")
+        self.assertEqual(b.run("revert").returncode, 0)
+        for pkg in ("network", "firewall", "dhcp", "system", "st1008f"):
+            self.assertEqual(b.db()[pkg], before[pkg], pkg)
+
+    def test_bad_overrides(self):
+        for extra in ({"lan_ip": "1.2.3.4;reboot"}, {"lan_prefix": "31"}, {"wan_flags": "u"}, {"lan_vlan": "991"},
+                      {"lan_vlan": "2", "lan_vlan_ports": "lan8:t"}, {"domain": "x'y"}):
+            b = Box(Path(tempfile.mkdtemp(dir=self.tmp)), {"wan_port": "lan8", "wan_vlan": "2", **extra})
+            self.assertEqual(b.run("apply").returncode, 1, extra)
+            self.assertEqual(b.db()["network"], BASE["network"], extra)
+
     def test_wan_port_must_be_in_vlan1(self):
         b = Box(self.tmp, {"wan_port": "lan9", "wan_vlan": "2"})
         self.assertEqual(b.run("apply").returncode, 1)

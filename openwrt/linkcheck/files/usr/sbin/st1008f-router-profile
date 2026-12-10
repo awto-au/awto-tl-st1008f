@@ -8,10 +8,15 @@ SYSCTL=/etc/sysctl.d/12-st1008f-router.conf
 
 die() { echo "st1008f-router-profile: $*" >&2; exit 1; }
 opt() { uci -q get "st1008f.router.$1"; }
+mask() { p=$1 m=""; for i in 1 2 3 4; do	# prefix length -> dotted netmask
+	if [ "$p" -ge 8 ]; then o=255; p=$((p-8)); elif [ "$p" -gt 0 ]; then o=$((256-(1<<(8-p)))); p=0; else o=0; fi
+	m="$m${m:+.}$o"; done; echo "$m"; }
+optd() { v=$(opt "$1"); echo "${v:-$2}"; }	# option with default
 
 live() {	# --now: apply to the running system (drops the session if you are on the LAN)
 	[ "$1" = --now ] || { echo "config only; reboot, or rerun with --now"; return 0; }
 	sysctl -p "$SYSCTL" >/dev/null 2>&1
+	/etc/init.d/log restart	# system.log_ip is read at log start
 	/etc/init.d/network reload
 	/etc/init.d/firewall reload
 	for s in dnsmasq odhcpd; do /etc/init.d/$s restart; done
@@ -24,7 +29,24 @@ apply() {
 	case $port in lan[0-9]|lan[0-9][0-9]) ;; *) die "wan_port '$port' is not lanN" ;; esac
 	case $vid in ''|*[!0-9]*) die "wan_vlan '$vid' not a number" ;; esac
 	[ "$vid" -ge 2 ] && [ "$vid" -le 4094 ] || die "wan_vlan must be 2-4094 (1 = the LAN)"
-	[ -s $D/hosts.uci ] && [ -s $D/domain.uci ] || die "hosts.uci/domain.uci missing: image built without the registry render"
+	# overrides (st1008f.router.*): house values by default; set for the test environment only
+	lan_ip=$(optd lan_ip 192.168.25.254) lan_prefix=$(optd lan_prefix 24) wflags=$(optd wan_flags 'u*')
+	slip=$(optd syslog_ip 192.168.25.11) slport=$(optd syslog_port 514) hosts=$(optd hosts_file $D/hosts.uci)
+	domain=$(opt domain) lanvid=$(opt lan_vlan) lanports=$(opt lan_vlan_ports)
+	case $lan_ip in ''|*[!0-9.]*) die "lan_ip '$lan_ip' not an IPv4 address" ;; esac
+	case $slip in ''|*[!0-9.]*) die "syslog_ip '$slip' not an IPv4 address" ;; esac
+	case $lan_prefix in ''|*[!0-9]*) die "lan_prefix '$lan_prefix' not a number" ;; esac
+	[ "$lan_prefix" -ge 8 ] && [ "$lan_prefix" -le 30 ] || die "lan_prefix must be 8-30"
+	case $slport in ''|*[!0-9]*) die "syslog_port '$slport' not a number" ;; esac
+	case $wflags in 'u*'|t) ;; *) die "wan_flags '$wflags' must be 'u*' (untagged, PVID) or t (tagged)" ;; esac
+	case $domain in *[!a-z0-9.-]*) die "domain '$domain' invalid" ;; esac
+	if [ -n "$lanvid" ]; then
+		case $lanvid in *[!0-9]*) die "lan_vlan '$lanvid' not a number" ;; esac
+		[ "$lanvid" -ge 2 ] && [ "$lanvid" -le 4094 ] && [ "$lanvid" != "$vid" ] || die "lan_vlan must be 2-4094 and differ from wan_vlan"
+		[ -n "$lanports" ] || die "lan_vlan needs lan_vlan_ports (e.g. 'lan4:t')"
+	fi
+	[ -s $hosts ] || die "$hosts missing: image built without the registry render"
+	[ -n "$domain" ] || [ -s $D/domain.uci ] || die "domain.uci missing: image built without the registry render"
 	v1="" ent=""
 	for s in $(uci show network | sed -n 's/^network\.\([^.]*\)=bridge-vlan$/\1/p'); do
 		[ "$(uci -q get network.$s.vlan)" = 1 ] && v1=$s
@@ -41,15 +63,25 @@ apply() {
 	date > $S/applied	# set before any change: a failed apply can still be reverted
 	for p in $PKGS; do uci export $p > $S/prior.$p.uci || die "export $p failed"; done
 	sed -e "s/@WAN_VID@/$vid/g" -e "s/@WAN_PORT@/$port/g" -e "s/@OFFLOAD_HW@/$hw/" -e "s/@WAN_ZONE@/$zone/" \
+		-e "s/@LAN_IP@/$lan_ip/" -e "s/@LAN_MASK@/$(mask $lan_prefix)/" -e "s/@WAN_FLAGS@/$wflags/" \
+		-e "s/@SYSLOG_IP@/$slip/" -e "s/@SYSLOG_PORT@/$slport/" \
 		$D/base.uci | uci -q batch
 	uci -q del_list network.$v1.ports="$ent"
-	uci -q batch < $D/domain.uci
-	uci -q batch < $D/hosts.uci
+	if [ -n "$domain" ]; then
+		uci set dhcp.@dnsmasq[0].domain="$domain"; uci set dhcp.@dnsmasq[0].local="/$domain/"
+	else uci -q batch < $D/domain.uci; fi
+	uci -q batch < $hosts
+	if [ -n "$lanvid" ]; then	# LAN on its own bridge VLAN (test environment: keeps DHCP/RA off VLAN 1)
+		uci set network.st1008f_lan_vlan=bridge-vlan; uci set network.st1008f_lan_vlan.device=switch
+		uci set network.st1008f_lan_vlan.vlan="$lanvid"
+		for p in $lanports; do uci add_list network.st1008f_lan_vlan.ports="$p"; done
+		uci set network.lan.device="switch.$lanvid"
+	fi
 	for p in $PKGS; do uci commit $p; done
 	cp $D/sysctl.conf $SYSCTL
 	/etc/init.d/dnsmasq enable
 	/etc/init.d/odhcpd enable
-	echo "applied: wan=switch.$vid ($ent moved out of VLAN 1), lan 192.168.25.254/24, dnsmasq+odhcpd enabled"
+	echo "applied: wan=switch.$vid ($ent moved out of VLAN 1), lan $lan_ip/$lan_prefix, dnsmasq+odhcpd enabled"
 	live "$1"
 }
 

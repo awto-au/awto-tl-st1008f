@@ -1,9 +1,10 @@
-# st1008f router profile (#215): `uci -q batch` input, placeholders filled by st1008f-router-profile.
+# st1008f router profile (#215): `uci -q batch` input, placeholders filled by st1008f-router-profile
+# (values = st1008f.router.* options, defaults = the house values; the options exist for the test environment).
 # Never touches network.lan_fb (192.168.0.1) or st1008f.mgmt (docs/ER605-TO-1008-MINIMAL.md#router-profile).
 # LAN
 set network.lan.proto='static'
-set network.lan.ipaddr='192.168.25.254'
-set network.lan.netmask='255.255.255.0'
+set network.lan.ipaddr='@LAN_IP@'
+set network.lan.netmask='@LAN_MASK@'
 set network.lan.ip6assign='64'
 delete network.lan.gateway
 delete network.lan.dns
@@ -13,7 +14,7 @@ set network.lan6.disabled='1'
 set network.st1008f_wan_vlan='bridge-vlan'
 set network.st1008f_wan_vlan.device='switch'
 set network.st1008f_wan_vlan.vlan='@WAN_VID@'
-add_list network.st1008f_wan_vlan.ports='@WAN_PORT@:u*'
+add_list network.st1008f_wan_vlan.ports='@WAN_PORT@:@WAN_FLAGS@'
 set network.wan='interface'
 set network.wan.device='switch.@WAN_VID@'
 set network.wan.proto='dhcp'
@@ -40,6 +41,6 @@ set dhcp.lan.ra='server'
 set dhcp.lan.ra_slaac='1'
 set dhcp.lan.dhcpv6='disabled'
 # syslog
-set system.@system[0].log_ip='192.168.25.11'
-set system.@system[0].log_port='514'
+set system.@system[0].log_ip='@SYSLOG_IP@'
+set system.@system[0].log_port='@SYSLOG_PORT@'
 set system.@system[0].log_proto='udp'
