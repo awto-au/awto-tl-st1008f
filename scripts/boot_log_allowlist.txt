@@ -367,7 +367,7 @@ realtek-otto-serdes-mdio 1b000000\.switch:mdio-serdes: Realtek SerDes mdio bus i
 rtl838x_eth 1b000000\.switch:ethernet: Using MAC (16:b0:46:e9:0d:c0|3a:de:0a:91:10:d0)  # eth0 MAC from U-Boot env ethaddr via nvmem (#16): sw1 | sw2 (#91); a change shows up
 rtl838x_eth 1b000000\.switch:ethernet eth0: (Link is Up - 1Gbps/Full - flow control off|configuring for fixed/internal link mode|entered promiscuous mode)  # CPU port (#16)
 rtl838x_eth 1b000000\.switch:ethernet eth0: receive page pool below \d+ MB  # rteth page_pool sizing info (#16)
-rtl83xx-switch 1b000000\.switch lan[1-8]: (Link is Up - (10Gbps|1Gbps|2\.5Gbps)/Full - flow control off|Link is Down)  # port link (#16)
+rtl83xx-switch 1b000000\.switch lan[1-8]: (Link is Up - (10Gbps|5Gbps|2\.5Gbps|1Gbps)/Full - flow control off|Link is Down)  # port link, all NBASE-T speeds (#16, #226)
 rtl83xx-switch 1b000000\.switch lan[1-8]: (configuring for|switched to) inband/(10gbase-r|1000base-x|2500base-x|sgmii) link mode  # phylink (#16)
 rtl83xx-switch 1b000000\.switch: (Link is Up - 1Gbps/Full - flow control off|configuring for fixed/internal link mode)  # CPU port of the DSA switch (#16)
 rtl83xx-switch 1b000000\.switch: led_set0 has 3 LEDs configured  # DTS led_set (#16)
@@ -492,7 +492,7 @@ highmem kernel with > 256 MB RAM, adapt SoC memory mapping  # 6.18 realtek prom:
 Realtek RTL9303 rev B \(6487\) SoC with 512 MB  # SoC id + RAM pinned
 Adding initrd info(?: f| from env(?:ironment)?)?  # 6.18 prom info; the 200000-baud handoff can split the line
 ICMPv6: process `sysctl' is using deprecated sysctl \(syscall\) net\.ipv6\.neigh\.default\.base_reachable_time - use net\.ipv6\.neigh\.default\.base_reachable_time_ms instead  # old all-sysctl snapshot; known #161
-rtl83xx-switch 1b000000\.ethernet-switch: clear_route_hits: cleared \d+ entries  # dev_info from the NAT benchmark's route-hit reset
+rtl83xx-switch 1b000000\.(ethernet-)?switch: clear_route_hits: cleared \d+ entries  # dev_info from the NAT benchmark's route-hit reset; device is `switch` since 7.4 (#226)
 printk: log buffer data \+ meta data: 131072 \+ 409600 = 540672 bytes  # printk ring size
 Memory: \d+K/524288K available \(.*262144K highmem\)  # 512 MiB total, 256 MiB highmem pinned
 posixtimers hash table entries: \d+ \(order: \d+, \d+ bytes, linear\)  # 6.18 core init
@@ -590,7 +590,7 @@ Last:  (no valid black-box record \(power-up\)|(unclean|clean|panic|unknown), bo
 st1008f-blackbox: (previous boot #\d+ ended .* after \d+ s, msg ".*"|no valid previous record \(cold boot\))  # kernel black box (#144)
 otto_dsa_93xx_setup called  # upstream rename of the rtldsa_93xx_setup debug print (benign #185)
 jffs2: jffs2_scan_eraseblock\(\): Magic bitmask 0x1985 not found at 0x[0-9a-f]+: 0xdead instead  # first boot after sysupgrade: blank-erase marker region of the new overlay (benign #185)
-rtl83xx-switch 1b000000\.switch lan[1-8]: Link is Up - (10Gbps|1Gbps|2\.5Gbps)/Full - flow control rx/tx  # port link with pause negotiated (benign #185)
+rtl83xx-switch 1b000000\.switch lan[1-8]: Link is Up - (10Gbps|5Gbps|2\.5Gbps|1Gbps)/Full - flow control rx/tx  # port link with pause negotiated (benign #185)
 rtl83xx-switch 1b000000\.switch: routes in table 57 are not offloaded  # st1008f-mgmt-fallback reply table: management traffic via the CPU only; known #194
 switch: port \d+\(lan[1-8]\) neighbor [0-9a-f]{4}\.[0-9a-f:]{17} lost  # STP: the neighbour bridge on that port went away (sw1 reboot / recabling; units bridged since 2026-12-06, #194)
 The pptp conntrack helper is scheduled for removal\.  # kmod-nf-nathelper-pptp autoloaded (NAT ALG carry-over, owner 2026-12-10, #215)
