@@ -1,0 +1,17 @@
+From: Dan <dan@awto.au>
+Subject: [PATCH] net: pcs: rtl-otto: idle SerDes power-down message is dev_dbg (#205)
+
+- `SerDes N powered down` is the normal result of every port disable on a link-down / mode switch / cage probe; it was a dev_info console line each time.
+- Failure to power off stays dev_err.
+---
+--- a/drivers/net/pcs/pcs-rtl-otto.c
++++ b/drivers/net/pcs/pcs-rtl-otto.c
+@@ -5058,7 +5058,7 @@ static void rtpcs_pcs_disable(struct phylink_pcs *pcs)
+ 		if (ret < 0)
+ 			dev_err(ctrl->dev, "SerDes %u: failed to power off: %d\n", sds->id, ret);
+ 		else
+-			dev_info(ctrl->dev, "SerDes %u powered down\n", sds->id);
++			dev_dbg(ctrl->dev, "SerDes %u powered down\n", sds->id);
+ 	}
+ }
+ 

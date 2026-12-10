@@ -383,3 +383,29 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 - rc6n = rc6m + `dnsmasq`, `odhcpd-ipv6only` installed without rc.d links (#215, [ER605-TO-1008-MINIMAL.md](ER605-TO-1008-MINIMAL.md)). `tmp/openwrt-7.4-bump35f-rc6n-flash-sysupgrade.bin` 11,797,168 B, md5 `2ec9602e6e75ffbc4c18c8704501c8b4` (361 s, rc6d recipe env); ramload key `openwrt-ours-rc6n`; candidate, not flashed.
 - rc6o = rc6n + `st1008f-router-profile` overrides (`st1008f.router.*`), `wan-bpdu` include, NAT helper kmods `nf-nathelper`, `-h323`, `-pptp`, `-sip` (#215). `tmp/openwrt-7.4-bump35f-rc6o-flash-sysupgrade.bin` 11,797,168 B (padded; the 4 kmods are 17,788 + 79,280 + 17,676 + 31,948 B uncompressed), md5 `7b9930382cc86bc3c4c6a4a697122676` (410 s, rc6d recipe env); ramload key `openwrt-ours-rc6o`. Flashed sw2 slots a+b 2026-12-10, check-log CLEAN (pptp deprecation notice allowlisted), selftest PASS. fw4 glob warning (`S19` vs `S21`) left as is: correctness holds ([ER605-TO-1008-MINIMAL.md](ER605-TO-1008-MINIMAL.md#router-profile-opt-in-off-by-default)), changing the init order risks the boot for one fw4 start.
 
+
+## Bump 2026-12-10 35f268a4d4 -> a16b5d82d7 (#204)
+
+- Pins: OpenWrt main `a16b5d82d7` (2026-12-10, 282 commits, 39 under `target/linux/realtek`); kernel stays `v7.4-rc6` (newest Linus tag in the store after fetch, no rc7 yet); feeds packages `9f4a0dc15a`, luci `26137045e8` (`FEEDS` in `build_openwrt.py`).
+- Done on scratch copies as for bump35f: pin tree `/home/dan/st1008f-scratch/openwrt-bumpa16b-pin` (worktree of the store), build tree `.../openwrt-bump35f` moved to the new commit (toolchain reused), Linux tree `.../linux-bump35f`. Env: `tmp/benv-a16b.sh` (pin, `ST1008F_PATCH_DIR=tmp/patches-bumpa16b`) + `ST1008F_OPENWRT_TREE`, `ST1008F_TREE_PATCH`.
+- Rebased series: `openwrt/patches-bumpa16b/` (54 patches + `openwrt-tree.patch`, applies unchanged). `openwrt/patches/` and `patches-bump35f/` untouched; adoption (move to `openwrt/patches/`, `OWRT_COMMIT` default) still waits for the owner.
+- Upstream changes that hit us: L2 table / FDB rewrite (hold records, CAM), `l2_installed` -> `l2_hold`, fast-age route re-placement (`2977cfb8f2`), RX headroom by MTU (`ctrl->rx_headroom`, `skb_headroom` gone from `rteth_cfg`; RTL838x only changes behaviour), 838x/839x/930x/931x `hw_stop` no longer flushes L2, PCS work on `system_dfl_wq`.
+- Patches: 47 clean/offset, 3 verbatim with fuzz (300-01, 712, 722), 7 changed:
+
+| Patch | Change |
+|---|---|
+| 300-17 | `poll_work` init/disable hunks re-placed around the new `fast_age_work`; `nh.l2_installed` -> `nh.l2_hold` |
+| 300-20 | `rteth_930x_hw_stop` = `rtl930x_nic_link_down()` (upstream dropped the TODO/flush context); 930x cfg keeps its own `rteth_930x_*` callbacks |
+| 300-28 | `rx_data->frag[slot].dma` hunk on `ctrl->rx_headroom` |
+| 300-39, 300-43 | `rteth_zc_forward` offset uses `ctrl->rx_headroom` (refreshed, fuzz) |
+| 300-52, 300-62 | refreshed / `rxcal_*` counters moved to the new `queue_delayed_work(system_dfl_wq)` block |
+
+- Plain kernel on rc6: 0 warnings. `config-7.4` unchanged.
+- Image: `--kernel mainline --flash --tag=-a16b-rc6-flash` rc 0 (1077 s, toolchain reused, rc6d recipe env + `tmp/snmp-pass/overlay`): `tmp/openwrt-7.4-a16b-rc6-flash-sysupgrade.bin` 11,797,168 B, md5 `de788bb299c29b72cb949076a5829d1b`; `tmp/tftp/openwrt-7.4-a16b-rc6-flash-initramfs.bin` 11,018,779 B. Same content as rc6o plus the bump. sw1: candidate, not flashed.
+- sw2 (2026-12-10T21:19..21:22+11:00): `openwrt-sysupgrade-ssh --ip 192.168.25.56 --image` onto slot a, then slot b, config kept, r39096-a16b5d82d7, `good b, trial -`.
+  - `check-log` on the slot-b boot: ok 442, UNKNOWN 0, ERROR 0 (CLEAN), no allowlist change. `selftest`: PASS.
+  - Links: lan2 1G, lan4-7 10G (lan1/3/8 no cable or no link as before); BogoMIPS 875.72; `rx_cal_stats` serdes 5 runs 2 fails 1 final 0 (retry passed), others 0 or 1 run, no final fail.
+  - `l3_offload_ab.py --only v4-onlink -n 1 --secs 5`: checks a-f, i, j, k PASS; TCP -P4 on-link 9374 / 9377 Mbit/s offload vs 200 / 219 base.
+  - `NAT_SW_PORT=lan4 zc_cell.py --secs 15`: nat-ft 731 / 731, zc forward 1768 / 1765 Mbit/s (rc6 session: 1754 / 1771); generator enp6s0 via lan4 (lan8 not cabled).
+- U-Boot twin: none; no shared/SFP/NIC-core change (the 300-20 edit only calls the existing `rtl930x_nic_link_down()`).
+- Not run: g/h L3 checks, M1/M3 slide and hotplug (owner at the box), #171 watch, GRO/#149/#160 retests, A/B trial-boot, 6.18 step-1 build, NAT matrices. Upstream fast-age route re-placement (`2977cfb8f2`, RTL839x-motivated; RTL930x leaves routes alone) is untested against our on-link host routes beyond the L3 checks above.

@@ -297,9 +297,9 @@ def disk_check(phase: str, comment: bool) -> None:
 
 # Feeds in every image (#129): what sw1 carried as apk installs. Built in, the kmods match our kernel and
 # both A/B slots carry them (per-slot overlays would lose apk installs on the other slot, #117).
-FEEDS = {  # name -> (url, commit); pinned 2026-11-18 for OpenWrt main 27663a017a; move with OWRT_COMMIT
-    "packages": ("https://git.openwrt.org/feed/packages.git", "3cc304a78e076ca6e09805f707096f0ddc6c9112"),
-    "luci": ("https://git.openwrt.org/project/luci.git", "cc975fd1479fefed56142b3ecefa40e7c9a6c5c8"),
+FEEDS = {  # name -> (url, commit); pinned 2026-12-10 for OpenWrt main a16b5d82d7; move with OWRT_COMMIT
+    "packages": ("https://git.openwrt.org/feed/packages.git", "9f4a0dc15ad787f6ab4e9ab3d51bf8edee9b8857"),
+    "luci": ("https://git.openwrt.org/project/luci.git", "26137045e85716b06bc19d75acf1a2b3cd26ac05"),
 }
 FEED_PKGS = ["luci", "luci-app-statistics", "luci-app-snmpd", "luci-app-lldpd", "luci-app-package-manager",
              "collectd-mod-cpu", "collectd-mod-interface", "collectd-mod-load", "collectd-mod-memory",

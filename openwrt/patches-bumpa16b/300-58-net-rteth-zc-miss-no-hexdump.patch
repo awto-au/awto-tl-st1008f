@@ -1,0 +1,20 @@
+From: Dan <dan@awto.au>
+Subject: [PATCH] net: rteth: zc miss path counts only, no hexdump of the first three misses (#204)
+
+- Any frame that is not a zc candidate (no flow, local traffic such as DNS replies to the box) takes the miss path.
+- The first 3 per ring were hexdumped at KERN_INFO: every boot logged UNKNOWN `zc miss` lines in check-log.
+- The counter stays (debugfs ring<N>_zc_miss); the stack handles the frame as before.
+- Applies on top of 300-39 + 300-43 (+300-45); promoted from parked 2026-12-08 (owner: check-log fixes the cause, no allowlist).
+---
+--- a/drivers/net/ethernet/realtek/rtl838x_eth.c
++++ b/drivers/net/ethernet/realtek/rtl838x_eth.c
+@@ -2030,8 +2030,7 @@
+ 	return true;
+ 
+ miss:
+-	if (rxi->zc_miss++ < 3)	/* first misses: the real frame layout (VLAN tag? ethertype?) */
+-		print_hex_dump(KERN_INFO, "zc miss: ", DUMP_PREFIX_OFFSET, 16, 1, p, min(len, 48u), false);
++	rxi->zc_miss++;	/* not a zc candidate (local traffic, no flow): counted in debugfs, the stack takes it */
+ 	return false;
+ }
+ 

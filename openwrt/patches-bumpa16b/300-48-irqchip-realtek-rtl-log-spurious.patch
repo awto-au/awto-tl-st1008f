@@ -1,0 +1,25 @@
+From: Dan <dan@awto.au>
+Subject: [PATCH] irqchip/realtek-rtl: log spurious interrupts (#186)
+
+- Spurious (GIMR & GISR & mask == 0): rate-limited warning with both CPU banks, CP0 cause and status.
+- No "pending but masked" check: handle_level_irq masks a source in its owner's GIMR while servicing it,
+  so the other CPU sees it pending + enabled nowhere on every timer collision (false positive, #193).
+---
+--- a/drivers/irqchip/irq-realtek-rtl.c
++++ b/drivers/irqchip/irq-realtek-rtl.c
+@@ -178,7 +178,15 @@
+ 		  readl_be(REG(cpu, RTL_ICTL_GISR)) & output->mask;
+ 
+ 	if (unlikely(!pending)) {
++		unsigned int other = cpu ? 0 : 1;
++
+ 		spurious_interrupt();
++		/* #186: which line, which CPU: both banks' enable/status and the CPU's own cause/status */
++		pr_warn_ratelimited("spurious on cpu%u parent IP%u: GIMR %08x GISR %08x, cpu%u GIMR %08x GISR %08x, mask %08x, cause %08x status %08x\n",
++				    cpu, output->parent_hwirq, readl_be(REG(cpu, RTL_ICTL_GIMR)), readl_be(REG(cpu, RTL_ICTL_GISR)),
++				    other, realtek_ictl_base[other] ? readl_be(REG(other, RTL_ICTL_GIMR)) : 0,
++				    realtek_ictl_base[other] ? readl_be(REG(other, RTL_ICTL_GISR)) : 0,
++				    output->mask, read_c0_cause(), read_c0_status());
+ 		goto out;
+ 	}
+ 
