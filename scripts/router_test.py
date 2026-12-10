@@ -148,7 +148,8 @@ def sw(cmd: str, check: bool = True, tmo: float = 20) -> str:
 
 def sw_up() -> bool:
     if STATE["via"] == "house":   # NM drops the lease on lan4 flaps and the house DHCP never answers via sw2: keep selwyn's reserved address
-        H(["ip", "addr", "add", "192.168.25.34/24", "dev", NIC, "metric", "102"])
+        # metric 250 > enp5s0's 200: house LAN must not prefer a link this test bounces (awto-terminal#159)
+        H(["ip", "addr", "add", "192.168.25.34/24", "dev", NIC, "metric", "250"])
     return sw_rc("true", tmo=8)[0] == 0
 
 

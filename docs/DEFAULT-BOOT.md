@@ -398,3 +398,9 @@ Open items needing an owner decision:
 - Both: BogoMIPS 875.72, `st1008f-selftest` PASS, 5 `pass` entries, `snmp_pass_walk.py` rc 0 (10 subtrees), `lizard_metrics.py verify` PASS.
 - Sysupgrade writes the image without the fwtool trailer and without its last 4 bytes (`deadc0de` end marker): the `0xdead` line at overlay 0x20000 is gone; one `0xdead` line at 0x10000 remains (allowlisted, #185). Pre-erase in `openwrt_sysupgrade_ssh.py` sized to match. A flash run from an rc6l box still uses the old script, so the first rc6m flash is followed by a second.
 - First boot: sw2 `check-log` CLEAN (no new allowlist entries); sw1 dmesg shows only the allowlisted `0xdead` line.
+
+## State 2026-12-10, sw2 on rc6o (#215)
+
+- sw2: rc6o in slots a+b (md5 of the image in [OPENWRT-BUMP.md](OPENWRT-BUMP.md)); sw1 untouched (rc6m). Profile off: nothing new running (no dnsmasq/odhcpd, no rc.d links, UCI unchanged), but the NAT helper modules (ftp, h323, pptp, sip) autoload at every boot, so those protocols' flows are helper-tracked in any boot.
+- sw2's kept config has no `network.lan_fb` (config predates the alias; uci-defaults run on first boot only).
+

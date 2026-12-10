@@ -142,10 +142,10 @@ Path column: ASIC = routed in the switch, bypasses nftables (ROUTING-OFFLOAD.md)
 ## Gaps needing code or a decision
 
 - Reservations: decide the 4 ER605-only entries (drop truenas; selwyn static NICs keep or drop) before cut-over.
-- Image: rc6n not yet booted or flashed; start the services only from the router profile.
-- Router profile: shipped opt-in (below), not yet booted; WAN port/VLAN and ALG still open.
+- Image: rc6o (rc6n + profile overrides + ALG kmods) flashed on sw2 only; services start only from the router profile.
+- Router profile: opt-in (below), tested on sw2 against a fake ISP ([test environment](#router-test-environment-2026-12-10)); WAN port/VLAN still open for the real cut-over.
 - DHCP DNS `auto`: confirm what the ER605 hands out (live lease capture, not possible through the API).
-- ALG: decide yes/no; if yes the helper kmods and a stack-path exception for those flows.
+- ALG (owner 2026-12-10): carry over ftp, h323, pptp, sip(udp); ESP/IKE = generic conntrack (the kernel has no ESP helper). Helper-tracked flows leave the zero-copy path; SIP over TCP not covered (fw4's table has udp only).
 - PD size: confirm /60 vs ISP offer when ours first requests it.
 - ASIC routing stays off for the NAT box; the ASIC path for non-NAT/IPv6 traffic bypasses fw4 (#59, ROUTING-OFFLOAD.md), so no ASIC offload of WAN-facing flows in the first cut.
 - WAN-side port and VLAN placement vs the ER605's current wiring: check with `cabling_map.py` before the swap.
@@ -167,7 +167,23 @@ Path column: ASIC = routed in the switch, bypasses nftables (ROUTING-OFFLOAD.md)
   - `st1008f-mgmt-fallback` puts `st1008f.mgmt.fallback` (192.168.25.57/24) only on `lanN` that are NOT bridge members, `noprefixroute`, own table 57, forwarding 0; input accept via `iifname "lan*"`. It overlaps the new LAN subnet but adds no main-table route.
   - WAN as a VLAN on a bridge member (not a bare detached `lanN`) is deliberate: a detached WAN port would get the fallback address and an input accept from the ISP side.
   - `lan6` (default-boot DHCPv6 client on the LAN device) is disabled by apply, restored by revert.
-- Not covered: NAT ALG helpers (owner decision pending), SNMP, NTP, port forwards, DHCP DNS `auto` capture, cut-over. Open: bridge STP sends BPDUs out of the WAN port; dnsmasq answers the reservation names over DNS (ER605 has no local records); registry `dhcp_pool` says .100-.179, profile uses the ER605 .100-.149.
+- Owner decisions 2026-12-10: pool stays .100-.149; reservation names stay in local DNS; ALGs carried over (below); no STP on the WAN port.
+- ALG: kmods `nathelper` (ftp), `-h323`, `-pptp`, `-sip` in the image (autoloaded at every boot, also with the profile off: ftp/h323/pptp/sip flows are helper-tracked and off the zero-copy path in any boot); fw4 binds them from its built-in helper table (`auto_helper`, set explicitly on the wan zone). pptp prints a kernel deprecation notice (allowlisted).
+- WAN port STP: `wan-bpdu` (fw4 include, written by apply) drops 01:80:c2:00:00:00 both ways with tc flower `skip_hw` on the WAN port; LAN ports keep STP. The kernel bridge has no per-port BPDU filter.
+- Overrides (`st1008f.router.*`, defaults = house values; used by the test environment): `lan_ip`, `lan_prefix`, `wan_flags` (`u*` default, `t`), `syslog_ip`, `syslog_port`, `domain`, `hosts_file`, `lan_vlan` + `lan_vlan_ports` (LAN on its own bridge VLAN). `wan_port` + `wan_vlan` still mandatory.
+- Not covered: SNMP, NTP, DHCP DNS `auto` capture, cut-over; port forwards exist only as the test rule.
 - Stock defaults already match most timeouts: `11-nf-conntrack.conf` has established 7440, udp 60, udp_stream 180; only icmp 30 is new. Syncookies is the kernel default.
 - Tests: `python -m unittest scripts/test_router_profile.py` (real wrapper against a fake `uci`, no hardware).
 - fw4 start order: build log warns `firewall init not in buildroot, START unchanged` in rc6l, rc6m and rc6n alike (glob `build_dir/.../firewall4-*/root/...` never matches; build_dir holds only `version.date`). rc6m rootfs has `S19firewall` before `S20network`. Correctness holds: `hotplug.d/iface/20-firewall` reloads fw4 on `ifup` of a zone interface. Cost: fw4 runs once before the bridge (1.4-2.1 s, #114) plus reloads.
+
+## Router test environment (2026-12-10)
+
+- `./dev.py router-test` ([scripts/router_test.py](../scripts/router_test.py)): fake ISP + LAN clients in selwyn netns on the generator NIC (Realtek, sw2 lan4), VLAN 991 (LAN 10.99.1.0/24) / 992 (WAN 10.99.2.0/24); nothing routed into 192.168.25.0/24; fake registry (33 hosts, 29 reservations, `test.invalid`), syslog sink 10.99.1.3, internet host 198.51.100.5. Log `tmp/logs/router_test.log`, rows `tmp/logs/router_test.jsonl`.
+- sw2 reaches the house only through selwyn's enp6s0 (lan4); apply moves lan4 into the test VLANs, so sw2 is managed from netns `lanc3` while applied. After lan4 flaps NetworkManager loses selwyn's DHCP lease (no house uplink on sw2): the script re-adds 192.168.25.34/24 on enp6s0.
+- ISP side: dnsmasq (DHCPv4 + DNS), `scripts/router_test_isp6.py` (RA with M flag + RDNSS, DHCPv6-PD /60; no tool on selwyn delegates prefixes).
+- Run 2026-12-10 ~12:55, rc6o on sw2 (slot b), selwyn load1 1.1 on 16 CPUs, one run, no loops: 47 PASS, 3 FAIL, 3 SKIP.
+  - PASS: refuses without wan options (no change); apply --now; DHCPv4 lease, reservation (reserved MAC gets its address), pool .100-.149 + 29 dhcp-host, options (router, dns, domain, 2 h); WAN DHCPv4; DHCPv6-PD /60 received; RA with RDNSS, SLAAC in the delegated /60; local reservation names, local domain not forwarded; NAT source = WAN address; conntrack timeouts + syncookies; syslog at the sink; port forward (test rule); helper modules + fw4 `ct helper` objects; SIP Via/Contact rewritten; no BPDUs out of the WAN port (control before apply 6 per 7 s, applied 0, after reboot 0); reboot persistence applied and reverted; revert = prior UCI exactly (also after reboot); check-log clean.
+  - Paths (3 s, -P2, short rows, not controlled results): zero-copy 1319 Mbit/s with 463349 flowtable-fed zc forwards; stack path (zc=0) 136 Mbit/s with 0 zc forwards.
+  - FAIL: DNS forward via the ISP (client -> sw2 dnsmasq -> ISP): NOERROR with no answer although the ISP answers the A query (open); FTP active mode: PORT is rewritten to the WAN address, the data connection back to the client times out (open).
+  - SKIP: `lan_fb` 192.168.0.1 fallback (sw2's kept config has no `network.lan_fb`); pptp/h323/ESP flows (no peers on selwyn, nothing installed): module + helper objects only.
+- Bugs found and fixed: `live()` did not restart `log` (syslog target stayed old until reboot); `revert --now` left a deprecated PD address on switch.1 and the BPDU filter (flush + delete after the reloads). The rc6o image predates the last two fixes (copy of the wrapper on sw2 `/usr/sbin`, overlay).
