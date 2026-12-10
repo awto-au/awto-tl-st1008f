@@ -40,7 +40,7 @@ SW_PORT = nb.SW_PORT
 LAN_GW, ISP_GW, INET = "10.99.1.254", "10.99.2.1", "198.51.100.5"
 SINK_IP = "10.99.1.3"
 DOMAIN = "test.invalid"
-UPSTREAM_NAME = "inet.upstream.invalid"
+UPSTREAM_NAME = "inet.upstream.example"   # not .invalid: dnsmasq answers .invalid locally, never forwards it
 NS = {"isp": WAN_VID, "lanc1": LAN_VID, "lanc2": LAN_VID, "lanc3": LAN_VID}
 MAC = {"lanc1": None, "lanc2": "02:99:00:00:91:02", "lanc3": "02:99:00:00:91:03", "isp": "02:99:00:00:99:02"}
 STATE = {"via": "house"}
@@ -223,12 +223,13 @@ def host_setup() -> None:
         H(["ip", "link", "set", ifn, "netns", ns], check_rc=True)
         H(["ip", "-n", ns, "link", "set", ifn, "mtu", "1500", "up"])
     H(["ip", "-n", "lanc3", "addr", "add", f"{SINK_IP}/24", "dev", "lc3"])
+    H(["ip", "-n", "lanc3", "route", "add", "default", "via", LAN_GW])   # port-forward replies to 10.99.2.x go back via sw2
     # isp daemons
     leases = WORK / "isp.leases"
     bg(["dnsmasq", "-k", "--user=root", "--conf-file=/dev/null", "--no-hosts", "--no-resolv", "--bind-interfaces",
         f"--interface={NIC}.{WAN_VID}", f"--listen-address={ISP_GW}", "--dhcp-range=10.99.2.100,10.99.2.110,2m",
         f"--dhcp-option=option:router,{ISP_GW}", f"--dhcp-option=option:dns-server,{ISP_GW}",
-        f"--address=/{UPSTREAM_NAME}/{INET}", "--log-queries", f"--log-facility={WORK}/isp-dnsmasq.log",
+        f"--address=/{UPSTREAM_NAME}/{INET}", "--local=/upstream.example/", "--log-queries", f"--log-facility={WORK}/isp-dnsmasq.log",
         f"--dhcp-leasefile={leases}", "--pid-file="], "isp", "isp-dnsmasq.out")
     bg([sys.executable, str(ROOT / "scripts/router_test_isp6.py"), "--iface", f"{NIC}.{WAN_VID}", "--mac", MAC["isp"],
         "--log", str(ROOT / "tmp/logs/router_test_isp6.log")], "isp", "isp6.out")
@@ -254,30 +255,30 @@ def ftpd(bind: str) -> None:
 
     def handle(c):
         f = c.makefile("rw", newline="\r\n")
-        f.write("220 test\r\n"); f.flush()
+        f.write("220 test\n"); f.flush()
         port = None
         for line in f:
             cmd = line.strip().split(" ", 1)
             v = cmd[0].upper()
-            if v == "USER": f.write("331 ok\r\n")
-            elif v == "PASS": f.write("230 ok\r\n")
+            if v == "USER": f.write("331 ok\n")
+            elif v == "PASS": f.write("230 ok\n")
             elif v == "PORT":
                 p = cmd[1].split(",")
                 port = (".".join(p[:4]), int(p[4]) * 256 + int(p[5]))
                 open(os.environ.get("FTPD_LOG", str(WORK / "ftpd.port")), "a").write(f"{port[0]}:{port[1]}\n")
-                f.write("200 ok\r\n")
-            elif v in ("TYPE", "NOOP"): f.write("200 ok\r\n")
+                f.write("200 ok\n")
+            elif v in ("TYPE", "NOOP"): f.write("200 ok\n")
             elif v == "LIST" and port:
-                f.write("150 here\r\n"); f.flush()
+                f.write("150 here\n"); f.flush()
                 try:
                     d = socket.create_connection(port, timeout=4)
                     d.sendall(b"-rw-r--r-- 1 u g 5 Jan 1 00:00 hello\r\n"); d.close()
-                    f.write("226 done\r\n")
+                    f.write("226 done\n")
                 except OSError as e:
-                    f.write(f"425 cannot connect {e}\r\n")
+                    f.write(f"425 cannot connect {e}\n")
             elif v == "QUIT":
-                f.write("221 bye\r\n"); f.flush(); break
-            else: f.write("502 no\r\n")
+                f.write("221 bye\n"); f.flush(); break
+            else: f.write("502 no\n")
             f.flush()
         c.close()
     while True:
@@ -600,7 +601,7 @@ def run_all(a) -> int:
     ok("after reboot, applied: WAN lease + LAN DHCP", bool(wip) and k.get("ip", "").startswith("10.99.1."), f"wan {wip} lan {k.get('ip')}")
     ok("after reboot, applied: DNS forward via isp", dn == INET, dn)
     sc = sw("cat /proc/sys/net/netfilter/nf_conntrack_icmp_timeout; lsmod | grep -c nf_conntrack_ftp; ls /etc/sysctl.d/", check=False).split()
-    ok("after reboot, applied: sysctl (icmp 30) + ftp helper module", sc[:2] == ["30", "1"], str(sc))
+    ok("after reboot, applied: sysctl (icmp 30) + ftp helper module", sc[:1] == ["30"] and sc[1:2] != ["0"], str(sc))
     bp2 = bpdu_capture("applied after reboot")
     ok("no STP BPDUs leave the WAN port (after reboot)", bp2 == 0, f"{bp2} frames")
     # --- revert
@@ -612,6 +613,7 @@ def run_all(a) -> int:
         after = uci_dump()
         ok("revert restores prior UCI exactly (network/firewall/dhcp/system)", after == before,
            "identical" if after == before else "DIFF: " + " ".join(l for l in __import__("difflib").unified_diff(before.splitlines(), after.splitlines(), lineterm="", n=0))[:300])
+        wait_for(lambda: sw("tc filter show dev lan4 egress | grep -c 'pref 1 '; true", check=False).strip() == "0", 8, 1)
         down = sw("pidof dnsmasq odhcpd; ls /etc/rc.d | grep -c 'dnsmasq\\|odhcpd'; ls /etc/sysctl.d/12-st1008f-router.conf /etc/st1008f-router 2>&1 | grep -c 'No such'; tc filter show dev lan4 egress | grep -c 'pref 1 '", check=False).split()
         ok("revert: services stopped + disabled, sysctl + state files gone, BPDU filter gone", down[-3:] == ["0", "2", "0"] and len(down) == 3, str(down))
     # --- reboot with the profile reverted

@@ -98,6 +98,7 @@ revert() {
 	echo "reverted: prior network/firewall/dhcp/system restored, services disabled"
 	[ "$1" = --now ] && { /etc/init.d/network reload; /etc/init.d/firewall reload
 		for d in $(ls /sys/class/net | grep '^switch\.'); do ip -6 addr flush dev $d scope global dynamic; done	# stale deprecated PD address (netifd keeps it to its valid_lft)
+		[ -z "$wp" ] || for d in egress ingress; do tc filter del dev $wp $d pref 1 2>/dev/null; done	# a fw4 load during the reload may re-add it
 	} || echo "config only; reboot, or rerun with --now"
 }
 
