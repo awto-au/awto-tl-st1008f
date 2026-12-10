@@ -38,6 +38,18 @@ The 3-position slider on the unit. Read once at power-up by our U-Boot and by Li
 - One-shot window in any mode (#114): Linux writes `0x4e575251` ("NWRQ") to phys `0x0e000014` (the reserved record page, survives the reset: `devmem 0x0e000014 32 0x4e575251; reboot -f`); U-Boot clears it at the next boot and opens the network window even in M1/M3. No flash write. `./dev.py netboot --reboot ssh` does this itself. Measured 2026-11-20T23:0x+11:00 on sw2 (U-Boot 20261120-224023): plain M1 boot = 13.1 s from the banner to `Starting kernel` (turbo applied at 3.5 s, image copy ~9.5 s); M1 with the one-shot request = 20.2 s (network on 2.6 s, window 6 s); request word reads 0 afterwards. M1 and M3 boots are unchanged.
 - Details, guards, host side: docs/UBOOT-MAINLINE.md#power-up-network-window-80-2026-11-17.
 
+### M2 boot observed, no cabling (#178)
+
+- 2026-12-10T21:39+11:00, sw2 slider M2 (was running an M1 boot), no cable in cage 1 (no peer), no SFP changes; `scripts/m2_boot_observe.py` = `reboot` from OpenWrt, daemon policy `pass`, console log `logs/serial/st1008-console.ts.log`. Times below = ms on the stock-banner clock of that boot.
+- Chain: stock banner 0 ms -> CRC32 `5bf73ca1` of the 960 KiB slot (matches build 20261208-14:01:03, slot md5 `9cbccd89...`, = current, docs/DEFAULT-BOOT.md) -> ours at 1.27 s.
+- `Mode:  M2 isolated, pins 17/18/19 = 1/0/1` at 1.34 s; `Boot: good (slot b good)`.
+- Window: `rtk network on` done 2591 ms (ends 4.02 s), `netwin: cage 1 up, 192.168.1.1, netconsole broadcast 255.255.255.255` at 4.09 s (2.8 s after our banner), `Autoboot in 6 s` 4.32 s, `bootsel: M2: stock clocks` at 10.36 s. `rtk: cage 1: copper PHY 88E1111: SGMII, autoneg restarted` (cage 1 holds a GLC-T, no partner, so no link: `rtl930x-eth: cage 1 (port 0) only, link up` is the MAC side).
+- Window cost: our banner to `Booting kernel` 9.1 s; `Starting kernel` at 20.3 s, OpenWrt console prompt at 29.6 s, Linux `netconsole: network logging started` at kernel 12.2 s.
+- Clocks: kernel `LX 175000 kHz, CPU 800000 kHz`, 531.66 BogoMIPS (stock, no turbo). Image: OpenWrt r39096-a16b5d82d7, Linux 7.4-rc6, slot b.
+- Linux in M2: `position` = M2, `/var/run/st1008f-mode` = `m2 good isolated cmdline`; 7 of 8 ports `isolated on`, one off (lan2, the US-48 `st1008f_open` port). Bridge state read-only over ssh; no port changes.
+- `./dev.py check-log --boot -1`: Linux stages clean, 64 UNKNOWN lines in stage `uboot-mainline`, all from the M2 window path: `rtk network on` init trace (56 lines), `Disable port (0,N)`, `netwin:` / `rtk: cage 1:` lines, `rtl930x-eth: TX slot N not fetched after 115 us` (x4) and `stop: TX slot N ...` (x2). Not allowlisted on purpose; cause to fix in U-Boot: #221.
+- Not tested: netboot from a host in cage 1, M1 vs M2 turbo comparison (slider back to M1).
+
 ## How to read the position
 
 - Linux: `cat /sys/bus/platform/devices/mode-switch/position` = `M1`, `M2`, `M3` or `invalid` (driver 300-06). A slider move sends a uevent `change` with `POSITION=M2`. debugfs `/sys/kernel/debug/st1008f-mode-switch/state` is the diagnostic dump only (pins, cage table).
