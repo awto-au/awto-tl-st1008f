@@ -455,7 +455,8 @@ Boot:  prompt \(stock env st1008f_boot=prompt\)  # owner-set env flag
 rtk: SFP power \d+\.\d W declared by \d+ modules?, budget \d+\.\d W \(env sfp_budget_mw\)  # `rtk network on`/`rtk port` SFP power total (#30); over budget adds a WARNING line (not allowlisted)
 wdt: on, \d+ ms \(prescale [0-3], \d+ x \d+ ms ticks at lx \d+ kHz\), SoC reset on expiry  # bootsel arms the SoC watchdog before bootm (#73); LX follows the core clock (#159)
 wdt: 30000 ms over the maximum, clamped  # requested watchdog timeout above what the divider can do at this LX; clamped to the maximum (benign #159)
-Autoboot in 2 s, ESC for the prompt  # our countdown: ESC-only stop, 2 s (owner #46, #105)
+Autoboot in \d+ s, ESC for the prompt  # our countdown: ESC-only stop (owner #46, #105); 2 s power-up, 6 s in the M2 window (#221)
+netwin: (cage \d+ up, link after \d+ ms \(limit \d+\)|no link, cage \d+ lit); ((\d+ (empty|no link in \d+ ms \(limit \d+\))|netwin_cage=\S+ invalid, scanning); )*192\.168\.1\.1, netconsole broadcast 255\.255\.255\.255; ESC to UDP :6666 stops autoboot  # M2 window status line, scan result per cage (#222); expected output, scripts parse it (benign #221)
 bootsel: M[02]: stock clocks \(turbo profile in M1 and M3\)  # mode switch picks clocks (#46): M2 and an invalid slider always stock
 bootsel: M[12]: stock clocks \(turbo profile only in M3\)  # older U-Boot slot text (#46)
 bootsel: M[13]: turbo cpu \d+ ddr \d+ lx \d+ sram \d+( swcore \d+)?( spi \d+)? \(0 = keep\)  # M1/M3: built-in default or st1008f_turbo override parsed and applied (#46)
