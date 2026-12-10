@@ -148,7 +148,7 @@ Path column: ASIC = routed in the switch, bypasses nftables (ROUTING-OFFLOAD.md)
 - ALG (owner 2026-12-10): carry over ftp, h323, pptp, sip(udp); ESP/IKE = generic conntrack (the kernel has no ESP helper). Helper-tracked flows leave the zero-copy path; SIP over TCP not covered (fw4's table has udp only).
 - PD size: confirm /60 vs ISP offer when ours first requests it.
 - ASIC routing stays off for the NAT box; the ASIC path for non-NAT/IPv6 traffic bypasses fw4 (#59, ROUTING-OFFLOAD.md), so no ASIC offload of WAN-facing flows in the first cut.
-- WAN-side port and VLAN placement vs the ER605's current wiring: check with `cabling_map.py` before the swap.
+- WAN-side port and VLAN placement vs the ER605's current wiring: see [WAN placement](#wan-placement-2026-12-10); owner picks port and unit.
 
 ## Router profile (opt-in, off by default)
 
@@ -195,3 +195,45 @@ Path column: ASIC = routed in the switch, bypasses nftables (ROUTING-OFFLOAD.md)
   - FTP active: the fake server dialled the data connection from 10.99.2.1 (interface primary address); the ALG expectation (`conntrack -L expect`) is for src = server address, so it never matched. Server now binds its own address for the data connection.
   - `applied: dnsmasq + odhcpd running` raced the async netifd reload (odhcpd up a few s after `apply --now` returned): now waits up to 15 s.
 - Bugs found and fixed: `live()` did not restart `log` (syslog target stayed old until reboot); `revert --now` left a deprecated PD address on switch.1 and the BPDU filter (flush + delete after the reloads). The rc6o image predates the last two fixes (copy of the wrapper on sw2 `/usr/sbin`, overlay).
+
+## WAN placement (2026-12-10)
+
+Sources: `cabling_map.py --no-omada --no-diff` run 2026-12-10T21:15+11:00 (LLDP + FDB, both 1008s, read-only); OC200 dump `private/er605/` (read 2026-12-10, no new Omada contact); `network-map-2026-11-09.md` in awto-terminal.
+
+### ER605 today
+- WAN: physical port 1 `WAN`, label `superloop`, IPv4 DHCP, MTU 1500, default MAC (WAN MAC = LAN MAC +1, no clone), DHCPv6-PD /60.
+- ISP side VLAN: none. `vlanId=0`, QoS tag off: untagged DHCP on the ISP cable. WAN speed 1G class (link speed code 3).
+- LAN: network `Default` VLAN 1, 4 interfaces (LAN + WAN/LAN1-3), no other VLANs.
+- ER605 is NOT a direct LLDP/FDB neighbour of either 1008 cage. Its MAC shows in FDBs only as a learned house-LAN source (sw1 lan1/6/7/8, sw2 lan1/3/4/6/7/8 FDB entries on ports with no module or via trunks).
+- Which switch and port the ER605 LAN cable lands on: only the Omada topology of 2026-11-09 (SG2008P port 8, 1G, "Omada topology", unverified). Not confirmed from either LLDP end.
+
+### 1008 cabling now (LLDP, both ends where seen)
+| Port | Partner |
+|---|---|
+| sw1 lan1 | GLC-T 1G, us48 ge4 |
+| sw1 lan5 | 10G fibre, sw2 lan5 (trunk, 26 MACs) |
+| sw1 lan6 / lan7 | 10G fibre, us48 xe50 / xe49 |
+| sw1 lan8 | 10G fibre, sw2 lan7 (bench loop, #110) |
+| sw1 lan2-4 | down, no module |
+| sw2 lan2 | GLC-T 1G, SG2008P port 6 (trunk, 22 MACs, house LAN) |
+| sw2 lan4 | 10G-T, selwyn enp6s0 (router-test generator) |
+| sw2 lan6 | 10G fibre, woomera enp0s2 |
+| sw2 lan1 / lan3 / lan8 | down (GLC-T, 10G-T, SR modules fitted) |
+
+- No 1008 port is cabled to the ISP/ONT. Nothing the 1008 sees carries an untagged ISP VLAN.
+- Router-test sw2 lan4 sits in test VLANs 991/992 only while the profile is applied.
+
+### Recommendation (owner decides)
+- `wan_vlan`: internal bridge-VLAN id only (ISP is untagged). Any unused id 2-4094 except 991/992, e.g. 100. `wan_flags` default `u*` (untagged on the wire) is correct; do not tag toward the ISP.
+- `wan_port`: a free copper port taking the ISP cable. 1G ISP link needs a GLC-T/SFP-10G-T module: sw2 has idle modules in lan1 (GLC-T) and lan3 (SFP-10G-T); sw1 lan2-4 are empty cages.
+- Unit: the unit that takes over the ER605 role carries the house trunks. sw1 is the house-attached unit (lan1 + three fibres to us48/sw2); sw2 is the bench/free unit (flash/reboot any time, owner 2026-11-28), good for the dry run, not the permanent gateway.
+  - Dry run: sw2, `wan_port=lan1` (GLC-T) or `lan3`, ISP cable never connected: apply/revert already tested (#215).
+  - Cut-over: sw1, `wan_port=lan2`, GLC-T module fitted; house LAN stays on lan1/lan5-8 (VLAN 1, 192.168.25.254).
+- LAN port set = every other bridge member (VLAN 1). Unplug the other uplinks (ER605 LAN, one of us48 xe49/xe50) before bridging: STP is on, but sw1 lan8 <-> sw2 lan7 and the two us48 fibres are existing loops (#110).
+- ER605 must be powered off at cut-over: same .254 and DHCP pool.
+
+### Unknown
+- Physical ER605 LAN cable end (SG2008P port 8 is from the 2026-11-09 Omada topology only). Needs SG2008P LLDP/FDB for port 8 (Omada read or switch CLI; not done here).
+- ISP medium (ONT/modem model, port), and whether the ISP binds the DHCP lease to the ER605 WAN MAC (default MAC, no clone configured). If it does, a first request from the 1008 may be refused until the lease expires or the MAC is cloned.
+- PD size /60 vs ISP offer, DHCP DNS `auto` (unchanged from the gaps above).
+- Which port the ISP cable uses on the ER605 side is known (port 1); the far end is not on any 1008, so how long the cable is and whether it reaches sw1 is a site question.
