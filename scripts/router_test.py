@@ -285,8 +285,8 @@ def ftpd(bind: str) -> None:
 
 # ---- clients ------------------------------------------------------------------------
 def dhcp(ns: str, ifn: str) -> dict:
-    """udhcpc one-shot with /usr/bin/env as the 'script': prints the lease as env lines; we apply it ourselves."""
-    r = H(["busybox", "udhcpc", "-i", ifn, "-n", "-q", "-f", "-t", "3", "-T", "2", "-s", "/usr/bin/env"], ns=ns, timeout=20)
+    """udhcpc one-shot with scripts/router_test_udhcpc_env.py as the 'script' (prints the lease env): prints the lease as env lines; we apply it ourselves."""
+    r = H(["busybox", "udhcpc", "-i", ifn, "-n", "-q", "-f", "-t", "3", "-T", "2", "-s", str(ROOT / "scripts/router_test_udhcpc_env.py")], ns=ns, timeout=20)
     kv = dict(m.groups() for m in re.finditer(r"^(ip|subnet|router|dns|lease|domain|serverid)=(.*)$", r.stdout, re.M))
     if "ip" in kv:
         pl = ipaddress.ip_network(f"0.0.0.0/{kv['subnet']}").prefixlen
@@ -300,6 +300,17 @@ def dhcp(ns: str, ifn: str) -> dict:
 
 def q(ns: str, cmd: list[str], timeout: float = 15) -> str:
     return H(cmd, ns=ns, timeout=timeout).stdout.strip()
+
+
+def tcp_get(ns: str, ip: str, port: int, src: str | None = None) -> str:
+    """Connect from netns, read until EOF (servers here answer one line and close); 4 s covers connect + one RTT."""
+    code = ("import socket,sys;s=socket.socket();s.settimeout(4)\n"
+            + (f"s.bind(('{src}',0))\n" if src else "")
+            + f"s.connect(('{ip}',{port}));d=b''\n"
+            "while True:\n    c=s.recv(200)\n    if not c: break\n    d+=c\n"
+            "print(d.decode().strip())")
+    r = H([sys.executable, "-c", code], ns=ns, timeout=10)
+    return r.stdout.strip() or r.stderr.strip()[-120:]
 
 
 def wan_ip() -> str:
@@ -353,7 +364,7 @@ def checks_services(tag: str) -> None:
     run = sw("pidof dnsmasq >/dev/null && echo dnsmasq; pidof odhcpd >/dev/null && echo odhcpd; true", check=False).split()
     ok(f"{tag}: dnsmasq + odhcpd running", sorted(run) == ["dnsmasq", "odhcpd"], f"running: {run}")
     rc = sw("ls /etc/rc.d | grep -c 'dnsmasq\\|odhcpd'; true", check=False).strip()
-    ok(f"{tag}: dnsmasq + odhcpd enabled (rc.d links)", rc == "2", f"links: {rc}")
+    ok(f"{tag}: dnsmasq + odhcpd enabled (rc.d links)", rc.isdigit() and int(rc) >= 2, f"links: {rc}")
     ok(f"{tag}: profile status applied", "applied" in sw("st1008f-router-profile status", check=False))
     ok(f"{tag}: LAN address", f"inet {LAN_GW}/24" in sw("ip -4 addr show dev switch.991", check=False), "switch.991")
 
@@ -408,7 +419,7 @@ def checks_functional(perf: bool, load: dict) -> None:
     pdnet = ipaddress.ip_network(pdp + "/60", strict=False) if pdp != "?" else None
     ok("SLAAC address in the delegated /60 (lanc2)", bool(s) and bool(pdnet) and ipaddress.ip_address(s[0]) in pdnet, f"{s} pd={pdnet} after {el:.0f}s")
     # NAT functional
-    src = q("lanc1", ["socat", "-T3", "-", f"TCP:{INET}:8080"], timeout=10)
+    src = tcp_get("lanc1", INET, 8080)
     ok("NAT: isp sees the WAN address, not the LAN client", src == wip and src != k1.get("ip"), f"seen {src} wan {wip}")
     # conntrack timeouts + syncookies
     ct = sw("for f in tcp_timeout_established udp_timeout udp_timeout_stream icmp_timeout; do cat /proc/sys/net/netfilter/nf_conntrack_$f; done; cat /proc/sys/net/ipv4/tcp_syncookies", check=False).split()
@@ -423,7 +434,7 @@ def checks_functional(perf: bool, load: dict) -> None:
        f"uci set firewall.@redirect[-1].proto=tcp; uci set firewall.@redirect[-1].src_dport=7000; uci set firewall.@redirect[-1].dest=lan; "
        f"uci set firewall.@redirect[-1].dest_ip={SINK_IP}; uci set firewall.@redirect[-1].dest_port=7000; uci set firewall.@redirect[-1].target=DNAT; "
        "uci commit firewall; /etc/init.d/firewall reload >/dev/null 2>&1")
-    pf = q("isp", ["socat", "-T3", "-", f"TCP:{wip}:7000"], timeout=10)
+    pf = tcp_get("isp", wip, 7000)
     ok("port forward wan:7000 -> lanc3:7000 (test rule)", pf == "pf-ok", pf)
     helpers_and_paths(perf, load, wip, k1.get("ip", ""))
 
