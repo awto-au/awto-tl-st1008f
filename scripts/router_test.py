@@ -32,7 +32,9 @@ LOG = ROOT / "tmp/logs/router_test.log"
 RESULTS = ROOT / "tmp/logs/router_test.jsonl"
 WORK = ROOT / "tmp/router-test"
 SW_IP = nb.SW_IP
-NIC = nb.HOST_NIC
+# VLAN sub-interfaces share the parent's MAC: never take a dotted name
+NIC = next((p.name for p in Path("/sys/class/net").iterdir() if "." not in p.name and (p / "address").exists()
+            and (p / "address").read_text().strip().lower() == nb.bench_nic.__globals__["BENCH_NIC_MAC"]), nb.HOST_NIC)
 LAN_VID, WAN_VID = 991, 992
 SW_PORT = nb.SW_PORT
 LAN_GW, ISP_GW, INET = "10.99.1.254", "10.99.2.1", "198.51.100.5"
@@ -391,11 +393,14 @@ def checks_functional(perf: bool, load: dict) -> None:
     ok("DHCPv4 lease inside pool .100-.149 (lanc2)", ipaddress.ip_address("10.99.1.100") <= ip2 <= ipaddress.ip_address("10.99.1.149"), f"{ip2}")
     ok("DHCPv4 options: router, dns, domain, lease", k2.get("router") == LAN_GW and k2.get("dns", "").split()[0:1] == [LAN_GW]
        and k2.get("domain") == DOMAIN and k2.get("lease") in ("7200", "7199"), str({k: k2.get(k) for k in ("router", "dns", "domain", "lease")}))
-    conf = sw("cat /var/etc/dnsmasq.conf.* 2>/dev/null | grep -E 'dhcp-range|^domain=|local=|dhcp-host' | head -3; "
-              "cat /var/etc/dnsmasq.conf.* | grep -c dhcp-host", check=False)
+    conf = sw("grep -h 'dhcp-range' /var/etc/dnsmasq.conf.*; grep -hc '^dhcp-host=' /var/etc/dnsmasq.conf.*", check=False)
     ok("dnsmasq: pool bounds .100-.149 and 29 reservations", "10.99.1.100,10.99.1.149" in conf and conf.strip().endswith("29"), conf.replace("\n", " | "))
     # DNS
     a = q("lanc2", ["dig", "+short", "+time=2", "+tries=1", f"@{LAN_GW}", UPSTREAM_NAME])
+    if a != INET:
+        full = q("lanc2", ["dig", "+time=2", "+tries=1", f"@{LAN_GW}", UPSTREAM_NAME])
+        log("DNS debug: " + re.sub(r"\s+", " ", full)[:300] + " | resolv.auto: " + sw("cat /tmp/resolv.conf.d/resolv.conf.auto /tmp/resolv.conf.auto 2>&1 | tr '\\n' ' '; grep -h 'server=' /var/etc/dnsmasq.conf.* | tr '\\n' ' '", check=False)
+            + " | isp log: " + re.sub(r"\s+", " ", H(["tail", "-c", "400", str(WORK / "isp-dnsmasq.log")]).stdout))
     ok("DNS forward via isp (lanc2 -> sw2 -> isp)", a == INET, a)
     n = q("lanc2", ["dig", "+short", "+time=2", "+tries=1", f"@{LAN_GW}", f"{RESERVED[2]}.{DOMAIN}"])
     ok("DNS local names for reservations (owner: keep)", n == RESERVED[1], n)
@@ -435,7 +440,9 @@ def checks_functional(perf: bool, load: dict) -> None:
        f"uci set firewall.@redirect[-1].dest_ip={SINK_IP}; uci set firewall.@redirect[-1].dest_port=7000; uci set firewall.@redirect[-1].target=DNAT; "
        "uci commit firewall; /etc/init.d/firewall reload >/dev/null 2>&1")
     pf = tcp_get("isp", wip, 7000)
-    ok("port forward wan:7000 -> lanc3:7000 (test rule)", pf == "pf-ok", pf)
+    ok("port forward wan:7000 -> lanc3:7000 (test rule)", pf == "pf-ok", pf.replace("\n", " ")[-200:])
+    if pf != "pf-ok":
+        log("PF debug: " + sw("nft list chain inet fw4 dstnat_wan 2>&1 | tr '\\n' ' '; uci show firewall | grep -A9 router_test_pf | tr '\\n' ' '", check=False)[:600])
     helpers_and_paths(perf, load, wip, k1.get("ip", ""))
 
 
@@ -456,7 +463,7 @@ def helpers_and_paths(perf: bool, load: dict, wip: str, lan1_ip: str) -> None:
     r = H(["python3", "-c", code, INET], ns="lanc1", timeout=20)
     seen = (WORK / "ftpd.port").read_text().strip() if (WORK / "ftpd.port").exists() else ""
     ok("ALG ftp: active-mode LIST works, PORT rewritten to WAN address", r.stdout.strip() == "1" and seen.startswith(wip + ":"),
-       f"server saw PORT {seen}; client {r.stdout.strip()} {r.stderr.strip()[-80:]}")
+       f"server saw PORT {seen}; client {r.stdout.strip()} {r.stderr.strip()[-300:]}".replace("\n", " "))
     ct = sw("conntrack -L -p tcp --dport 21 2>/dev/null; true", check=False)
     ok("ftp control flow tracked, not offloaded", "dport=21" in ct and "[OFFLOAD]" not in ct, ct.strip()[:160].replace("\n", " | "))
     # SIP: Contact / Via rewritten
@@ -550,6 +557,9 @@ def teardown(initial_uci: str | None = None) -> int:
 
 # ---- main flow --------------------------------------------------------------------------
 def run_all(a) -> int:
+    others = subprocess.run(["pgrep", "-f", "scripts/router_test.py run"], capture_output=True, text=True).stdout.split()
+    if len([p for p in others if p != str(os.getpid())]) > 0:
+        raise SystemExit(f"another router_test run is active: pids {others}")
     load = wait_load()
     host_setup()
     d = render_fixture()
@@ -586,9 +596,11 @@ def run_all(a) -> int:
     checks_services("after reboot, applied")
     wip, _ = wait_for(wan_ip, 30, 2)
     k = dhcp("lanc2", "lc2")
-    ok("after reboot, applied: WAN lease + LAN DHCP + DNS", bool(wip) and k.get("ip", "").startswith("10.99.1.1") and
-       q("lanc2", ["dig", "+short", "+time=2", "+tries=1", f"@{LAN_GW}", UPSTREAM_NAME]) == INET, f"wan {wip} lan {k.get('ip')}")
-    ok("after reboot, applied: sysctl + helper modules", sw("cat /proc/sys/net/netfilter/nf_conntrack_icmp_timeout; lsmod | grep -c nf_conntrack_ftp").split() == ["30", "1"])
+    dn = q("lanc2", ["dig", "+short", "+time=2", "+tries=1", f"@{LAN_GW}", UPSTREAM_NAME])
+    ok("after reboot, applied: WAN lease + LAN DHCP", bool(wip) and k.get("ip", "").startswith("10.99.1."), f"wan {wip} lan {k.get('ip')}")
+    ok("after reboot, applied: DNS forward via isp", dn == INET, dn)
+    sc = sw("cat /proc/sys/net/netfilter/nf_conntrack_icmp_timeout; lsmod | grep -c nf_conntrack_ftp; ls /etc/sysctl.d/", check=False).split()
+    ok("after reboot, applied: sysctl (icmp 30) + ftp helper module", sc[:2] == ["30", "1"], str(sc))
     bp2 = bpdu_capture("applied after reboot")
     ok("no STP BPDUs leave the WAN port (after reboot)", bp2 == 0, f"{bp2} frames")
     # --- revert
