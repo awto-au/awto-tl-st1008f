@@ -542,6 +542,13 @@ def cmd_console_window(_extra: list[str]) -> int:
     return 0
 
 
+@command("router profile test environment on the bench unit: fake ISP + LAN clients in selwyn netns, apply/revert/reboot checks (#215)",
+         args="[run|setup|teardown|status] [--no-perf]   (fake 10.99.x addresses, VLANs 991/992 on the generator NIC; log tmp/logs/router_test.log)",
+         kind="hardware")
+def cmd_router_test(extra: list[str]) -> int:
+    return _script("router_test.py", extra)
+
+
 @command("CPU-path NAT/routing throughput, one-armed over lan1 VLANs 991/992 (docs/NAT-OPS.md)",
          args="link-check [--secs N] | generator-check | build-udpblast | setup | mode nat|nat-ft|nat-hw|route|route-ft|route-hw | run|local [--secs N] [-P N] [--reverse] "
               "[--udp MBPS --len B] [--dst A] | pktgen | rxdrop | v6-setup | v6-run [--onlink] [--dst A] | "
