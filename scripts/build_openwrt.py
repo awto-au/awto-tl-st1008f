@@ -702,6 +702,14 @@ def init_build_off(dst: Path) -> None:
         log(f"{name}: files/ += init without rc.d link at build (#215)")
 
 
+def router_profile_files(dst: Path) -> None:
+    """Registry-derived hosts.uci + domain.uci next to the shipped profile files (opt-in, #215)."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import router_profile_render as rpr
+    n = rpr.render_to(dst / "usr/share/st1008f-router", os.environ.get("IP_REGISTRY", rpr.D.DEFAULT_REGISTRY))
+    log(f"router profile: files/ += hosts.uci ({n} reservations) + domain.uci; applied only by st1008f-router-profile")
+
+
 def init_after_network(dst: Path) -> None:
     for name, glob, start in AFTER_NETWORK:
         srcs = sorted(TREE.glob(glob))
@@ -734,6 +742,7 @@ def default_boot_files(on: bool) -> str:
     rc_common_stamps(dst)
     init_after_network(dst)
     init_build_off(dst)
+    router_profile_files(dst)
     selftest_files(dst)
     nat_tuning_files(dst)
     if not on:

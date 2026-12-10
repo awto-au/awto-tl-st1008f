@@ -143,9 +143,31 @@ Path column: ASIC = routed in the switch, bypasses nftables (ROUTING-OFFLOAD.md)
 
 - Reservations: decide the 4 ER605-only entries (drop truenas; selwyn static NICs keep or drop) before cut-over.
 - Image: rc6n not yet booted or flashed; start the services only from the router profile.
-- Default router config: no uci-defaults sets WAN/LAN/zones; needs a `uci-defaults` (house router profile) that does not collide with the default-boot 192.168.0.1 fallback and the `mgmt-fallback` rule.
+- Router profile: shipped opt-in (below), not yet booted; WAN port/VLAN and ALG still open.
 - DHCP DNS `auto`: confirm what the ER605 hands out (live lease capture, not possible through the API).
 - ALG: decide yes/no; if yes the helper kmods and a stack-path exception for those flows.
 - PD size: confirm /60 vs ISP offer when ours first requests it.
 - ASIC routing stays off for the NAT box; the ASIC path for non-NAT/IPv6 traffic bypasses fw4 (#59, ROUTING-OFFLOAD.md), so no ASIC offload of WAN-facing flows in the first cut.
 - WAN-side port and VLAN placement vs the ER605's current wiring: check with `cabling_map.py` before the swap.
+
+## Router profile (opt-in, off by default)
+
+- Command `st1008f-router-profile apply|revert|status [--now]` (ash wrapper, no python on the image) + plain UCI batch files in `/usr/share/st1008f-router/` (`base.uci`, `sysctl.conf`; `hosts.uci` + `domain.uci` rendered from the registry at image build by `scripts/router_profile_render.py`). Not in uci-defaults, init.d or rc.d: an image without `apply` behaves as before (192.168.0.1 fallback, `mgmt-fallback`).
+- Needs `st1008f.router.wan_port` (`lanN`) and `st1008f.router.wan_vlan` (2-4094); either unset = refuses before any change. Create: `touch /etc/config/st1008f; uci set st1008f.router=router`.
+- apply:
+  - saves `uci export` of network, firewall, dhcp, system to `/etc/st1008f-router/` (kept by sysupgrade);
+  - `lan` static 192.168.25.254/24, `ip6assign=64`; WAN = bridge-vlan `wan_vlan` with `wan_port:u*` (port leaves VLAN 1, stays a bridge member), `wan` dhcp on `switch.<vid>` MTU 1500, `wan6` dhcpv6 `reqprefix=60`;
+  - fw4: `flow_offloading=1`, `flow_offloading_hw` = current value (default 1, `92_st1008f_nat_offload`), wan zone `masq=1`/`mtu_fix=1` (stock zones and lan->wan forwarding already ship);
+  - dhcp: `lan` start 100 limit 50 leasetime 2h, `ignore` removed, `ra=server`, `ra_slaac=1`, `dhcpv6=disabled`; local domain from the registry; 29 reservations from the registry; no local records added;
+  - syslog 192.168.25.11:514 udp; `/etc/sysctl.d/12-st1008f-router.conf` (tcp established 7440, udp 60, udp_stream 180, icmp 30, syncookies 1);
+  - `dnsmasq` and `odhcpd` enabled; running system unchanged until `--now` (network + firewall reload, services restart; drops a LAN SSH session) or a reboot.
+- revert: `uci import` of the saved four packages, services disabled and stopped, sysctl file and `/etc/st1008f-router/` removed. Changes to those four packages made after apply are lost.
+- Fallback interaction (not touched by the profile):
+  - `network.lan_fb` 192.168.0.1/24 stays an alias on `switch.1` next to 192.168.25.254; DHCP serves only `lan`.
+  - `st1008f-mgmt-fallback` puts `st1008f.mgmt.fallback` (192.168.25.57/24) only on `lanN` that are NOT bridge members, `noprefixroute`, own table 57, forwarding 0; input accept via `iifname "lan*"`. It overlaps the new LAN subnet but adds no main-table route.
+  - WAN as a VLAN on a bridge member (not a bare detached `lanN`) is deliberate: a detached WAN port would get the fallback address and an input accept from the ISP side.
+  - `lan6` (default-boot DHCPv6 client on the LAN device) is disabled by apply, restored by revert.
+- Not covered: NAT ALG helpers (owner decision pending), SNMP, NTP, port forwards, DHCP DNS `auto` capture, cut-over. Open: bridge STP sends BPDUs out of the WAN port; dnsmasq answers the reservation names over DNS (ER605 has no local records); registry `dhcp_pool` says .100-.179, profile uses the ER605 .100-.149.
+- Stock defaults already match most timeouts: `11-nf-conntrack.conf` has established 7440, udp 60, udp_stream 180; only icmp 30 is new. Syncookies is the kernel default.
+- Tests: `python -m unittest scripts/test_router_profile.py` (real wrapper against a fake `uci`, no hardware).
+- fw4 start order: build log warns `firewall init not in buildroot, START unchanged` in rc6l, rc6m and rc6n alike (glob `build_dir/.../firewall4-*/root/...` never matches; build_dir holds only `version.date`). rc6m rootfs has `S19firewall` before `S20network`. Correctness holds: `hotplug.d/iface/20-firewall` reloads fw4 on `ifup` of a zone interface. Cost: fw4 runs once before the bridge (1.4-2.1 s, #114) plus reloads.

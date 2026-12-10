@@ -1,0 +1,78 @@
+#!/bin/sh
+# st1008f-router-profile apply|revert|status [--now]: opt-in house router profile (#215). Off by default.
+# Plain UCI batch files under /usr/share/st1008f-router/; no python on the image. Doc: docs/ER605-TO-1008-MINIMAL.md
+D=/usr/share/st1008f-router
+S=/etc/st1008f-router
+PKGS="network firewall dhcp system"
+SYSCTL=/etc/sysctl.d/12-st1008f-router.conf
+
+die() { echo "st1008f-router-profile: $*" >&2; exit 1; }
+opt() { uci -q get "st1008f.router.$1"; }
+
+live() {	# --now: apply to the running system (drops the session if you are on the LAN)
+	[ "$1" = --now ] || { echo "config only; reboot, or rerun with --now"; return 0; }
+	sysctl -p "$SYSCTL" >/dev/null 2>&1
+	/etc/init.d/network reload
+	/etc/init.d/firewall reload
+	for s in dnsmasq odhcpd; do /etc/init.d/$s restart; done
+}
+
+apply() {
+	[ -e $S/applied ] && die "already applied (revert first)"
+	port=$(opt wan_port) vid=$(opt wan_vlan)
+	[ -n "$port" ] && [ -n "$vid" ] || die "set st1008f.router.wan_port (lanN) and wan_vlan (2-4094) first; refusing"
+	case $port in lan[0-9]|lan[0-9][0-9]) ;; *) die "wan_port '$port' is not lanN" ;; esac
+	case $vid in ''|*[!0-9]*) die "wan_vlan '$vid' not a number" ;; esac
+	[ "$vid" -ge 2 ] && [ "$vid" -le 4094 ] || die "wan_vlan must be 2-4094 (1 = the LAN)"
+	[ -s $D/hosts.uci ] && [ -s $D/domain.uci ] || die "hosts.uci/domain.uci missing: image built without the registry render"
+	v1="" ent=""
+	for s in $(uci show network | sed -n 's/^network\.\([^.]*\)=bridge-vlan$/\1/p'); do
+		[ "$(uci -q get network.$s.vlan)" = 1 ] && v1=$s
+	done
+	[ -n "$v1" ] || die "no bridge-vlan 1 section in /etc/config/network"
+	for p in $(uci -q get network.$v1.ports); do
+		case $p in $port|$port:*) ent=$p ;; esac
+	done
+	[ -n "$ent" ] || die "$port is not in bridge VLAN 1"
+	zone=$(uci show firewall | sed -n "s/^firewall\.\([^.]*\)\.name='wan'$/\1/p" | head -n1)
+	[ -n "$zone" ] || die "no firewall zone 'wan'"
+	hw=$(uci -q get firewall.@defaults[0].flow_offloading_hw || echo 1)
+	mkdir -p $S
+	date > $S/applied	# set before any change: a failed apply can still be reverted
+	for p in $PKGS; do uci export $p > $S/prior.$p.uci || die "export $p failed"; done
+	sed -e "s/@WAN_VID@/$vid/g" -e "s/@WAN_PORT@/$port/g" -e "s/@OFFLOAD_HW@/$hw/" -e "s/@WAN_ZONE@/$zone/" \
+		$D/base.uci | uci -q batch
+	uci -q del_list network.$v1.ports="$ent"
+	uci -q batch < $D/domain.uci
+	uci -q batch < $D/hosts.uci
+	for p in $PKGS; do uci commit $p; done
+	cp $D/sysctl.conf $SYSCTL
+	/etc/init.d/dnsmasq enable
+	/etc/init.d/odhcpd enable
+	echo "applied: wan=switch.$vid ($ent moved out of VLAN 1), lan 192.168.25.254/24, dnsmasq+odhcpd enabled"
+	live "$1"
+}
+
+revert() {
+	[ -e $S/applied ] || die "not applied"
+	for p in $PKGS; do [ -s $S/prior.$p.uci ] || die "saved prior $p missing"; done
+	for p in $PKGS; do uci import $p < $S/prior.$p.uci && uci commit $p; done
+	for s in dnsmasq odhcpd; do /etc/init.d/$s disable; /etc/init.d/$s stop; done
+	rm -f $SYSCTL
+	rm -rf $S
+	echo "reverted: prior network/firewall/dhcp/system restored, services disabled"
+	[ "$1" = --now ] && { /etc/init.d/network reload; /etc/init.d/firewall reload; } || echo "config only; reboot, or rerun with --now"
+}
+
+status() {
+	[ -e $S/applied ] && echo "applied $(cat $S/applied)" || echo "not applied"
+	echo "wan_port=$(opt wan_port) wan_vlan=$(opt wan_vlan)"
+	for s in dnsmasq odhcpd; do /etc/init.d/$s enabled && echo "$s enabled" || echo "$s disabled"; done
+}
+
+case "$1" in
+	apply) apply "$2" ;;
+	revert) revert "$2" ;;
+	status) status ;;
+	*) echo "usage: st1008f-router-profile apply|revert|status [--now]"; exit 2 ;;
+esac

@@ -1,0 +1,45 @@
+# st1008f router profile (#215): `uci -q batch` input, placeholders filled by st1008f-router-profile.
+# Never touches network.lan_fb (192.168.0.1) or st1008f.mgmt (docs/ER605-TO-1008-MINIMAL.md#router-profile).
+# LAN
+set network.lan.proto='static'
+set network.lan.ipaddr='192.168.25.254'
+set network.lan.netmask='255.255.255.0'
+set network.lan.ip6assign='64'
+delete network.lan.gateway
+delete network.lan.dns
+# default-boot lan6 = DHCPv6 client on the LAN side; pointless once lan is the RA server
+set network.lan6.disabled='1'
+# WAN: own VLAN on the bridge, port stays a bridge member (mgmt-fallback skips members)
+set network.st1008f_wan_vlan='bridge-vlan'
+set network.st1008f_wan_vlan.device='switch'
+set network.st1008f_wan_vlan.vlan='@WAN_VID@'
+add_list network.st1008f_wan_vlan.ports='@WAN_PORT@:u*'
+set network.wan='interface'
+set network.wan.device='switch.@WAN_VID@'
+set network.wan.proto='dhcp'
+set network.wan.mtu='1500'
+set network.wan.peerdns='1'
+set network.wan6='interface'
+set network.wan6.device='@wan'
+set network.wan6.proto='dhcpv6'
+set network.wan6.reqaddress='try'
+set network.wan6.reqprefix='60'
+# firewall: zones wan/lan + lan->wan forwarding ship in the stock fw4 config; ensured here
+set firewall.@defaults[0].flow_offloading='1'
+set firewall.@defaults[0].flow_offloading_hw='@OFFLOAD_HW@'
+set firewall.@WAN_ZONE@.masq='1'
+set firewall.@WAN_ZONE@.mtu_fix='1'
+# DHCPv4 + RA/SLAAC on lan (dnsmasq = v4 + DNS forwarder, odhcpd = RA/RDNSS)
+delete dhcp.lan.ignore
+set dhcp.lan.interface='lan'
+set dhcp.lan.dhcpv4='server'
+set dhcp.lan.start='100'
+set dhcp.lan.limit='50'
+set dhcp.lan.leasetime='2h'
+set dhcp.lan.ra='server'
+set dhcp.lan.ra_slaac='1'
+set dhcp.lan.dhcpv6='disabled'
+# syslog
+set system.@system[0].log_ip='192.168.25.11'
+set system.@system[0].log_port='514'
+set system.@system[0].log_proto='udp'
