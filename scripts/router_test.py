@@ -3,7 +3,7 @@
 
 Topology (generator = selwyn Realtek 10G NIC on sw2 lan4, test VLANs only, never routed into 192.168.25.0/24):
   netns isp    <NIC>.992  10.99.2.1/24 + 2001:db8:99:2::1  DHCPv4 + DNS (dnsmasq), RA + DHCPv6-PD /60 (router_test_isp6.py),
-                          "internet" host 198.51.100.5 on lo (echo-source :8080, FTP :21, SIP :5060, iperf3 :5201)
+                          "internet" host 45.54.76.5 on lo (echo-source :8080, FTP :21, SIP :5060, iperf3 :5201)
   netns lanc1..3 macvlans on <NIC>.991, LAN 10.99.1.0/24 behind sw2 (lanc1 = reserved MAC, lanc3 = static .3:
                           syslog sink, port-forward target, and the ssh path to sw2 while the profile is applied)
   sw2: profile applied with st1008f.router.* test overrides: LAN 10.99.1.254/24 on its own bridge VLAN 991 (lan4:t),
@@ -37,7 +37,7 @@ NIC = next((p.name for p in Path("/sys/class/net").iterdir() if "." not in p.nam
             and (p / "address").read_text().strip().lower() == nb.bench_nic.__globals__["BENCH_NIC_MAC"]), nb.HOST_NIC)
 LAN_VID, WAN_VID = 991, 992
 SW_PORT = nb.SW_PORT
-LAN_GW, ISP_GW, INET = "10.99.1.254", "10.99.2.1", "198.51.100.5"
+LAN_GW, ISP_GW, INET = "10.99.1.254", "10.99.2.1", "45.54.76.5"   # not TEST-NET: dnsmasq stop-dns-rebind drops those answers
 SINK_IP = "10.99.1.3"
 DOMAIN = "test.invalid"
 UPSTREAM_NAME = "inet.upstream.example"   # not .invalid: dnsmasq answers .invalid locally, never forwards it
@@ -272,7 +272,7 @@ def ftpd(bind: str) -> None:
             elif v == "LIST" and port:
                 f.write("150 here\n"); f.flush()
                 try:
-                    d = socket.create_connection(port, timeout=4)
+                    d = socket.create_connection(port, timeout=4, source_address=(bind, 0))   # from the server address: the ALG expectation matches it
                     d.sendall(b"-rw-r--r-- 1 u g 5 Jan 1 00:00 hello\r\n"); d.close()
                     f.write("226 done\n")
                 except OSError as e:
@@ -365,7 +365,10 @@ def apply_profile(now: bool = True) -> bool:
 
 
 def checks_services(tag: str) -> None:
-    run = sw("pidof dnsmasq >/dev/null && echo dnsmasq; pidof odhcpd >/dev/null && echo odhcpd; true", check=False).split()
+    # apply --now returns while netifd still reloads; odhcpd (re)starts a few s later: 15 s bound (reload ~10 s)
+    cmd = "pidof dnsmasq >/dev/null && echo dnsmasq; pidof odhcpd >/dev/null && echo odhcpd; true"
+    wait_for(lambda: len(sw(cmd, check=False).split()) == 2, 15, 1)
+    run = sw(cmd, check=False).split()
     ok(f"{tag}: dnsmasq + odhcpd running", sorted(run) == ["dnsmasq", "odhcpd"], f"running: {run}")
     rc = sw("ls /etc/rc.d | grep -c 'dnsmasq\\|odhcpd'; true", check=False).strip()
     ok(f"{tag}: dnsmasq + odhcpd enabled (rc.d links)", rc.isdigit() and int(rc) >= 2, f"links: {rc}")
