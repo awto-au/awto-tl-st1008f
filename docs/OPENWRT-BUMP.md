@@ -427,3 +427,12 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 - Image has `/usr/libexec/st1008f-snmp-pass`, `/usr/sbin/st1008f-snmp-pass-config`, `/etc/init.d/dnsmasq` + `odhcpd`, no `rc.d` link for either.
 - Build warnings: one, `firewall` init START unchanged (init.d/firewall not in buildroot yet at that step).
 - Ramload key `openwrt-ours-rc6p` (needs `ST1008F_UBOOT_BIN=uboot-mainline.bin`). Not flashed or ramloaded.
+
+### rc6p flashed on both units 2026-12-11 (#73, #204)
+
+- sw2 (192.168.25.56) then sw1 (192.168.25.48): `openwrt-sysupgrade-ssh` into slot a then slot b, config kept; image md5 `f8dba1a42ec93da3d262aea5666a92fb` verified on host and after upload each time.
+- Both units: OpenWrt r39096-a16b5d82d7, kernel 7.4-rc6, `st1008f-slot` good on the booted slot (sw1 a, sw2 b), `st1008f-snmp-pass` present, `init.d/dnsmasq` md5 identical.
+- Both units on chained U-Boot 20261211-092146 (md5 `d5d0dd79`). sw1's first boot of it was the slot-a sysupgrade reboot: back on SSH in ~2 min, cmdline `st1008f.boot=trial`, no manual action.
+- Link table (lan1..8 state/speed) identical before and after on both units; sw1 lan6/lan7 untouched (10G up).
+- sw2: `check-log` CLEAN (no allowlist change), `selftest` PASS.
+- sw1 slot-b run: first attempt hit the transient `/tmp/sysupgrade.conffiles` error; rerun passed.
