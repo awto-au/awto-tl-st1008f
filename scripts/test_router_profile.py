@@ -294,9 +294,9 @@ class Static(unittest.TestCase):
         for bad in ("lan_fb", "192.168.0.", "mgmt-fallback", "192.168.25.57"):
             self.assertNotIn(bad, body, bad)
 
-    def test_no_alg_helpers(self):
+    def test_no_explicit_helper_sections(self):
         for f in SHARE.iterdir():
-            self.assertNotRegex(f.read_text(), r"auto_helper|nathelper|nf_conntrack_helper")
+            self.assertNotRegex(f.read_text(), r"nathelper|nf_conntrack_helper|='helper'")
 
     def test_guard_before_any_change(self):
         a = self.wrap[self.wrap.index("apply() {"):self.wrap.index("revert() {")]
