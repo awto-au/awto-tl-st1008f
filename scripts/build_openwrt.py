@@ -232,7 +232,7 @@ CONFIG_PACKAGE_kmod-nf-nathelper=y
 CONFIG_PACKAGE_kmod-nf-nathelper-h323=y
 CONFIG_PACKAGE_kmod-nf-nathelper-pptp=y
 CONFIG_PACKAGE_kmod-nf-nathelper-sip=y
-# CONFIG_PACKAGE_ustp is not set
+CONFIG_PACKAGE_ustp=y
 CONFIG_KERNEL_DYNAMIC_DEBUG=y
 CONFIG_KERNEL_PERF_EVENTS=y
 CONFIG_KERNEL_KALLSYMS=y
@@ -241,6 +241,7 @@ CONFIG_KERNEL_PROFILING=y
 CLEAN_OFF = ("CONFIG_KERNEL_DYNAMIC_DEBUG", "CONFIG_KERNEL_PERF_EVENTS", "CONFIG_KERNEL_KALLSYMS",
              "CONFIG_KERNEL_PROFILING")  # --clean drops these seed lines: upstream defaults (off); NAT-STACK-TESTS.md
 CLEAN = False  # --clean
+# ustp: RSTP for bridge `switch` (owner 2026-12-12, #114); uci in openwrt/default-boot 90-st1008f-defaults
 # perf + kallsyms in the kernel for PC sampling (#148); no perf apk: apk rejects its raw 7.4-rc1 version and the unpacked image passes bootm's 32 MiB limit; scripts/build_perf.py
 # + nat-bench switch-side tools (docs/NAT-OPS.md): a RAM boot cannot apk-add matching kmods
 # st1008f-selftest (#108, every image): /dev/mem + devmem (register reads), unxz/xzcat (CPU test), taskset

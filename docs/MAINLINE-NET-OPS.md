@@ -63,7 +63,7 @@ cat /sys/kernel/debug/sfp-p1/state   # tx_disable: 0 now
 ## OpenWrt with the sw2 loopbacks fitted (#110)
 
 - Boot as usual: `./dev.py ramload uboot-mainline --then openwrt-ours`. Our U-Boot `rtk linkcheck` reports LOOP; ramload accepts it for `openwrt-ours*` (refuses it for other images).
-- `st1008f-linkcheck` (START=19, before netifd) finds the loops itself and takes both ends out of every uci `ports` list, logged with the reason; STP on as the second layer:
+- `st1008f-linkcheck` (START=19, before netifd) finds the loops itself and takes both ends out of every uci `ports` list, logged with the reason; RSTP (ustpd, START=15, #114) on as the second layer:
   - same vendor + serial on two ports (DAC 3 ↔ 4);
   - laser probe: each dark DDM fibre port up alone (standalone, CPU only), light on another port (7 ↔ 8).
 - Verified 2026-10-13T15:11 on sw2: console `linkcheck loop lan3<->lan4: same cable`, `lan7->lan8` / `lan8->lan7: passive`, `linkcheck bridge lan_vlan: removed lan3 lan4 lan7 lan8 (loop)`; `bridge link` without lan3/4/7/8; those ports DOWN.

@@ -330,7 +330,7 @@ def cmd_uboot_chain_install_ssh(extra: list[str]) -> int:
 
 
 @command("stock env for chainloading our U-Boot from flash (#47 A, #105 CRC-checked slot): test | test-bad (no save) | "
-         "apply | revert | boot | prompt (ESC in our 2 s window) | set-mac (#91) | turbo profile (#46); "
+         "apply | revert | boot | prompt (ESC in our 1 s window) | set-mac (#91) | turbo profile (#46); "
          "apply/revert/turbo also over SSH from a running OpenWrt (any unit, sw1 included)",
          args="test|test-bad|apply [--allow-fallback]|revert|boot|prompt | set-mac [MAC] | turbo show|set PROFILE  "
               "[--ssh --ip A.B.C.D: apply|revert|turbo]",

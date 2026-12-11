@@ -6,7 +6,7 @@ The 3-position slider on the unit. Read once at power-up by our U-Boot and by Li
 
 | Position | Clocks (CPU / DDR) | Switching in Linux | U-Boot network window |
 |---|---|---|---|
-| M1 | turbo profile (built-in default) | on: all cages bridged and forwarding, STP on | off |
+| M1 | turbo profile (built-in default) | on: all cages bridged and forwarding, RSTP on | off |
 | M2 | stock 800 / 600, always | off: every cage reaches only the CPU (see note) | on: first cage with link, 192.168.1.1 |
 | M3 | turbo profile, as M1 | off, as M2 | off |
 | any (fault fallback), invalid slider | stock | off, as M2 | off |
@@ -32,10 +32,10 @@ The 3-position slider on the unit. Read once at power-up by our U-Boot and by Li
 
 ## M2 network window (#80)
 
-- Before the autoboot window U-Boot opens the switch network quietly (no cage), then scans cages 1-8 in order, one lit at a time (#222): empty cages (MOD-DEF0) skipped; per cage laser mask + other ports admin-disabled + SerDes + copper PHY init, wait for link, dark again on expiry. First cage with link is kept (env `ethport` set to it); none = cage 1 lit as before. Sets 192.168.1.1/24, sends its console text as a broadcast (255.255.255.255) and listens on UDP :6666 for a 6 s window (far bridge forwards 4 s after link-up + ESC reaction).
-- Per-cage link wait: 2.5 s fibre/DAC (stock fixed link settle 2 s, x1.25), 3 s when the module PHY is a readable 88E1111 (copper attach to link 2.4 s, #178 2026-11-20, x1.25). Expiry: cage dark, next; `netwin:` line lists each failed cage with elapsed ms and limit. Worst case = populated cages x 3 s (no link anywhere).
+- Before the autoboot window U-Boot opens the switch network quietly (no cage), then scans cages, one lit at a time (#222): the cage that linked in the last window first (RAM word `0x0e000018`, lost at power-off), then 1-8 (#114); empty cages (MOD-DEF0) skipped; fibre cages with DDM and no far-end light (read once, all lasers off) skipped, logged `N no light` (#114; DAC/copper/no DDM always tried); per cage laser mask + other ports admin-disabled + SerDes + copper PHY init, wait for link, dark again on expiry. First cage with link is kept (env `ethport` set to it); none = cage 1 lit as before. Sets 192.168.1.1/24, sends its console text as a broadcast (255.255.255.255) and listens on UDP :6666 for a 6 s window (far bridge forwards 4 s after link-up + ESC reaction).
+- Per-cage link wait: 2.5 s fibre/DAC (stock fixed link settle 2 s, x1.25), 3 s when the module PHY is a readable 88E1111 (copper attach to link 2.4 s, #178 2026-11-20, x1.25). Expiry: cage dark, next; `netwin:` line lists each failed cage with elapsed ms and limit. Worst case = populated cages not skipped x 3 s (no link anywhere).
 - Copper 88E1111: the MAC link bit reads up with no partner, so link = MAC up and module PHY BMSR link up (`rtk_sfp_phy_link`).
-- Pin: stock env `netwin_cage` 1-8 = that cage only, no scan (`./dev.py uboot-chain-env netwin-cage set N|off|show --ssh --ip A.B.C.D`); invalid value = scan.
+- Pin: stock env `netwin_cage` 1-8 = that cage only, no scan, no last-cage order, no light check (`./dev.py uboot-chain-env netwin-cage set N|off|show --ssh --ip A.B.C.D`); invalid value = scan.
 - U-Boot-only (`bootsel.c`, `rtk_net.c`); no Linux twin. The Linux side lights every cage itself.
 - ESC sent to UDP :6666 stops autoboot; `./dev.py netboot IMAGE` does that from the host and boots an image from RAM, no serial cable.
 - Cost: only in M2 (M1/M3 unchanged unless the one-shot request below is set).

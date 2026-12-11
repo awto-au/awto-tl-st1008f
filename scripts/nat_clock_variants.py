@@ -89,10 +89,10 @@ def boot_variant(name: str) -> None:
 def ssh_stp_check() -> None:
     r = subprocess.run(SSH + ["cat /sys/class/net/switch/bridge/stp_state"], capture_output=True, text=True,
                        timeout=10)  # LAN login ~0.3 s; 10 s names a hang
-    if r.stdout.strip() != "1":
+    if r.stdout.strip() not in ("1", "2"):  # 1 kernel STP, 2 ustpd RSTP (#114)
         subprocess.run(SSH + ["for p in /sys/class/net/lan*; do ip link set ${p##*/} down; done"], timeout=10)
         subprocess.run([sys.executable, str(ROOT / "scripts/switch_power.py"), "off"], timeout=12)
-        raise SystemExit(f"FAIL: stp_state {r.stdout.strip()!r} != 1 over SSH: lan* down + relay off (#19)")
+        raise SystemExit(f"FAIL: stp_state {r.stdout.strip()!r} not 1/2 over SSH: lan* down + relay off (#19)")
     log("  STP on (checked over SSH)")
 
 

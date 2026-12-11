@@ -101,7 +101,7 @@ Sources: [DEFAULT-BOOT.md](DEFAULT-BOOT.md) (power-up chain, A/B slots, config s
 - Log `logs/serial/st1008-console.log`; `st1008-console.ts.log` = same with `[ ms]` since boot.
 - Power cut stalls the PL2303 RX (`urb stopped: -32`): restart the daemon before power-on (`restart_board` does).
 - Typing: never during `rtk network on` (~8 s); lines > 256 chars rejected.
-- Our U-Boot stops at its prompt on ESC (0x1b) only, in the 2 s window; `bootretry` resets an idle prompt after 300 s.
+- Our U-Boot stops at its prompt on ESC (0x1b) only, in the 1 s window (#114); `bootretry` resets an idle prompt after 300 s.
 
 ### Boot failure to the stock prompt
 - Chain: stock U-Boot -> `bootcmd` CRC-checks the 960 KiB slot in `jffs2-log` -> our U-Boot -> `bootm` slot.

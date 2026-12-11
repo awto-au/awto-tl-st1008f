@@ -10,9 +10,13 @@ dev=$(uci -q get network.lan.device)
 
 # STP always (cage loop #19); the rest only on a factory config. uci-defaults rerun on every new overlay, so after
 # an A/B sysupgrade (config kept) this would replace the kept lan with DHCP + 192.168.0.1 (#191).
+# RSTP via ustpd (owner 2026-12-12, #114): ustpd rejects forward_delay < 4 and 2 x (fd - 1) < max_age, so 4 / 6
+# (802.1D minimums). No ustpd = kernel STP with the same timers.
 uci -q batch <<EOF
 set network.switch.stp='1'
-set network.switch.forward_delay='2'
+set network.switch.stp_proto='rstp'
+set network.switch.forward_delay='4'
+set network.switch.max_age='6'
 commit network
 EOF
 proto=$(uci -q get network.lan.proto) ip=$(uci -q get network.lan.ipaddr)

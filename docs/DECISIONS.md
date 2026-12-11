@@ -69,7 +69,8 @@ Index of owner decisions, newest first. One line each: date (AEDT), decision, li
 - Push `main` as-is: one historical commit keeps a host path (fixed at the tip); no history rewrite.
 - Old `awto-st1008f` notes repo retired to the machine wastebasket; its web references moved to `sources/README.md`.
 - Cages 3 ↔ 7 are not cabled. [CLAUDE.md](../CLAUDE.md).
-- Bridge STP stays on, forward delay 2 s (owner questioned STP delay; loop risk outweighs 16 s). [CLAUDE.md](../CLAUDE.md), #43.
+- Bridge STP stays on (#43); RSTP via ustpd, forward delay 4 s / max age 6 s (ustpd minimums), owner 2026-12-12, #114. Kernel STP with forward delay 2 s before. [BOOT-TIME.md](BOOT-TIME.md#changes-2026-12-12-owner-114).
+- Our U-Boot ESC window 1 s (2 s before; owner 2026-12-12, #114).
 - SPI 122.5 MHz in the fast profile (U-Boot `spi=122` default, owner 2026-12-08), Linux reads with 300-59 Fast Read; 13h PIO corrupted above 25.5 MHz. [SPI-LINUX.md](SPI-LINUX.md), #50, #61.
 - DDR stays at 650 MHz: 675/700 pass CRC only after a read-tap shift and hang under bench writes; 725 hangs in the change; gain ≤ 2 %. A speed passes only if `bench` completes too. #48.
 - DRAM part = Zentel A3T4GF40BBF-HP (owner photo). DRAM tooling to be reusable on other boards/parts. #57.

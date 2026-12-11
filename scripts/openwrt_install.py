@@ -7,7 +7,7 @@
   kernel 6.18, upstream layout: `firmware` = 0x300000-end, as sw1). Refused unless its metadata names
   tplink,tl-st1008f-v2 and the running kernel shows `firmware` = 29 MiB (not the option-A split).
 - `sysupgrade -T`, then `sysupgrade -n` (no config kept); console policy `pass` so stock autoboot
-  (`bootcmd boota`) boots the new flash OpenWrt; then bridge STP on + forward_delay 2 (saved).
+  (`bootcmd boota`) boots the new flash OpenWrt; then bridge STP on (RSTP timers saved, #114).
 - Writes only `firmware` (flash_guard). Log: tmp/logs/openwrt_install.log
 """
 

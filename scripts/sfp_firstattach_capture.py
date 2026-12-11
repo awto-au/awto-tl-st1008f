@@ -4,7 +4,7 @@
 - Installs a temporary /etc/init.d/zz_dyndbg (START=02) on sw2: enables dyndbg for phylink.c, phy.c, phy_device.c, marvell.c, sfp.c, sfp-bus.c.
   Netdev attach happens ~20 s after boot (netifd), later than the init script, so the first attach is captured.
 - `reboot` (software), waits for ssh, then collects dmesg + module PHY regs 0/1/4/5/0x1b + `ethtool lan2`. Removes the init script afterwards.
-- Wait = ping -W 1 paced loop; cap 120 s (sw2 boot to ssh ~25 s, x1.25 + U-Boot chain 2 s window = ~40 s; 3x measured backstop).
+- Wait = ping -W 1 paced loop; cap 120 s (sw2 boot to ssh ~25 s, x1.25 + U-Boot chain 1 s window = ~40 s; 3x measured backstop).
 - Output: tmp/logs/sfp_firstattach.log, tmp/logs/sfp_firstattach.dmesg. sw2 only; warn the US-48 session before running (lan7 drops).
 
 Usage: python3 scripts/sfp_firstattach_capture.py [--ip IP] [--bus smbus:sfp-p2] [--lan lan2]

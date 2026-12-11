@@ -257,7 +257,7 @@ Base files (new in range, bear on the image):
 - 300-55 (i2c sda_num) dropped: the fix is in the rc6 tag. `openwrt/patches-bump35f/` = 52 patches + `openwrt-tree.patch`.
 - `config-7.4` unchanged: `--regen-config` on rc6 drops symbols the built image keeps (`TPLINK_ST1008F_LEDS`, `PSTORE`, `ARCH_FORCE_MAX_ORDER` 11, `DEBUG_STACKOVERFLOW`); new rc6 symbols take their defaults in the OpenWrt kernel `.config` (checked in the built tree).
 - Plain kernel build rc6: 0 warnings. Apk kernel version `7.4_rc6`.
-- `ustp` removed from the image: `# CONFIG_PACKAGE_ustp is not set` in `SEED` (kernel STP + `forward_delay 2` stay; manifest has no `ustp`).
+- `ustp` removed from the image: `# CONFIG_PACKAGE_ustp is not set` in `SEED` (kernel STP + `forward_delay 2` stay; manifest has no `ustp`). Back in from 2026-12-12 (owner, RSTP, #114): [BOOT-TIME.md](BOOT-TIME.md#changes-2026-12-12-owner-114).
 - `build_openwrt.py`: the `mdio-netlink` kmod version edit moved into `mdio_netlink_version()`, called after `feeds()` (a fresh tree failed before).
 
 ### Build result (host)

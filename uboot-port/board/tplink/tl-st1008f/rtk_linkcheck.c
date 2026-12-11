@@ -149,6 +149,24 @@ static void scan(struct lc *c, bool ids)
 	}
 }
 
+/* Window scan (#114): fibre cages with DDM and no far-end light (lasers off: RX < RX_LIVE, soft RX_LOS set or
+ * not implemented), as linkcheck's `live`. DAC, copper, no DDM, unreadable = unknown, never in the mask. */
+u32 rtk_cage_dark_mask(void)
+{
+	struct lc a[NCAGES], *c;
+	u32 m = 0;
+	int n;
+
+	if (lasers(0xff))
+		return 0;
+	mdelay(SETTLE_MS);
+	scan(a, true);
+	for (n = 1, c = a; n <= NCAGES; n++, c++)
+		if (c->pres && !c->copper && !c->dac && c->rx >= 0 && c->rx < RX_LIVE && c->los != 0 && !c->mac)
+			m |= BIT(n - 1);
+	return m;
+}
+
 static void pr_rx(int rx)
 {
 	if (rx < 0)

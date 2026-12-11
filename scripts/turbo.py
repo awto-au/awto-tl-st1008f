@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """turbo — apply a clock profile at our U-Boot prompt, any mode (#46).
 
-- Default: power-cycle with the saved chain, ESC in our 2 s window (uboot_chain_env prompt), then
+- Default: power-cycle with the saved chain, ESC in our 1 s window (uboot_chain_env prompt), then
   `turbo` (stored st1008f_turbo) or `turbo <k=v ...>` (ad hoc, env untouched). `--no-cycle` = already
   at our prompt. `show` = stored profile + live clocks.
 - PASS = `clocks: turbo OK`; a FAIL is reverted by U-Boot and printed with its reason.

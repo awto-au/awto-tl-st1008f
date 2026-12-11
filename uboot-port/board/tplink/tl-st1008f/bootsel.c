@@ -396,15 +396,19 @@ static void bb_read(void)
 }
 
 /* Power-up network window (#80), M2 only (the escape position, #46); M1/M3: no cost, no setting needed.
- * Before the autoboot window: scan the cages one lit at a time (#222), keep the first with link (stock env
- * `netwin_cage` N pins one cage, no scan), 192.168.1.1, netconsole broadcast (255.255.255.255): an ESC sent
- * to UDP :6666 stops autoboot over the network. REC_NETWIN still set at the next boot = the bring-up hung: skip once. */
+ * Before the autoboot window: scan the cages one lit at a time (#222; last window's cage first, dark fibre skipped,
+ * #114), keep the first with link (stock env `netwin_cage` N pins one cage, no scan), 192.168.1.1, netconsole
+ * broadcast: ESC to UDP :6666 stops autoboot. REC_NETWIN still set at the next boot = bring-up hung: skip once. */
 #define REC_NETWIN	(REC + 4)
 #define REC_NETWIN_MAGIC	0x4e57494e	/* "NWIN" */
 /* One-shot window request from Linux (`devmem 0x0e000014 32 0x4e575251`, dev.py netboot): opens the window in
  * any mode on the next boot and is cleared here before use, so it is never left set (#114). */
 #define REC_NETWIN_REQ	(REC + 5)
 #define REC_NETWIN_REQ_MAGIC	0x4e575251	/* "NWRQ" */
+/* Cage that linked in the last window ("NWL" + cage), tried first (#114). RAM: kept over warm resets, random after
+ * a power cut (magic check -> plain 1..8 order). No flash write. */
+#define REC_NETWIN_LAST		(REC + 6)
+#define REC_NETWIN_LAST_MAGIC	0x4e574c00
 /* Per cage, re-armed at each cage: one bring-up <= 15 s (host cap, st1008_ramload.py) + port/laser steps ~2 s = 17 s, x1.25 */
 #define NETWIN_WDT_MS	22000
 /* Per-cage MAC link wait, expiry = cage dark again, next cage. Fibre/DAC: stock fixed link settle 2 s
@@ -415,9 +419,12 @@ static void bb_read(void)
 #define NETWIN_IP	"192.168.1.1"
 #define NETWIN_NC	"255.255.255.255"	/* net.c: only 0xFFFFFFFF skips ARP; a directed .255 waits for an ARP reply nobody sends */
 #define NETWIN_STDIO	"serial@2000,nc"	/* stdio name of uart0 (DTS serial@2000); plain "serial" is rejected, errno 22 */
-/* ESC window: the far bridge port forwards 4 s after link-up (2 x forward_delay 2 s, CLAUDE.md), link-up is
- * ~0.4 s before the window opens, host ESC reaction ~1 s: 4.6 s x1.25 = 6 s (#114). Expiry: autoboot. M2 only. */
+/* ESC window: far bridge port forwards <= 4 s after link-up (kernel STP 2 x forward_delay 2 s; RSTP edge after
+ * MigrateTime 3 s), link-up ~0.4 s before the window, host ESC ~1 s: 4.6 s x1.25 = 6 s (#114). Expiry: autoboot. */
 #define NETWIN_BOOTDELAY	"6"
+/* Power-up ESC window (owner #46 ESC only; 2 s -> 1 s owner 2026-12-12, #114): host flows send ESC on the
+ * `Autoboot in` line (50 ms log poll, `uboot_chain_env.py prompt`) */
+#define BOOTDELAY		"1"
 
 /* Light only `cage`: laser mask first (the module PHY answers only with TX-disable released), copper modules
  * ignore TX-disable so every other port is admin-disabled, then SerDes + module PHY. Never two cages lit. */
@@ -437,9 +444,10 @@ static void netwin_cage_on(int cage)
 
 static bool netwin(void)
 {
-	char cmd[64], pinv[8], tried[160] = "", *e;
-	int cage, first = 1, last = NCAGES, win = 0, ms = -1, n = 0, pin = 0;
+	char cmd[64], pinv[8], tried[320] = "", *e;
+	int cage, order[NCAGES], cnt = 0, i, win = 0, ms = -1, n = 0, pin = 0, prev = 0;
 	ulong limit = 0, t0;
+	u32 dark = 0, rec;
 	bool copper;
 	bool req = __raw_readl(REC_NETWIN_REQ) == REC_NETWIN_REQ_MAGIC;
 
@@ -457,17 +465,31 @@ static bool netwin(void)
 	if (e && *e) {
 		pin = dectoul(e, NULL);
 		if (pin < 1 || pin > NCAGES) {
-			n += snprintf(tried + n, sizeof(tried) - n, "%s=%s invalid, scanning; ", NETWIN_PIN_VAR, e);
+			n += scnprintf(tried + n, sizeof(tried) - n, "%s=%s invalid, scanning; ", NETWIN_PIN_VAR, e);
 			pin = 0;
-		} else {
-			first = last = pin;
 		}
 	}
+	rec = __raw_readl(REC_NETWIN_LAST);
+	if (!pin && (rec & ~0xffU) == REC_NETWIN_LAST_MAGIC && (rec & 0xff) >= 1 && (rec & 0xff) <= NCAGES) {
+		prev = rec & 0xff;
+		order[cnt++] = prev;
+		n += scnprintf(tried + n, sizeof(tried) - n, "last %d first; ", prev);
+	}
+	for (cage = pin ?: 1; cage <= (pin ?: NCAGES); cage++)	/* pin: that cage only, no scan */
+		if (cage != prev)
+			order[cnt++] = cage;
 	wdt_on(NETWIN_WDT_MS);
 	rtk_network_open();
-	for (cage = first; cage <= last && !win; cage++) {
+	if (!pin)
+		dark = rtk_cage_dark_mask();
+	for (i = 0; i < cnt && !win; i++) {
+		cage = order[i];
 		if (!pin && rtk_sfp_present(cage) == 0) {	/* MOD-DEF0: empty cage, nothing to light */
-			n += snprintf(tried + n, sizeof(tried) - n, "%d empty; ", cage);
+			n += scnprintf(tried + n, sizeof(tried) - n, "%d empty; ", cage);
+			continue;
+		}
+		if (dark & BIT(cage - 1)) {	/* fibre, no far-end light: link cannot come */
+			n += scnprintf(tried + n, sizeof(tried) - n, "%d no light; ", cage);
 			continue;
 		}
 		wdt_on(NETWIN_WDT_MS);
@@ -482,10 +504,12 @@ static bool netwin(void)
 				rtk_sfp_copper_phy_check(cage);
 			break;
 		}
-		n += snprintf(tried + n, sizeof(tried) - n, "%d no link in %lu ms (limit %lu); ", cage,
-			      get_timer(t0), limit);
+		n += scnprintf(tried + n, sizeof(tried) - n, "%d no link in %lu ms (limit %lu); ", cage,
+			       get_timer(t0), limit);
 		rtk_cage_down(cage);
 	}
+	if (win)
+		__raw_writel(REC_NETWIN_LAST_MAGIC | win, REC_NETWIN_LAST);
 	cage = win ?: pin ?: 1;
 	if (!win)	/* nothing linked: the window stays on the pinned / first cage, lit as before the scan */
 		netwin_cage_on(cage);
@@ -533,8 +557,8 @@ int st1008f_bootsel(int mode)
 			      ARGS "bootm 0x%08lx; ", mode, other, "good", lastreset, FLASH + slot_off(other));
 	snprintf(cmd + n, sizeof(cmd) - n, BOOT_TAIL);
 	env_set("bootcmd", cmd);
-	/* owner #46: 2 s window, ESC only (CONFIG_AUTOBOOT_STOP_STR); no env key may replace it */
-	env_set("bootdelay", nw ? NETWIN_BOOTDELAY : "2");
+	/* owner #46: ESC only (CONFIG_AUTOBOOT_STOP_STR); no env key may replace it */
+	env_set("bootdelay", nw ? NETWIN_BOOTDELAY : BOOTDELAY);
 	env_set("bootstopkey", NULL);
 	env_set("bootdelaykey", NULL);
 	return 0;
@@ -570,6 +594,7 @@ static int do_bootsel(struct cmd_tbl *cmdtp, int flag, int argc, char *const arg
 	printf("record: %s, attempts %u (max %u)\n", rec_valid() ? "valid" : "invalid", rec_attempts(),
 	       MAX_ATTEMPTS);
 	printf("wdt ctrl: %08x\n", __raw_readl((void __iomem *)(WDT + 8)));
+	printf("netwin last cage: %08x\n", __raw_readl(REC_NETWIN_LAST));
 	mode = st1008f_boot_mode(NULL) ?: 1;
 	s = decide(&slot, &other, why, sizeof(why), false);
 	printf("chained boot now: M%d -> %s, slot %c (%s)\n", mode, sel_name[s], slot, why);
