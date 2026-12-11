@@ -113,13 +113,13 @@ extern char otto_ddr_sram[], otto_ddr_sram_end[];
 #define SRAM_RUN	0x9f004000	/* KSEG0 SRAM, clear of the SPL globals 0x9f000b70..bbc */
 #define SRAM_CODE_MAX	0x800
 #define SRAM_PARAM	0xbf004800	/* KSEG1 SRAM after the code: DDR routine block */
-#define SRAMSAR0	0xb8004000	/* SRAM window; stock 0x1f000001 = bus 0x1f000000, enabled */
-#define UMSAR0		0xb8001300	/* matching unmapped-memory window; `highmem map` clears both */
+#define SRAMSAR0	RTL9300_CPU_SRAM_SEG0_ADDR	/* SRAM window; stock 0x1f000001 = bus 0x1f000000, enabled */
+#define UMSAR0		RTL9300_UMSAR0	/* matching unmapped-memory window; `highmem map` clears both */
 #define SRAM_WIN	0x1f000001
-#define UART_LSR	0xb8002014
+#define UART_LSR	RTL9300_UART_LSR
 #define LSR_TEMT	BIT(6)
 
-#define CPU_SRAM_ASY_TIMING	0xb80040f8	/* SDK register_map.h; CPU/SRAM async pulse timing */
+#define CPU_SRAM_ASY_TIMING	RTL9300_CPU_SRAM_ASY_TIMING	/* CPU/SRAM async pulse timing */
 
 struct sram_win {
 	u32 sram, um;
@@ -271,7 +271,7 @@ static const struct { u16 mhz, vco; u8 code, lx, nor; bool xp; } swc_pts[] = {
 };
 
 #define PLL_E214	0xbb00e214
-#define SPI_SFCR	0xb8001200
+#define SPI_SFCR	RTL9300_SFCR
 /* SPI = NOR / 2(D + 1), D = SFCR 31:29; NOR = sw vco / 2(code + 2), code = e220 16:13 (docs/CLOCKS.md).
  * Stock: D 2, code of the swc_pts row (VCO 2450: 25.5 MHz). Fast: D 0, lowest code with SPI <= 122.5 MHz
  * (rated 133; 153.1 corrupts the window; Linux reads clean with 300-59, docs/SPI-LINUX.md, #50, #61). */
@@ -739,13 +739,13 @@ static int mem_set(const struct mem_req *q)
 #define FAST_E210	0x6b439e13
 
 /* DRAM controller prefetch, MCR 23 ip_ref / 22 dp_ref; Realtek enables with 0 then 1 (#52) */
-#define MCR_REG		0xb8001000
+#define MCR_REG		RTL9300_MCR
 #define MCR_PREF	(BIT(23) | BIT(22))
 
 #define FAST_MEM_MHZ	650	/* runtime change with refresh paused (nosr); self-refresh mode hangs (#39) */
-#define DTR0_REG	0xb8001008
-#define DMCR_REG	0xb800101c
-#define DACCR_REG	0xb8001500
+#define DTR0_REG	RTL9300_DTR0
+#define DMCR_REG	RTL9300_DMCR
+#define DACCR_REG	RTL9300_DACCR
 /* tREFI = (t + 1) << (unit + 5) clk: t 8, unit 4 = 4608 clk = 7.09 us at 650 MHz (stock unit 3) */
 #define DTR0_REFI	((8 << 8) | (4 << 4))
 
@@ -840,7 +840,7 @@ const char *otto_turbo_check(const struct otto_turbo *t)
 	return NULL;
 }
 
-#define CMUCR_OC0	0xb8000388	/* SE_DRAM bit 9 = MEM >= OCP0 (CPU/2), docs/OVERCLOCK.md; stock 1, a constant in the SDK */
+#define CMUCR_OC0	RTL9300_CMU_BC_OC0	/* SE_DRAM bit 9 = MEM >= OCP0 (CPU/2), docs/OVERCLOCK.md; stock 1, a constant in the SDK */
 
 /* #160: SE_DRAM through the DDR routine's register override: written while clk_oe = 0 and the DRAM is not accessed (the SDK
  * writes it in cg_mem_pll_init); a plain SRAM-routine write hung both in Linux and here. MEM re-set at its live bin. */
