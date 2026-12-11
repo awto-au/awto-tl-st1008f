@@ -35,6 +35,7 @@
 
 - [DEFAULT-BOOT.md](DEFAULT-BOOT.md) — OpenWrt on 7.3 as default boot + recovery (#73). Ops: [DEFAULT-BOOT-OPS.md](DEFAULT-BOOT-OPS.md).
 - [MAINLINE-PORT.md](MAINLINE-PORT.md) — Linux 7.3 port of the OpenWrt RTL930x drivers (#16). Ops: [MAINLINE-NET-OPS.md](MAINLINE-NET-OPS.md).
+- [BOOT-TIME.md](BOOT-TIME.md) — power-on to forwarding: per-stage timeline from the console logs, long waits and cut candidates (#114).
 - [OPENWRT-BUILD.md](OPENWRT-BUILD.md) — local OpenWrt build (#73). Ops: [OPENWRT-BUILD-OPS.md](OPENWRT-BUILD-OPS.md).
 - [STORM-PROTECTION.md](STORM-PROTECTION.md) — storm control + loop detection in the switch hardware, U-Boot and Linux defaults (#111). Ops: [STORM-PROTECTION-OPS.md](STORM-PROTECTION-OPS.md).
 - [MONITORING.md](MONITORING.md) — 1 s trends in Prometheus + Grafana on lizard: SNMP + switch sensor daemon, costs (#115).

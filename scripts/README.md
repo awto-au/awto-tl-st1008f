@@ -150,6 +150,11 @@ End-to-end workflow: [../README.md#workflow](../README.md#workflow).
 - `./dev.py syslog-fetch [--ip A.B.C.D]` (`syslog_fetch.py`): copy the sink's day files to `tmp/syslog/<ip>/` for `syslog_summary.py`.
 - Run: `./dev.py openwrt-syslog [--ip A.B.C.D]`. Log: `tmp/logs/openwrt_syslog.log`.
 
+### boot_timeline_console.py
+
+- Stage table of every power-on to forwarding, mined from `logs/serial/st1008-console.ts.log` (no hardware; #114, [BOOT-TIME.md](../docs/BOOT-TIME.md)). Kinds: plain, oneshot, sysupgrade, ramload.
+- Run: `./scripts/boot_timeline_console.py --summary [--last N]` (medians) | `--kind K --last N` (per boot, +gap) | `--scan`. Log: `tmp/logs/boot_timeline.log`.
+
 ### boot_timeline.py
 - Purpose: stage table of the last Linux boot of a running OpenWrt (kernel start, init, preinit, procd, dropbear, linkcheck, netifd, bridge up, init complete, selftest) from `dmesg` + `logread` over SSH, read-only; gaps above a threshold flagged; runs saved as JSON and compared stage by stage (#114).
 - Run: `./dev.py boot-timeline run [--ip A.B.C.D] [--gap S] [--label L]` (default sw2 .56) | `compare A B`. Runs: `tmp/boot-timeline/<label>.json`. Log: `tmp/logs/boot_timeline.log`.
