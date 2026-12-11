@@ -182,8 +182,11 @@ static const char *turbo_get(char *s, struct otto_turbo *t)
 static int turbo_run(const struct otto_turbo *t)
 {
 	struct otto_clocks c;
-	int ret = otto_turbo(t);
+	int ret;
 
+	rtl930x_eth_clock_pause();
+	ret = otto_turbo(t);
+	rtl930x_eth_clock_resume();
 	otto_clocks_read(&c);
 	if (!c.cpu_on_pll) {
 		puts("turbo: CPU not on its PLL after the change and the revert: reset\n");

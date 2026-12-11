@@ -61,7 +61,11 @@ The 3-position slider on the unit. Read once at power-up by our U-Boot and by Li
 - Pin, 2026-12-11T09:23+11:00, `netwin_cage=1`: `netwin: no link, cage 1 lit; 1 no link in 3008 ms (limit 3000)`, no scan; reverted (`netwin-cage off`, read back unset).
 - #221, M2 boot 2026-12-10T21:57+11:00 (build 20261210-215653, cage-1-only window): UNKNOWN lines 64 -> 2 (`netwin:` line, `Autoboot in 6 s`); no `rtk network on` trace, no `Disable port`, no `TX slot ... not fetched`.
 - TX warning cause: bootm calls `eth_halt()` (netconsole build), `rtl930x_eth_stop` turns the CPU-port MAC off, netconsole then sends with state-only init (no `start()`), so every slot stays owned. Fix: `stopped` flag, sends return -ENETDOWN silently until `start()`.
-- Open: in the M1 one-shot window the switch-core clock change (turbo `swcore`) also stops TX: ~37 `TX slot ... not fetched / still owned` lines after `bootsel: M1: turbo`. Not in M2 (stock clocks). Not fixed.
+- #223 (2026-12-11, sw2, M1 one-shot window, U-Boot 20261211-092146 -> 20261211-173243, no cabling change):
+  - Cause: the DRAM clock step (600 -> 662 MHz, 2 ms SRAM routine with refresh off) stalls the NIC's TX DMA; first `TX slot 2 not fetched` lands right after the routine, ~90 ms before the swcore step, and every later send stays owned (~37 lines to `Starting kernel`). Not swcore, and not M2-only-clean by design: M2 never changes clocks.
+  - Fix (U-Boot only, no Linux twin: Linux never changes DRAM clock under a live NIC): `turbo_run` calls `rtl930x_eth_clock_pause()` (DMA off, sends dropped silently) before and `rtl930x_eth_clock_resume()` (NIC reset + fresh rings via `start()`) after the change.
+  - After: 0 `TX slot` lines, `rtl930x-eth: NIC reset` once after `turbo OK`, `check-log --boot -1` CLEAN, Linux booted. Netconsole TX after resume not verified from a host listener.
+  - Test: `scripts/m2_boot_observe.py --oneshot`.
 - Open: the two remaining status lines need allowlist entries or a decision; none added.
 
 ## How to read the position

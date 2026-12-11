@@ -199,6 +199,32 @@ static int nic_setup(struct rtl930x_eth_priv *p)
 	return 0;
 }
 
+static struct udevice *eth_dev;
+static int rtl930x_eth_start(struct udevice *dev);
+
+/* Clock change (DRAM relock stalls the NIC's DMA, #223): the TX engine never recovers by itself.
+ * pause = DMA off, sends dropped silently; resume = NIC reset + fresh rings. */
+void rtl930x_eth_clock_pause(void)
+{
+	struct rtl930x_eth_priv *p = eth_dev ? dev_get_priv(eth_dev) : NULL;
+
+	if (!p || !p->hw_ready || p->stopped)
+		return;
+	p->stopped = true;
+	nic_quiesce();
+}
+
+void rtl930x_eth_clock_resume(void)
+{
+	struct rtl930x_eth_priv *p = eth_dev ? dev_get_priv(eth_dev) : NULL;
+
+	if (!p || !p->hw_ready || !p->stopped)
+		return;
+	p->hw_ready = false;	/* start() runs nic_setup() again */
+	if (rtl930x_eth_start(eth_dev))
+		p->stopped = true;
+}
+
 static int rtl930x_eth_start(struct udevice *dev)
 {
 	struct rtl930x_eth_priv *p = dev_get_priv(dev);
@@ -462,6 +488,7 @@ static int rtl930x_eth_probe(struct udevice *dev)
 	flush_dcache_range((ulong)d, (ulong)d + ALIGN(sizeof(struct nic_desc), ARCH_DMA_MINALIGN));
 	p->d = (volatile struct nic_desc *)CKSEG1ADDR((ulong)d);
 	nic_quiesce();	/* stock's NIC may still DMA into its own rings */
+	eth_dev = dev;
 	return 0;
 }
 
