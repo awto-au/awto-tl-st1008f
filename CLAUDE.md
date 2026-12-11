@@ -20,7 +20,7 @@ Addresses, MACs and relay: registry boxes `st1008f-1`, `st1008f-2` (`awto-termin
 - All hardware/build/check flows via `./dev.py` (`describe` = JSON command list). Don't hand-type console sequences; extend `dev.py`/scripts.
 - `./dev.py ramload uboot-mainline|openwrt|mainline-kernel` = power-cycle → stock prompt → `rtk network on` → one cage → TFTP (size-checked) → run → `boot_log_check`. `./dev.py stock` stops at stock prompt.
 - Every boot judged by `./dev.py check-log` (strict allowlist `scripts/boot_log_allowlist.txt`); a new warning fails until reviewed + tied to an issue.
-- Running log (logread + dmesg) judged by `./dev.py check-runtime-log` (allowlist `scripts/runtime_log_allowlist.txt`, docs/SYSLOG.md); report-only after ramload/sysupgrade.
+- Running log (logread + dmesg) judged by `./dev.py check-runtime-log` (allowlist `scripts/runtime_log_allowlist.txt`, docs/SYSLOG.md); fails ramload (openwrt)/sysupgrade on UNKNOWN/ERROR.
 
 ## Layout
 - `README.md` — 10G-in-U-Boot recipe, backup, workflow, status.

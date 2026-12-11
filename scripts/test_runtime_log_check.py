@@ -71,5 +71,17 @@ class Classify(unittest.TestCase):
         self.assertTrue(all(k in ("known", "benign") and isinstance(p, re.Pattern) for p, _, k in ALLOW))
 
 
+class FlowGate(unittest.TestCase):
+    def test_gate_rc(self):
+        self.assertEqual([R.gate_rc(i) for i in (0, 1, 2, 3)], [0, 1, 2, 0])
+
+    def test_report_fake_unknown_fails_flow(self):
+        from unittest import mock
+        for rc, want in ((1, 1), (2, 2), (3, 0), (0, 0)):
+            fake = mock.Mock(returncode=rc, stdout="")
+            with mock.patch.object(R.subprocess, "run", return_value=fake):
+                self.assertEqual(R.report("192.0.2.1"), want)
+
+
 if __name__ == "__main__":
     unittest.main()

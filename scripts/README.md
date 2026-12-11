@@ -122,7 +122,7 @@ End-to-end workflow: [../README.md#workflow](../README.md#workflow).
 
 ### runtime_log_check.py
 
-- Running-unit twin of boot_log_check (#231): `logread` + `dmesg -r` over ssh against `runtime_log_allowlist.txt`; `./dev.py check-runtime-log`. Exit 0/1/2, 3 = unreachable. Log `tmp/logs/runtime_log_check.log`; details docs/SYSLOG.md. Test: `scripts/test_runtime_log_check.py`.
+- Running-unit twin of boot_log_check (#231): `logread` + `dmesg -r` over ssh against `runtime_log_allowlist.txt`; `./dev.py check-runtime-log`. Exit 0/1/2, 3 = unreachable. Fails ramload (openwrt) and sysupgrade flows on 1/2; 3 = warning. Log `tmp/logs/runtime_log_check.log`; details docs/SYSLOG.md. Test: `scripts/test_runtime_log_check.py`.
 - Notes: after a shell prompt only kernel-timestamped lines are checked (our own command output is skipped); U-Boot replies to `md`/`rtk i2c` skipped; stack-dump lines fold into their WARNING/Oops. Benign DENY lines: #28; OpenWrt driver gaps: #29. `own address as source` (bridge loop) always fails.
 
 ### switch_power.py

@@ -104,14 +104,14 @@ if os.environ.get("ST1008F_UBOOT_BIN"):  # side build with a larger SYS_BOOTM_LE
     IMAGES["uboot-mainline"] = (os.environ["ST1008F_UBOOT_BIN"],) + IMAGES["uboot-mainline"][1:]
 FAIL_MARKERS = r"U-Boot 2011\.12|Kernel panic - not syncing|Oops|Unhandled exception|\$ra  "
 
-# exit codes: 0 ok; 1/2 = boot_log_check UNKNOWN/ERRORS (its own codes); 10+ = flow stages (docs/MAINLINE-NET-OPS.md)
+# exit codes: 0 ok; 1/2 = boot_log_check or runtime_log_check UNKNOWN/ERRORS (their own codes); 10+ = flow stages (docs/MAINLINE-NET-OPS.md)
 RC_OTHER, RC_CONSOLE_TIMEOUT, RC_CONSOLE_FAIL, RC_NET_NOT_READY = 10, 11, 12, 13
 
 
 def exit_rc(code) -> tuple[int, str]:
     """SystemExit payload -> (rc, kind). A str payload used to exit 1, the same as boot_log_check UNKNOWN."""
     if code is None or isinstance(code, int):
-        return int(code or 0), {0: "ok", 1: "boot_log_check UNKNOWN", 2: "boot_log_check ERRORS"}.get(int(code or 0), "int")
+        return int(code or 0), {0: "ok", 1: "boot/runtime_log_check UNKNOWN", 2: "boot/runtime_log_check ERRORS"}.get(int(code or 0), "int")
     msg = str(code)
     for prefix, rc, kind in (("TIMEOUT", RC_CONSOLE_TIMEOUT, "console-timeout"),
                              ("FAIL during", RC_CONSOLE_FAIL, "console-fail-marker"),
@@ -712,9 +712,10 @@ def main() -> int:
                        capture_output=True, text=True, timeout=30)  # local file scan, <2 s
     sys.stdout.write(r.stdout)
     log(f"boot_log_check exit {r.returncode} ({['CLEAN', 'UNKNOWN', 'ERRORS'][min(r.returncode, 2)]})")
-    if a.image.startswith("openwrt"):  # report only (#231)
-        from runtime_log_check import report_only
-        report_only(SWITCH_IP)
+    rt_rc = 0
+    if a.image.startswith("openwrt"):  # running log gate, fails the flow on UNKNOWN/ERROR (#231)
+        from runtime_log_check import report
+        rt_rc = report(SWITCH_IP)
     if a.image == "uboot-mainline" and not a.stock_clocks:
         # fast SPI only when Linux will not run: under Linux it corrupted squashfs reads (#50)
         fast_clocks(con, a.cpu or FAST_CPU_E208, spi=not (a.then or a.chain_test))
@@ -761,14 +762,14 @@ def main() -> int:
                            capture_output=True, text=True, timeout=30)  # local file scan, <2 s
         sys.stdout.write(r.stdout)
         log(f"boot_log_check exit {r.returncode}")
-        if a.then.startswith("openwrt"):  # ssh is up after openwrt_stp; report only (#231)
-            from runtime_log_check import report_only
-            report_only(SWITCH_IP)
+        if a.then.startswith("openwrt"):  # ssh is up after openwrt_stp; fails the flow on UNKNOWN/ERROR (#231)
+            from runtime_log_check import report
+            return max(r.returncode, report(SWITCH_IP))
         return r.returncode
     if a.fast and a.image == "uboot-mainline":
         from serial_speed_test import go_fast  # imports this module; late import avoids a cycle
         go_fast(con, a.fast)
-    return r.returncode
+    return max(r.returncode, rt_rc)
 
 
 if __name__ == "__main__":

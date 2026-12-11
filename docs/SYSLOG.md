@@ -34,5 +34,5 @@
   - Not listed: err+ or DENY word = ERROR, else UNKNOWN.
 - Exit: 0 clean, 1 UNKNOWN, 2 ERROR, 3 unit unreachable (3 ssh tries, 5 s connect cap each, 5 s pause; a rebooting unit is not waited for).
 - dmesg lines already in logread are not counted twice.
-- Report only at the end of `ramload ... openwrt*` and `openwrt-sysupgrade-ssh` (never fails the flow until the owner decides).
+- Gates the flows (owner 2026-12-11): at the end of `ramload` (openwrt image or `--then openwrt*`) and `openwrt-sysupgrade-ssh`, exit 1/2 becomes the flow's exit code (max with the boot check); exit 3 only prints a warning.
 - Tests: `python -m unittest scripts/test_runtime_log_check.py`.

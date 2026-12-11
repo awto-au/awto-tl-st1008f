@@ -290,9 +290,11 @@ def main() -> int:
     if stp != "1":
         raise SystemExit("FAIL: bridge STP off after the upgrade")
     rc = subprocess.call([sys.executable, str(ROOT / "scripts/switch_check.py"), "--ip", a.ip, "--wait", "50"])
-    from runtime_log_check import report_only  # report only, never fails the flow (#231)
-    report_only(a.ip)
-    log(f"{'PASS' if rc == 0 else 'FAIL'}: {a.ip} {before} -> {after}, config kept, switch-check rc {rc}")
+    from runtime_log_check import report  # fails the flow on UNKNOWN/ERROR, same codes as boot_log_check (#231)
+    rt = report(a.ip)
+    rc = rc or rt
+    log(f"{'PASS' if rc == 0 else 'FAIL'}: {a.ip} {before} -> {after}, config kept, switch-check rc {rc}"
+        f"{f' (runtime_log_check {rt})' if rt else ''}")
     return rc
 
 

@@ -136,17 +136,24 @@ def check_unit(ip: str, allow, show_ok: bool = False) -> int:
     return 2 if errors else 1 if unknown else 0
 
 
-def report_only(ip: str) -> int:
-    """Called at the end of ramload/sysupgrade flows: print + log the result, never raise, never fail the flow (owner decides, #231)."""
+def gate_rc(rc: int) -> int:
+    """Flow exit code from a check result: 1 UNKNOWN / 2 ERROR fail the flow (same codes as boot_log_check); 3 unreachable only warns."""
+    return rc if rc in (1, 2) else 0
+
+
+def report(ip: str) -> int:
+    """End of ramload/sysupgrade flows (owner 2026-12-11: fails the flow): print + log, return the flow rc via gate_rc."""
     try:
         r = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--ip", ip],
                            capture_output=True, text=True, timeout=SSH_TRIES * (SSH_CAP_S + SSH_PAUSE_S) + 10)  # worst case all tries time out
         sys.stdout.write(r.stdout)
-        print(f"runtime_log_check {ip} exit {r.returncode} (report only)")
-        return r.returncode
+        rc = r.returncode
     except Exception as e:  # noqa: BLE001
         print(f"runtime_log_check {ip} skipped: {e}")
-        return 3
+        rc = 3
+    name = {0: "CLEAN", 1: "UNKNOWN", 2: "ERRORS", 3: "unreachable (warning only)"}.get(rc, f"rc {rc}")
+    print(f"runtime_log_check {ip} exit {rc} ({name})")
+    return gate_rc(rc)
 
 
 def main() -> int:
