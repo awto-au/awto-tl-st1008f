@@ -112,3 +112,16 @@ Conditions: 300-57 moved to `openwrt/patches/`; image `tmp/openwrt-7.4-a16b-rc6r
 - Boots: 2 (flash reboot, software reboot) + 1 emulated power-on; 0 true power-ons.
 - Not shown: behaviour from a true module power-on, or the `lost SGMII` revert under 1000BASE-X (fault absent in this SGMII boot too).
 - Left for sw1 + U-Boot twin: flash sw1 slots a and b (owner approval, lab unit); install U-Boot twin (`rtk_sfpmode.c` GLC-T media 0x04, built `-glct`) on both units via `uboot-chain-install`; optional kernel hardening: make `m88e1111_config_init_1000basex` force mode `0x8` from SGMII so a module left in SGMII links without a power cycle; retest after a true power cycle once the relay is reachable.
+
+## 11. ethtool "Link partner advertised" on GLC-T, sw2 lan1/lan4, 2026-12-11T18:50+11:00 (#230, read-only)
+Conditions: sw2 slot b, 300-57 image (`inband/1000base-x`), no cabling change, `phytool read lanN/0x16/REG` (netdev PHY, copper page).
+- Source of the field: `marvell_read_status_page_an()` (marvell.c, v7.4-rc6) -> `genphy_read_lpa()` -> copper reg 5 (LPA) + reg 10 (1000BASE-T status). Not from the SerDes/in-band word: `phydev->interface != SGMII` fibre-page branch needs `FIBRE` in `supported` (ports are TP); no patch in `openwrt/patches/` touches `lp_advertising`.
+- Meaning: the far end's own copper autoneg advertisement (what the partner OFFERS), not the resolved result. Resolved speed/duplex = reg 17 bits 15:14 / 13.
+- lan1 (MTC106630): reg 5 `0xdde1` = 10/100 half+full, sym+asym pause; reg 10 `0x7800` = 1000 full. ethtool: 10/100/1000, pause "Symmetric Receive-only". Matches reg-for-reg. Partner (selwyn NIC) offers everything.
+- lan4 (MTC106627): reg 5 `0xc141` = 10 full + 100 full, no pause bits; reg 10 `0x7800` = 1000 full; reg 17 `0xac40` = resolved 1000 full. ethtool: 10/100/1000 full, pause "No". Matches. "Pause: No" = the far end advertises no pause (reg 5 bits 11:10 = 0).
+- Local side: reg 4 `0x0c01` (no 10/100 bits, pause), reg 9 `0x0e00`, ethtool "Advertised" 1000 only (#205 policy). The policy applies to what WE offer; the partner list is unaffected.
+- Not a misread of an SGMII/1000BASE-X word: the 0x4001-style SGMII word never reaches `lp_advertising` on a copper-page read (the lan1/lan4 values above match reg 5 exactly).
+- Verdict: reporting is correct; the 10/100 entries are the partner's offer. Cosmetic as far as the reporting goes.
+- Unexplained: section 9/10 recorded lan4 as "10baseT/Full only" while reg 5 was `0xc141` (should list 100 full and 1000 full too). Today the same regs give 10/100/1000. Not reproduced; possible cause = ethtool snapshot taken before the PHY poll refreshed after a state change.
+- Real fault stays: lan4 rx 12 pkt vs tx 1.26 M after 2 h with partner AN complete and resolved 1000 full (#227). Far-end silence or host RX; the partner word does not distinguish.
+- lan2: no module PHY readable (regs `0xffff`, PHY detached while link down); not read.
