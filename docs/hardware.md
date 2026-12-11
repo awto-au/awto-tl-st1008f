@@ -486,3 +486,18 @@ rtk i2c read 8 1               # readback
 
 ## Cabling 2026-12-11 (sw2 lan2/lan4 assemblies swapped)
 - Map and fault: awto-terminal `network/st1008f-cabling.md` (live map 2026-12-11). Island (sw1, sw2, woomera, US-48) has no house path: GLC-T in sw2-lan4 gets no RX (#73).
+
+## Jumbo frames (#229)
+- Measured 2026-12-11, sw2 (7.4-rc6 image, bridge `switch`, runtime `ip link set` only, restored after), peer selwyn enp7s0 (10G, max MTU 9600) on sw2 lan8. Only one peer host: L2-forward, ASIC L3 and NAT paths untested.
+- Linux limits: `ip -d link` maxmtu lan1..lan8 12258, eth0 12262 (CPU port, MTU+4 DSA tag), minmtu 68. Default 1500 (lanes), eth0 1504.
+- ASIC registers (`devmem`, phys `0x1b000000` + offset):
+  - Front port `MAC_L2_PORT_MAX_LEN_CTRL` = `0x326c + port*0x40`, fields 27:14 (10/100M) and 13:0 (1G+), both set to MTU+26 (1526 at default). Port 27 = lan8; ports 0/8/16/20/24-26 front, 1-7 etc. read 0 (unused).
+  - CPU port 28 same register, MTU+30 (set from eth0 MTU+4).
+  - `MAC_L2_CPU_MAX_LEN_CTRL` `0xa3a0` 13:0: 1530 at default, tracks the largest MTU + 30 (0x3000 = 12288 at lan8 12258).
+- `ip link set lanN mtu M` rewrites that port's max length, raises eth0 MTU and CPU max length together (DSA path, no new patch needed). Log line: "changing the MTU may have unexpected effects under high receive load".
+- Results (CPU path, ICMP DF to the `switch` SVI, SVI MTU raised to match):
+  - lan8 9000, host 9000: `ping -M do -s 8972` 3/3 ok; lan8 12258, host 9600: `-s 9572` 3/3 ok; `-s 9573` refused locally by host.
+  - Control, lan8 left 1500, host 9000: 1472-byte ok, 4000-byte 0/3, `ParserErrors` and `rx_MacDiscards` rise 1:1 per dropped frame (cause of the #229 symptom: oversize frames die at the ingress port parser, no ICMP, no PMTUD).
+  - Host MTU change on enp7s0 flaps the 10G link for ~1-2 s each time (selwyn side).
+- U-Boot: `rtl930x_eth.c` sets CPU max length 1600 (BUF_SIZE 1664, one frame per descriptor) on purpose; no jumbo in U-Boot, no twin needed.
+- Not covered: bridge/L2 forward between two jumbo ports, ASIC L3 routed MTU profiles (upstream L3 MTU profiles, OPENWRT-BUMP.md), nftables flowtable/NAT, flow-control thresholds (#82), uci `option mtu` persistence.
