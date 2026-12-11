@@ -1,0 +1,220 @@
+From: awto-tl-st1008f
+Subject: [PATCH] net: dsa: rtl_otto: standard stats fields from the MIB the driver already reads (#235)
+
+- stats64 (`ip -s link`): rx_length_errors = undersize + oversize + fragments + jabbers + LengthFieldError (RFC 2819 length classes; fragments/jabbers are outside CRCAlignErrors); rx_frame_errors = FramingErrors + symbol errors; rx_errors = crc + length + frame (was crc only).
+- rx_dropped stays DropEvents only (#235 decision 1: rx_MacDiscards includes received PAUSE, #224).
+- FalseCarrierTimes not mapped: an RX PHY event, not IEEE aCarrierSenseErrors (TX) nor tx_carrier_errors; stays in `ethtool -S`.
+- eth-mac: FrameTooLongErrors = rx oversize, InRangeLengthErrors = LengthFieldError, FramesLostDueToIntMACRcvError = rx_MacDiscards; left unset where a family has no counter.
+- eth-ctrl: MACControlFramesTransmitted = tx PAUSE, MACControlFramesReceived = rx PAUSE + unsupported opcodes.
+- `ethtool -S` vendor list: accumulated u64 like the standard counters (was raw 32-bit register reads that wrap); names unchanged (#235 decision 3).
+- U-Boot twin: none (counters only).
+---
+--- a/drivers/net/dsa/rtl_otto/otto_stats.h
++++ b/drivers/net/dsa/rtl_otto/otto_stats.h
+@@ -44,6 +44,9 @@
+  */
+ #define OTTO_STATS_COUNTERS_FAST_POLL_INTERVAL	(3 * HZ)
+ 
++/* Vendor-named ethtool -S list entries, accumulated like the standard counters */
++#define OTTO_STATS_LIST_MAX			32
++
+ struct otto_stats_counter {
+ 	u64 val;
+ 	u32 last;
+@@ -92,6 +95,12 @@
+ 	struct otto_stats_counter rx_pause_frames;
+ 	struct otto_stats_counter tx_pause_frames;
+ 
++	struct otto_stats_counter length_field_errors;
++	struct otto_stats_counter framing_errors;
++	struct otto_stats_counter mac_discards;
++
++	struct otto_stats_counter list[OTTO_STATS_LIST_MAX];
++
+ 	/** @link_stat_lock: Protect link_stat */
+ 	spinlock_t link_stat_lock;
+ 
+@@ -155,6 +164,11 @@
+ 	struct otto_stats_mib_item rx_pause_frames;
+ 	struct otto_stats_mib_item tx_pause_frames;
+ 
++	/* MIB_REG_INVALID where the family has no such counter */
++	struct otto_stats_mib_item length_field_errors;
++	struct otto_stats_mib_item framing_errors;
++	struct otto_stats_mib_item mac_discards;
++
+ 	size_t list_count;
+ 	const struct otto_stats_mib_list_item *list;
+ };
+--- a/drivers/net/dsa/rtl_otto/otto_stats.c
++++ b/drivers/net/dsa/rtl_otto/otto_stats.c
+@@ -35,6 +35,7 @@
+ 	MIB_LIST_ITEM("Collisions", MIB_ITEM(MIB_REG_STD, 0x7c, 1)),
+ 	MIB_LIST_ITEM("rx_MacDiscards", MIB_ITEM(MIB_REG_STD, 0x40, 1))
+ };
++static_assert(ARRAY_SIZE(otto_stats_838x_mib_list) <= OTTO_STATS_LIST_MAX);
+ 
+ const struct otto_stats_mib_desc otto_stats_838x_mib_desc = {
+ 	.symbol_errors = MIB_ITEM(MIB_REG_STD, 0xb8, 1),
+@@ -96,6 +97,8 @@
+ 	.rx_pause_frames = MIB_ITEM(MIB_REG_STD, 0xb0, 1),
+ 	.tx_pause_frames = MIB_ITEM(MIB_REG_STD, 0xac, 1),
+ 
++	.mac_discards = MIB_ITEM(MIB_REG_STD, 0x40, 1),
++
+ 	.list_count = ARRAY_SIZE(otto_stats_838x_mib_list),
+ 	.list = otto_stats_838x_mib_list
+ };
+@@ -119,6 +122,7 @@
+ 	MIB_LIST_ITEM("rx_FramingErrors", MIB_ITEM(MIB_REG_STD, 0x28, 1)),
+ 	MIB_LIST_ITEM("rx_MacDiscards", MIB_ITEM(MIB_REG_STD, 0x24, 1))
+ };
++static_assert(ARRAY_SIZE(otto_stats_839x_mib_list) <= OTTO_STATS_LIST_MAX);
+ 
+ const struct otto_stats_mib_desc otto_stats_839x_mib_desc = {
+ 	.symbol_errors = MIB_ITEM(MIB_REG_STD, 0xb8, 1),
+@@ -180,6 +184,10 @@
+ 	.rx_pause_frames = MIB_ITEM(MIB_REG_STD, 0xb0, 1),
+ 	.tx_pause_frames = MIB_ITEM(MIB_REG_STD, 0xac, 1),
+ 
++	.length_field_errors = MIB_ITEM(MIB_REG_STD, 0x40, 1),
++	.framing_errors = MIB_ITEM(MIB_REG_STD, 0x28, 1),
++	.mac_discards = MIB_ITEM(MIB_REG_STD, 0x24, 1),
++
+ 	.list_count = ARRAY_SIZE(otto_stats_839x_mib_list),
+ 	.list = otto_stats_839x_mib_list
+ };
+@@ -213,6 +221,7 @@
+ 	MIB_LIST_ITEM("rx_MacDiscards", MIB_ITEM(MIB_REG_PRV, 0x34, 1)),
+ 	MIB_LIST_ITEM("rx_MacIPGShortDrop", MIB_ITEM(MIB_REG_PRV, 0x30, 1))
+ };
++static_assert(ARRAY_SIZE(otto_stats_930x_mib_list) <= OTTO_STATS_LIST_MAX);
+ 
+ const struct otto_stats_mib_desc otto_stats_930x_mib_desc = {
+ 	.symbol_errors = MIB_ITEM(MIB_REG_STD, 0xa0, 1),
+@@ -278,6 +287,10 @@
+ 	.rx_pause_frames = MIB_ITEM(MIB_REG_STD, 0x98, 1),
+ 	.tx_pause_frames = MIB_ITEM(MIB_REG_STD, 0x94, 1),
+ 
++	.length_field_errors = MIB_ITEM(MIB_REG_PRV, 0x48, 1),
++	.framing_errors = MIB_ITEM(MIB_REG_PRV, 0x3c, 1),
++	.mac_discards = MIB_ITEM(MIB_REG_PRV, 0x34, 1),
++
+ 	.list_count = ARRAY_SIZE(otto_stats_930x_mib_list),
+ 	.list = otto_stats_930x_mib_list
+ };
+@@ -311,6 +324,7 @@
+ 	MIB_LIST_ITEM("rx_MacDiscards", MIB_ITEM(MIB_TBL_PRV, 9, 1)),
+ 	MIB_LIST_ITEM("rx_MacIPGShortDrop", MIB_ITEM(MIB_TBL_PRV, 8, 1))
+ };
++static_assert(ARRAY_SIZE(otto_stats_931x_mib_list) <= OTTO_STATS_LIST_MAX);
+ 
+ const struct otto_stats_mib_desc otto_stats_931x_mib_desc = {
+ 	.symbol_errors = MIB_ITEM(MIB_TBL_STD, 29, 1),
+@@ -376,6 +390,10 @@
+ 	.rx_pause_frames = MIB_ITEM(MIB_TBL_STD, 27, 1),
+ 	.tx_pause_frames = MIB_ITEM(MIB_TBL_STD, 26, 1),
+ 
++	.length_field_errors = MIB_ITEM(MIB_TBL_PRV, 14, 1),
++	.framing_errors = MIB_ITEM(MIB_TBL_PRV, 11, 1),
++	.mac_discards = MIB_ITEM(MIB_TBL_PRV, 9, 1),
++
+ 	.list_count = ARRAY_SIZE(otto_stats_931x_mib_list),
+ 	.list = otto_stats_931x_mib_list
+ };
+@@ -529,8 +547,16 @@
+ 	s->rx_dropped = counters->drop_events.val;
+ 	s->tx_dropped = counters->if_out_discards.val;
+ 
++	/* RFC 2819 length classes; fragments/jabbers are not in CRCAlignErrors */
++	s->rx_length_errors = counters->rx_undersize_pkts.val +
++			      counters->rx_oversize_pkts.val +
++			      counters->rx_fragments.val +
++			      counters->rx_jabbers.val +
++			      counters->length_field_errors.val;
++	s->rx_frame_errors = counters->framing_errors.val +
++			     counters->symbol_errors.val;
+ 	s->rx_crc_errors = counters->crc_align_errors.val;
+-	s->rx_errors = s->rx_crc_errors;
++	s->rx_errors = s->rx_crc_errors + s->rx_length_errors + s->rx_frame_errors;
+ 
+ 	s->tx_aborted_errors = counters->excessive_collisions.val;
+ 	s->tx_window_errors = counters->late_collisions.val;
+@@ -627,6 +653,17 @@
+ 	otto_stats_update_counter(priv, port, &counters->tx_pause_frames,
+ 				  &mib_desc->tx_pause_frames);
+ 
++	otto_stats_update_counter(priv, port, &counters->length_field_errors,
++				  &mib_desc->length_field_errors);
++	otto_stats_update_counter(priv, port, &counters->framing_errors,
++				  &mib_desc->framing_errors);
++	otto_stats_update_counter(priv, port, &counters->mac_discards,
++				  &mib_desc->mac_discards);
++
++	for (int i = 0; i < mib_desc->list_count; i++)
++		otto_stats_update_counter(priv, port, &counters->list[i],
++					  &mib_desc->list[i].item);
++
+ 	/* prepare get_stats64 reply without requiring caller waiting for mutex */
+ 	spin_lock(&counters->link_stat_lock);
+ 	otto_stats_update_link(&counters->link_stat, counters);
+@@ -727,17 +764,21 @@
+ 			    u64 *data)
+ {
+ 	struct otto_dsa_priv *priv = ds->priv;
++	struct otto_stats_counter_state *counters;
+ 	const struct otto_stats_mib_desc *mib_desc;
+-	const struct otto_stats_mib_item *mib_item;
+ 
+ 	if (port < 0 || port >= priv->r->cpu_port)
+ 		return;
+ 
++	counters = &priv->ports[port].counters;
+ 	mib_desc = priv->r->mib_desc;
+-	for (int i = 0; i < mib_desc->list_count; i++) {
+-		mib_item = &mib_desc->list[i].item;
+-		otto_stats_read_mib_item(priv, port, mib_item, &data[i]);
+-	}
++
++	/* accumulated u64, not the raw 32-bit registers that wrap */
++	otto_stats_counters_lock(priv, port);
++	otto_stats_update_port_counters(priv, port);
++	for (int i = 0; i < mib_desc->list_count; i++)
++		data[i] = counters->list[i].val;
++	otto_stats_counters_unlock(priv, port);
+ }
+ 
+ int otto_stats_get_sset_count(struct dsa_switch *ds, int port, int sset)
+@@ -776,6 +817,7 @@
+ {
+ 	struct otto_dsa_priv *priv = ds->priv;
+ 	struct otto_stats_counter_state *counters = &priv->ports[port].counters;
++	const struct otto_stats_mib_desc *mib_desc = priv->r->mib_desc;
+ 
+ 	if (port < 0 || port >= priv->r->cpu_port)
+ 		return;
+@@ -818,6 +860,13 @@
+ 	mac_stats->FramesAbortedDueToXSColls = counters->excessive_collisions.val;
+ 
+ 	mac_stats->FrameCheckSequenceErrors = counters->crc_align_errors.val;
++	mac_stats->FrameTooLongErrors = counters->rx_oversize_pkts.val;
++
++	/* left at ETHTOOL_STAT_NOT_SET where the family has no counter */
++	if (mib_desc->length_field_errors.reg != MIB_REG_INVALID)
++		mac_stats->InRangeLengthErrors = counters->length_field_errors.val;
++	if (mib_desc->mac_discards.reg != MIB_REG_INVALID)
++		mac_stats->FramesLostDueToIntMACRcvError = counters->mac_discards.val;
+ 
+ 	otto_stats_counters_unlock(priv, port);
+ }
+@@ -836,6 +885,10 @@
+ 	otto_stats_update_port_counters(priv, port);
+ 
+ 	ctrl_stats->UnsupportedOpcodesReceived = counters->unsupported_opcodes.val;
++	/* MAC control frames counted by the MIB: PAUSE plus unsupported opcodes */
++	ctrl_stats->MACControlFramesTransmitted = counters->tx_pause_frames.val;
++	ctrl_stats->MACControlFramesReceived = counters->rx_pause_frames.val +
++					       counters->unsupported_opcodes.val;
+ 
+ 	otto_stats_counters_unlock(priv, port);
+ }

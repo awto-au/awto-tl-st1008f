@@ -1,0 +1,322 @@
+From: awto-tl-st1008f
+Subject: [PATCH] net: rteth: ethtool -S counters for the CPU-port NIC (#235)
+
+- `ethtool -S eth0` (was "no stats available") and debugfs `rteth/stats` from one list.
+- NIC IRQ: runs, runs with no RX ring bit; per ring rx-done and rx-runout split (`confirm_disable_irqs` now returns both masks; the ring mask and IRQ behaviour are unchanged).
+- Per RX ring: frames, page-pool allocation failures, dropped, errors, NAPI polls that used the whole budget; the `rxq` zero-copy and foreign-reclaim counters mirrored.
+- Per TX ring: packets, bytes, ring-busy returns, pad failures, DMA map failures, pending.
+- TX watchdog: count plus one warning line per timeout; reset-work runs and failures counted.
+- RTL838x/839x runout = status bits 7:0, done = 15:8 (as the pre-refactor driver).
+- U-Boot twin: none (counters only).
+---
+--- a/drivers/net/ethernet/realtek/rtl838x_eth.h
++++ b/drivers/net/ethernet/realtek/rtl838x_eth.h
+@@ -273,6 +273,9 @@
+ 	unsigned long		tx_foreign; /* reclaims of the other CPU's TX ring (tx_by_cpu) */
+ 	unsigned long		zc_fwd, zc_miss, zc_busy, zc_hw; /* in-place forward, written by this ring's NAPI only (#146) */
+ 	unsigned long		qid[32]; /* frames per CPU tag queue id, rx_qid_stats=1 (#146) */
++	/* ethtool -S / debugfs rteth/stats (#235): IRQ status bits seen, then this ring's NAPI */
++	unsigned long		irq_done, irq_runout;
++	unsigned long		alloc_fail, dropped, errors, budget_full;
+ 	struct page_pool	*pool;
+ 	struct sk_buff		*skb; /* unprocessed SKB from last receive loop */
+ 	bool			more; /* last RX descriptor indicated a continuation */
+@@ -286,6 +289,7 @@
+ 	unsigned int		kick_count;  /* send_count at the last doorbell */
+ 	unsigned long		packets;     /* under the txq lock (xmit) */
+ 	unsigned long		bytes;
++	unsigned long		busy, pad_fail, map_fail; /* under the txq lock (xmit) */
+ 	struct sk_buff		*skb[RTETH_TX_RING_SIZE];
+ 	struct page		*zc_page[RTETH_TX_RING_SIZE];     /* in-place forward (#148): RX page held until TX done */
+ 	struct page_pool	*zc_pool[RTETH_TX_RING_SIZE];
+@@ -317,6 +321,9 @@
+ 	struct rteth_tx_info	tx_info[RTETH_TX_RINGS];
+ 	struct rteth_tx_data	*tx_data;
+ 	struct work_struct	reset_work;
++	/* NIC IRQ runs, runs with no RX ring bit; tx watchdog fires, reset work runs/failures */
++	unsigned long		irq_count, irq_no_ring;
++	unsigned long		tx_timeouts, resets, reset_fail;
+ 	/* switch block, for the lockless RTL930x doorbell */
+ 	void __iomem		*base;
+ 	/* DMA_IF_CTRL with the fetch and busy bits clear (RTL930x) */
+@@ -347,7 +354,8 @@
+ 	bool align_jumbo_frags;	/* split frames need aligned RX buffers */
+ 	bool tx_queue_from_priority;
+ 	u32 mac_reg[RTETH_MAX_MAC_REGS];
+-	void (*confirm_disable_irqs)(struct rteth_ctrl *ctrl, unsigned long *rings);
++	void (*confirm_disable_irqs)(struct rteth_ctrl *ctrl, unsigned long *done,
++				     unsigned long *runout);
+ 	void (*enable_rx_irq)(struct rteth_ctrl *ctrl, int ring);
+ 	void (*create_tx_header)(struct rteth_frag *frag, unsigned int dest_port, int prio);
+ 	bool (*decode_tag)(struct rteth_frag *frag, struct rteth_dsa_tag *tag);
+--- a/drivers/net/ethernet/realtek/rtl838x_eth.c
++++ b/drivers/net/ethernet/realtek/rtl838x_eth.c
+@@ -352,16 +352,19 @@
+ }
+ 
+ static void rteth_83xx_confirm_disable_irqs(struct rteth_ctrl *ctrl,
+-					    unsigned long *rings)
++					    unsigned long *done, unsigned long *runout)
+ {
+-	unsigned long flags;
++	unsigned long flags, rings;
+ 	u32 disable, state;
+ 
+ 	spin_lock_irqsave(&ctrl->lock, flags);
+ 
+ 	regmap_read(ctrl->map, ctrl->cfg->dma_if_intr_sts, &state);
+-	*rings = FIELD_GET(GENMASK(7, 0), state) | FIELD_GET(GENMASK(15, 8), state);
+-	disable = FIELD_PREP(GENMASK(7, 0), *rings) | FIELD_PREP(GENMASK(15, 8), *rings);
++	/* bits 7:0 rx runout, 15:8 rx done per ring */
++	*runout = FIELD_GET(GENMASK(7, 0), state);
++	*done = FIELD_GET(GENMASK(15, 8), state);
++	rings = *runout | *done;
++	disable = FIELD_PREP(GENMASK(7, 0), rings) | FIELD_PREP(GENMASK(15, 8), rings);
+ 
+ 	regmap_clear_bits(ctrl->map, ctrl->cfg->dma_if_intr_msk, disable);
+ 	regmap_write(ctrl->map, ctrl->cfg->dma_if_intr_sts, state);
+@@ -370,19 +373,21 @@
+ }
+ 
+ static void rteth_93xx_confirm_disable_irqs(struct rteth_ctrl *ctrl,
+-					    unsigned long *rings)
++					    unsigned long *done, unsigned long *runout)
+ {
+ 	u32 state_done, state_runout;
+-	unsigned long flags;
++	unsigned long flags, rings;
+ 
+ 	spin_lock_irqsave(&ctrl->lock, flags);
+ 
+ 	regmap_read(ctrl->map, ctrl->cfg->dma_if_intr_sts, &state_runout);
+ 	regmap_read(ctrl->map, ctrl->cfg->dma_if_intr_sts + 4, &state_done);
+-	*rings = state_runout | state_done;
++	*runout = state_runout;
++	*done = state_done;
++	rings = state_runout | state_done;
+ 
+-	regmap_clear_bits(ctrl->map, ctrl->cfg->dma_if_intr_msk, *rings);
+-	regmap_clear_bits(ctrl->map, ctrl->cfg->dma_if_intr_msk + 4, *rings);
++	regmap_clear_bits(ctrl->map, ctrl->cfg->dma_if_intr_msk, rings);
++	regmap_clear_bits(ctrl->map, ctrl->cfg->dma_if_intr_msk + 4, rings);
+ 	regmap_write(ctrl->map, ctrl->cfg->dma_if_intr_sts, state_runout);
+ 	regmap_write(ctrl->map, ctrl->cfg->dma_if_intr_sts + 4, state_done);
+ 
+@@ -511,11 +516,17 @@
+ {
+ 	struct net_device *dev = dev_id;
+ 	struct rteth_ctrl *ctrl = netdev_priv(dev);
+-	unsigned long ring, rings;
++	unsigned long ring, rings, done, runout;
+ 
+-	ctrl->cfg->confirm_disable_irqs(ctrl, &rings);
++	ctrl->cfg->confirm_disable_irqs(ctrl, &done, &runout);
++	rings = done | runout;
++	ctrl->irq_count++;
++	if (!(rings & GENMASK(RTETH_RX_RINGS - 1, 0)))
++		ctrl->irq_no_ring++;
+ 	for_each_set_bit(ring, &rings, RTETH_RX_RINGS) {
+ 		netdev_dbg(dev, "schedule rx ring %lu\n", ring);
++		ctrl->rx_info[ring].irq_done += !!(done & BIT(ring));
++		ctrl->rx_info[ring].irq_runout += !!(runout & BIT(ring));
+ 		napi_schedule(&ctrl->rx_info[ring].napi);
+ 	}
+ 
+@@ -1421,9 +1432,11 @@
+ 	if (!netif_running(dev))
+ 		goto out;
+ 
++	ctrl->resets++;
+ 	rteth_stop(dev);
+ 	ret = rteth_open(dev);
+ 	if (ret) {
++		ctrl->reset_fail++;
+ 		netdev_err(dev, "tx timeout recovery failed: %d\n", ret);
+ 		netif_device_detach(dev);
+ 		goto out;
+@@ -1439,6 +1452,8 @@
+ {
+ 	struct rteth_ctrl *ctrl = netdev_priv(dev);
+ 
++	ctrl->tx_timeouts++;
++	netdev_warn(dev, "tx timeout on queue %u, resetting the NIC\n", txqueue);
+ 	netif_tx_stop_all_queues(dev);
+ 	schedule_work(&ctrl->reset_work);
+ }
+@@ -1510,6 +1525,7 @@
+ 	if (unlikely(packet_dma & RTETH_RING_OWN_HW)) {
+ 		netif_stop_subqueue(dev, ring);
+ 		napi_schedule(&ctrl->rx_info[ring % RTETH_RX_RINGS].napi);
++		tx_info->busy++;
+ 		if (net_ratelimit())
+ 			netdev_warn(dev, "tx ring %d busy, waiting for slot %d\n", ring, slot);
+ 
+@@ -1523,6 +1539,7 @@
+ 	len = max(ETH_ZLEN + ETH_FCS_LEN, len);
+ 	if (unlikely(skb_put_padto(skb, len))) {
+ 		dev->stats.tx_errors++;
++		tx_info->pad_fail++;
+ 		netdev_warn(dev, "skb pad failed\n");
+ 
+ 		return NETDEV_TX_OK;
+@@ -1535,6 +1552,7 @@
+ 	frag->len = len;
+ 	frag->dma = dma_map_single(&ctrl->pdev->dev, skb->data, len, DMA_TO_DEVICE);
+ 	if (unlikely(dma_mapping_error(&ctrl->pdev->dev, frag->dma))) {
++		tx_info->map_fail++;
+ 		dev->stats.tx_errors += rteth_free_skb(packet_skb);
+ 		return NETDEV_TX_OK;
+ 	}
+@@ -2239,6 +2257,7 @@
+ 		 */
+ 		new_page = page_pool_dev_alloc_frag(pool, &new_offset, RTETH_PPOOL_FRAG_SIZE);
+ 		if (unlikely(!new_page)) {
++			rx_info->alloc_fail++;
+ 			netdev_err(dev, "fragment allocation failed\n");
+ 			rx_dropped += rteth_free_skb(&skb);
+ 			goto recycle;
+@@ -2296,6 +2315,8 @@
+ 	dev->stats.rx_bytes += rx_bytes;
+ 	spin_unlock(&ctrl->rx_lock);
+ 
++	rx_info->dropped += rx_dropped;
++	rx_info->errors += rx_errors;
+ 	rx_info->skb = skb;
+ 	rx_info->more = more;
+ 
+@@ -2452,6 +2473,108 @@
+ 	.llseek = seq_lseek, .release = single_release,
+ };
+ 
++/* NIC counters (#235): one list for `ethtool -S eth0` and debugfs rteth/stats */
++static const char * const rteth_stats_global[] = {
++	"irq", "irq_no_ring", "tx_timeout", "reset", "reset_fail",
++};
++
++static const char * const rteth_stats_rx[] = {
++	"irq_done", "irq_runout", "rx_frames", "rx_alloc_fail", "rx_dropped", "rx_errors",
++	"napi_budget_full", "zc_fwd", "zc_miss", "zc_busy", "zc_flowtable_fwd", "tx_foreign_reclaims",
++};
++
++static const char * const rteth_stats_tx[] = {
++	"packets", "bytes", "busy", "pad_fail", "map_fail", "pending",
++};
++
++#define RTETH_STATS_COUNT	(ARRAY_SIZE(rteth_stats_global) + \
++				 RTETH_RX_RINGS * ARRAY_SIZE(rteth_stats_rx) + \
++				 RTETH_TX_RINGS * ARRAY_SIZE(rteth_stats_tx))
++
++static void rteth_stats_strings(u8 *data)
++{
++	for (int i = 0; i < ARRAY_SIZE(rteth_stats_global); i++)
++		ethtool_puts(&data, rteth_stats_global[i]);
++	for (int r = 0; r < RTETH_RX_RINGS; r++)
++		for (int i = 0; i < ARRAY_SIZE(rteth_stats_rx); i++)
++			ethtool_sprintf(&data, "ring%d_%s", r, rteth_stats_rx[i]);
++	for (int r = 0; r < RTETH_TX_RINGS; r++)
++		for (int i = 0; i < ARRAY_SIZE(rteth_stats_tx); i++)
++			ethtool_sprintf(&data, "tx%d_%s", r, rteth_stats_tx[i]);
++}
++
++/* same order as rteth_stats_strings() */
++static void rteth_stats_values(struct rteth_ctrl *ctrl, u64 *d)
++{
++	*d++ = READ_ONCE(ctrl->irq_count);
++	*d++ = READ_ONCE(ctrl->irq_no_ring);
++	*d++ = READ_ONCE(ctrl->tx_timeouts);
++	*d++ = READ_ONCE(ctrl->resets);
++	*d++ = READ_ONCE(ctrl->reset_fail);
++
++	for (int r = 0; r < RTETH_RX_RINGS; r++) {
++		struct rteth_rx_info *ri = &ctrl->rx_info[r];
++
++		*d++ = READ_ONCE(ri->irq_done);
++		*d++ = READ_ONCE(ri->irq_runout);
++		*d++ = READ_ONCE(ri->pkts);
++		*d++ = READ_ONCE(ri->alloc_fail);
++		*d++ = READ_ONCE(ri->dropped);
++		*d++ = READ_ONCE(ri->errors);
++		*d++ = READ_ONCE(ri->budget_full);
++		*d++ = READ_ONCE(ri->zc_fwd);
++		*d++ = READ_ONCE(ri->zc_miss);
++		*d++ = READ_ONCE(ri->zc_busy);
++		*d++ = READ_ONCE(ri->zc_hw);
++		*d++ = READ_ONCE(ri->tx_foreign);
++	}
++
++	for (int r = 0; r < RTETH_TX_RINGS; r++) {
++		struct rteth_tx_info *ti = &ctrl->tx_info[r];
++
++		*d++ = READ_ONCE(ti->packets);
++		*d++ = READ_ONCE(ti->bytes);
++		*d++ = READ_ONCE(ti->busy);
++		*d++ = READ_ONCE(ti->pad_fail);
++		*d++ = READ_ONCE(ti->map_fail);
++		*d++ = READ_ONCE(ti->send_count) - READ_ONCE(ti->clean_count);
++	}
++}
++
++static int rteth_get_sset_count(struct net_device *dev, int sset)
++{
++	return sset == ETH_SS_STATS ? RTETH_STATS_COUNT : -EOPNOTSUPP;
++}
++
++static void rteth_get_strings(struct net_device *dev, u32 sset, u8 *data)
++{
++	if (sset == ETH_SS_STATS)
++		rteth_stats_strings(data);
++}
++
++static void rteth_get_ethtool_stats(struct net_device *dev, struct ethtool_stats *stats, u64 *data)
++{
++	rteth_stats_values(netdev_priv(dev), data);
++}
++
++static int rteth_stats_show(struct seq_file *m, void *unused)
++{
++	u8 *names = kcalloc(RTETH_STATS_COUNT, ETH_GSTRING_LEN, GFP_KERNEL);
++	u64 *vals = kcalloc(RTETH_STATS_COUNT, sizeof(*vals), GFP_KERNEL);
++
++	if (names && vals) {
++		rteth_stats_strings(names);
++		rteth_stats_values(m->private, vals);
++		for (int i = 0; i < RTETH_STATS_COUNT; i++)
++			seq_printf(m, "%.*s %llu\n", ETH_GSTRING_LEN, names + i * ETH_GSTRING_LEN, vals[i]);
++	}
++	kfree(names);
++	kfree(vals);
++
++	return names && vals ? 0 : -ENOMEM;
++}
++DEFINE_SHOW_ATTRIBUTE(rteth_stats);
++
+ static void rteth_debugfs_remove(void *dir)
+ {
+ 	debugfs_remove_recursive(dir);
+@@ -2462,6 +2585,7 @@
+ 	struct dentry *dir = debugfs_create_dir("rteth", NULL);
+ 
+ 	debugfs_create_file("rxq", 0600, dir, ctrl, &rteth_rxq_fops);
++	debugfs_create_file("stats", 0400, dir, ctrl, &rteth_stats_fops);
+ 	debugfs_create_file("rxq_pie", 0600, dir, ctrl, &rteth_rxq_pie_fops);
+ 	devm_add_action_or_reset(ctrl->dev->dev.parent, rteth_debugfs_remove, dir);
+ }
+@@ -2480,6 +2604,8 @@
+ 
+ 	work_done = rteth_hw_receive(rx_q, budget);
+ 	rx_q->pkts += work_done;
++	if (budget && work_done == budget)
++		rx_q->budget_full++;
+ 	rteth_gro_diag_exit(rx_q, budget);
+ 	if (tx_pending)
+ 		return budget;
+@@ -2872,6 +2998,9 @@
+ static const struct ethtool_ops rteth_ethtool_ops = {
+ 	.get_link_ksettings	= rteth_get_link_ksettings,
+ 	.set_link_ksettings	= rteth_set_link_ksettings,
++	.get_sset_count		= rteth_get_sset_count,
++	.get_strings		= rteth_get_strings,
++	.get_ethtool_stats	= rteth_get_ethtool_stats,
+ };
+ 
+ static struct metadata_dst *rteth_metadata_dst(unsigned int port, bool trapped)
