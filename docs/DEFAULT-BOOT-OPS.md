@@ -91,3 +91,39 @@ Preconditions: DHCP reservation `.48` for the `switch.1` MAC (owner, house DHCP 
 - `./dev.py ramload openwrt` (upstream initramfs, stock 29 MiB layout), then `./dev.py default-boot revert --backup private/mtd-backup-<ts> --i-have-owner-approval`: writes the backed-up `firmware` (OpenWrt 25.12.4 + its overlay) back.
 - Our U-Boot can stay: no image in `recovery` → legacy boot. Old U-Boot: `uboot-chain-install --overwrite` with the previous build.
 - Chain off entirely: `./dev.py uboot-chain-env revert`.
+
+## Recovery runbook (#228)
+
+Sources: [DEFAULT-BOOT.md](DEFAULT-BOOT.md) (power-up chain, A/B slots, config slots), CLAUDE.md (console, hazards). Bench unit has relay + serial; the lab unit is SSH only.
+
+### Console access
+- Only `scripts/switch_console_daemon.py` owns the UART; never `tio`/`minicom` while it runs. Drive via `scripts/switch_console.py`.
+- Log `logs/serial/st1008-console.log`; `st1008-console.ts.log` = same with `[ ms]` since boot.
+- Power cut stalls the PL2303 RX (`urb stopped: -32`): restart the daemon before power-on (`restart_board` does).
+- Typing: never during `rtk network on` (~8 s); lines > 256 chars rejected.
+- Our U-Boot stops at its prompt on ESC (0x1b) only, in the 2 s window; `bootretry` resets an idle prompt after 300 s.
+
+### Boot failure to the stock prompt
+- Chain: stock U-Boot -> `bootcmd` CRC-checks the 960 KiB slot in `jffs2-log` -> our U-Boot -> `bootm` slot.
+- Slot CRC mismatch = stock `boota` (flash OpenWrt at stock clocks), not a hang.
+- Stock prompt: `./dev.py stock` (restarts the daemon with `hold`, stops stock's countdown).
+- Chain off: ESC in stock's 1 s countdown, `./dev.py uboot-chain-env revert` (`bootcmd=boota`).
+- Hung board, no prompt: relay `./dev.py power off|on` (fallback only; reboot normally = `reboot` in Linux / `reset` in U-Boot).
+- Never at the stock prompt: `saveenv` outside `uboot-chain-env`, `savesys`, `setsys`, `upgrade*`, `*force`, `flerase`. Stock U-Boot area 0x0-0xDFFFF is never written.
+- Full flash backup of a RAM-booted OpenWrt: `./dev.py backup` -> `private/mtd-backup-<ts>/`.
+
+### A/B slot fallback
+- Layout: `bootstate` 0x2f0000 (record `S1AB g=<good> t=<trial|->`), `firmware_a` 0x300000, `firmware_b` 0x1180000, 14.5 MiB each.
+- Automatic: trial slot gets 2 unconfirmed boots, then the good slot; bad header on trial slot = good slot; no valid record = slot a. Table: [DEFAULT-BOOT.md](DEFAULT-BOOT.md) (boot decision rows 3-8).
+- Unconfirmed = panic, watchdog reset, hang, no bridge, STP off. A power cycle loses the attempt record (trial slot gets 2 fresh attempts).
+- Status: on the box `st1008f-slot`; at our prompt `bootsel`.
+- Manual: `st1008f-slot boot a|b` (trial next boot); `bootsel clear`.
+- sysupgrade writes the idle slot; a 1.0 (single `firmware`) image must never be flashed (compat 2.0 required).
+
+### Config restore
+- Overlay is per slot: sysupgrade keep-config writes the config into the new slot; rollback boots the old slot with its own config.
+- Second copy: `jffs2-cfg` holds two 512 KiB slots (`st1008f-cfgslot save|restore|status|erase`). Boot restore runs only when the marker `/etc/.st1008f-cfgslot` is absent and a valid slot exists; the marker is in `keep.d/st1008f` so a kept config wins.
+- `firstboot` alone is undone by the next boot's restore: run `st1008f-cfgslot erase` first.
+- Host backup before any flash: `python3 scripts/config_backup_ssh.py --ip <IP>` -> `private/sysupgrade-backup/<ip>-<ts>.tar.gz` (`openwrt_sysupgrade_ssh.py` does the same itself).
+- Restore a host backup: not scripted; stock OpenWrt `sysupgrade -r` / `/sysupgrade.tgz` applies (a restored tarball on first boot logs `config restore -`, benign #204).
+- Both A/B slots use the same approach (per-slot overlay + shared `jffs2-cfg` copy); checked on sw2 2026-12-11 on slot b: `cfgslot status` valid seq 309/310, marker in the backup tarball.
