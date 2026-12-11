@@ -482,3 +482,6 @@ rtk i2c read 8 1               # readback
 - OpenWrt's TL-ST1008F v2 install note ("serial transfer only") is wrong: [FIRMWARE-ANALYSIS.md § Official sources](FIRMWARE-ANALYSIS.md#official-sources).
 - NicGiga S100-0800S-M (same `RTL9303_8XGE`, DTS derived from the ST1008F v2): OpenWrt install RAM-boots via plain `tftpboot`/`bootm` from vendor U-Boot. This unit needs `rtk network on` first (bare `tftpboot` resets the board: `No ethernet found`) and the laser enable.
 - olliver's `realtek_sdk` (GitLab) builds this U-Boot family in Docker and has a `tplink_maple` branch (TP-Link ST-series).
+
+## Cabling 2026-12-11 (sw2 lan2/lan4 assemblies swapped)
+- Map and fault: awto-terminal `network/st1008f-cabling.md` (live map 2026-12-11). Island (sw1, sw2, woomera, US-48) has no house path: GLC-T in sw2-lan4 gets no RX (#73).
