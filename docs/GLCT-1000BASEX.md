@@ -87,3 +87,16 @@ Conditions: one module, one boot per stack, PHY state EMULATED (not a true power
 - `ethtool`: advertised 1000baseT/Full + 1000baseX/Full only; no 10/100 advertised. Partner advertises 10/100/1000.
 - 5 x `ip link set lan2 down/up` (`scripts/copper_flap_check.py`): 1000Mb/s Full every time, link back in 3.5-6.8 s.
 - Scope: sw2-lan2 only; the #180 report is sw1-lan1 (lab unit, not touched).
+
+## 9. Baseline, sw2 lan1 + lan4, 2026-12-11T17:05+11:00 (#227, read-only)
+Conditions: sw2 slot b, image without 300-57 (both cages SGMII), uptime 32 min, no cabling change, selwyn not configured.
+- Modules: lan1 = MTC106630, lan4 = MTC106627, both `CISCO-FINISAR`/`GLC-T` rev 8.0.
+- lan1 (SGMII): 1G full, partner advertises 10/100/1000, 128324 rx packets, FDB holds selwyn enp6s0 1c:86:0b:3a:96:ba. RX works.
+- lan4 (SGMII): link up 1G, but partner advertises only 10baseT/Full (no pause) and rx 1 packet / 60 B vs tx 123155. Partner/cable on lan4 unknown (cabling not changed; map says no carrier at 15:40, US-48 ge1 at 16:03).
+- `lost SGMII`: 0 occurrences in this boot's dmesg for either cage. #227 fault not reproduced.
+- Evidence on position vs module:
+  - MTC106627 passed frames in sw2-lan2 (2026-12-09) and in sw2-lan4 to US-48 ge1 (cabling map 2026-12-11T16:03).
+  - MTC106630 passes frames in lan1 now.
+  - So neither module nor cage is dead; the fault is intermittent (module power-on config lost, section 7 side event) and not position-specific.
+- Open: lan4 RX 0 with a 10baseT-only partner looks like a far-end/cable state, not the module; needs the lan4 far end identified (owner cabling).
+- 300-57 not applied: no reproducing state to test against; section 7 already shows 1000BASE-X link + 60/60 ping on lan2.
