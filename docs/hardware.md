@@ -488,7 +488,7 @@ rtk i2c read 8 1               # readback
 - Map and fault: awto-terminal `network/st1008f-cabling.md` (live map 2026-12-11). Island (sw1, sw2, woomera, US-48) has no house path: GLC-T in sw2-lan4 gets no RX (#73).
 
 ## Jumbo frames (#229)
-- Measured 2026-12-11, sw2 (7.4-rc6 image, bridge `switch`, runtime `ip link set` only, restored after), peer selwyn enp7s0 (10G, max MTU 9600) on sw2 lan8. Only one peer host: L2-forward, ASIC L3 and NAT paths untested.
+- Measured 2026-12-11, sw2 (7.4-rc6 image, bridge `switch`, runtime `ip link set` only, restored after), peer selwyn enp7s0 (10G, max MTU 9600) on sw2 lan8. One peer host; follow-up with more hosts below.
 - Linux limits: `ip -d link` maxmtu lan1..lan8 12258, eth0 12262 (CPU port, MTU+4 DSA tag), minmtu 68. Default 1500 (lanes), eth0 1504.
 - ASIC registers (`devmem`, phys `0x1b000000` + offset):
   - Front port `MAC_L2_PORT_MAX_LEN_CTRL` = `0x326c + port*0x40`, fields 27:14 (10/100M) and 13:0 (1G+), both set to MTU+26 (1526 at default). Port 27 = lan8; ports 0/8/16/20/24-26 front, 1-7 etc. read 0 (unused).
@@ -500,4 +500,40 @@ rtk i2c read 8 1               # readback
   - Control, lan8 left 1500, host 9000: 1472-byte ok, 4000-byte 0/3, `ParserErrors` and `rx_MacDiscards` rise 1:1 per dropped frame (cause of the #229 symptom: oversize frames die at the ingress port parser, no ICMP, no PMTUD).
   - Host MTU change on enp7s0 flaps the 10G link for ~1-2 s each time (selwyn side).
 - U-Boot: `rtl930x_eth.c` sets CPU max length 1600 (BUF_SIZE 1664, one frame per descriptor) on purpose; no jumbo in U-Boot, no twin needed.
-- Not covered: bridge/L2 forward between two jumbo ports, ASIC L3 routed MTU profiles (upstream L3 MTU profiles, OPENWRT-BUMP.md), nftables flowtable/NAT, flow-control thresholds (#82), uci `option mtu` persistence.
+- Not covered: flow-control thresholds (#82), woomera (powered off / lan6 no carrier 2026-12-11), SG108E (not touched).
+
+### Follow-up 2026-12-11 (`scripts/jumbo_test.py`, sw2 7.4-rc6 slot b, runtime changes only, all restored)
+- Host NIC max MTU (`ip -d link` maxmtu), read 2026-12-11:
+
+| Host NIC | Driver | Max MTU | Limit |
+|---|---|---|---|
+| selwyn enp7s0 (10G, sw2-lan8) | mlx4_en | 9600 | driver |
+| selwyn enp5s0 (1G) | r8169 | 16362 | driver |
+| selwyn enp6s0 (generator, read only) | r8169 | 16362 | driver |
+| lizard eno1 (1G, house LAN) | e1000e | 9000 | driver |
+| woomera enp0s1 / enp0s2 | not read | unknown | host down: .40 and .41 no reply, sw2-lan6 no carrier |
+
+- Only the path limits: selwyn enp5s0 <-> lizard `ping -M do -s 8972` 3/3 ok across the house LAN with sw2 not involved, so lizard + house switches pass 9000 end to end between those two.
+- (a) L2 forward, lan8 -> lan1 (both ports + SVI + hosts 9000, ARP pinned permanent so replies cannot use enp5s0):
+  - selwyn -> sw2 SVI over lan8 only: 8972 ok.
+  - selwyn -> lizard (bridge lan8 -> lan1 -> house): 8972 and 4000 fail, 1472 ok. sw2 SVI -> lizard (CPU TX out lan1): 2000 fails, 1472 ok. No iperf3 run (no 9000 path). lizard `tcpdump icmp >1500` saw nothing; lizard rx_long_length_errors 0.
+  - Loss is beyond lan8 ingress: either sw2-lan1 egress (1G GLC-T, 1000BASE-X patch) or the unmanaged hop between lan1 and the house LAN (SG108E inferred, not touched). Not isolated; `ethtool -S lan1` tx counters did not move per frame (polled), no evidence.
+  - 10G <-> 10G forward between two jumbo ports not tested: woomera down; other 10G cages go to sw1 (not touched).
+- (b) L3, selwyn enp7s0 one-armed on lan8 (VLAN 991/992 netns, `nat_bench` machinery with enp7s0, not the generator NIC), 9000 on lan8/switch/switch.99x/subifs, iperf3 -P4 -t10 once each (no busy-host warning):
+
+| Path | `ping -M do -s 8972` | iperf3 |
+|---|---|---|
+| route, CPU path (l3_onlink=0) | ok | 284 Mbit/s, retrans 97, cpu0 softirq 95 % |
+| route, ASIC (l3_onlink=1, `/32` host row installed `fwd`) | fail | 0 Mbit/s (SYN passes, data dies), retrans 8 |
+| NAT + flowtable (`nat-ft`) | ok | 550 Mbit/s, retrans 149 |
+| NAT + HW flowtable (`nat-hw`) | ok | 586 Mbit/s, retrans 232 |
+
+  - ASIC L3 drops frames over its egress interface MTU (all egress ifaces share 1536 B, ROUTING-OFFLOAD.md): routed jumbo needs the CPU/flowtable path.
+  - `nat-hw` rows behave as CPU-path (cpu0 95 % softirq): no hardware gain at 9000.
+  - Routed natlan -> lizard (1G house path): 8972/4000 fail (same lan1 limit as (a)), 1472 ok; no iperf3.
+  - No 1500 control run in this session (comparison: docs/NAT.md rows).
+  - Host parent MTU change flaps enp7s0 and the VLAN subifs lose their routes: set the parent MTU before `nat_bench setup`.
+- (c) uci `option mtu '9000'` in `config device 'lan8_dev'` + `/etc/init.d/network restart`: persists. lan8 runtime MTU 9000, eth0 9004, lan8 port register `0x08D0A342`, CPU max len `0x2346`. Deleting the option + restart returns lan8 to 1500, eth0 1504, registers to stock. `network restart` takes ~19-25 s until ssh answers (port flaps + STP). Bridge `switch` and `switch.1` do not follow (stay 1500): SVI MTU needs its own `option mtu` on those devices.
+- (d) Mismatch, host 9000 / lan8 1500: 3 x 4000 B DF ping to SVI: 0/3, lan8 `ParserErrors` +3 and `rx_MacDiscards` +3, no ICMP back, same 1:1 as the first run. 1472 B control ok.
+- Restoration confirmed 2026-12-11T22:15: selwyn enp7s0, enp5s0, lizard eno1, sw2 lan1/lan8/switch/switch.1 all 1500, eth0 1504, port registers stock `0x017D85F6`, CPU max len `0x5FA`, uci has no mtu option, permanent neighbour pins removed.
+- Policy: jumbo only on host-to-host L2 paths where every hop is verified (`ping -M do -s <MTU-28>` both ways); keep routed/NAT paths at 1500 (ASIC L3 drops, CPU/flowtable paths slower at 9000 here).
