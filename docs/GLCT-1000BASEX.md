@@ -2,7 +2,7 @@
 
 Question: run the cage SerDes in 1000BASE-X toward the GLC-T (88E1111 at I2C 0x56) so the module's power-on config matches and a PHY revert cannot kill the host link.
 Status (2026-12-07): owner decision: losing SGMII speed signalling, half duplex, 10/100 and PHY-signalled carrier (about 1 s PHY poll) is acceptable. Implemented; first hardware run 2026-12-07 (section 7).
-- Linux: parked `openwrt/patches-parked/300-57-net-sfp-glc-t-1000basex.patch` (`sfp_select_interface()` returns 1000BASE-X when caps list it without SGMII; quirk `CISCO-FINISAR`/`GLC-T` clears SGMII). Applies after 300-46/47/53 on v7.4-rc6; `scripts/sfp_objcheck.py` (sfp.c, sfp-bus.c, marvell.c, phylink.c) 0 warnings.
+- Linux: parked `openwrt/patches/300-57-net-sfp-glc-t-1000basex.patch` (`sfp_select_interface()` returns 1000BASE-X when caps list it without SGMII; quirk `CISCO-FINISAR`/`GLC-T` clears SGMII). Applies after 300-46/47/53 on v7.4-rc6; `scripts/sfp_objcheck.py` (sfp.c, sfp-bus.c, marvell.c, phylink.c) 0 warnings.
 - Not matched: the clone GLC-T-TX (vendor `CISCO-EQUIV`): its EEPROM part string is not recorded; add a quirk line once `ethtool -m` gives it.
 - U-Boot twin: `rtk_sfpmode.c` picks 1000BASE-X (media 0x04) for `CISCO-FINISAR`/`GLC-T`, so `rtk_sfp_copper_phy_init`/`_check` are skipped (they run only for SGMII). Opt-out: env `rtk_glct_mode=sgmii`. Side build `-glct` compiles clean, 532265 B vs 983007 B chain limit (450711 B slack). Shared `shared/sfp-core` unchanged (vendored, never edited here).
 - 300-53 stays: inert for 1000BASE-X (checks HWCFG only when SGMII) and still serves the opt-out/other GLC-T-like modules.
@@ -100,3 +100,15 @@ Conditions: sw2 slot b, image without 300-57 (both cages SGMII), uptime 32 min, 
   - So neither module nor cage is dead; the fault is intermittent (module power-on config lost, section 7 side event) and not position-specific.
 - Open: lan4 RX 0 with a 10baseT-only partner looks like a far-end/cable state, not the module; needs the lan4 far end identified (owner cabling).
 - 300-57 not applied: no reproducing state to test against; section 7 already shows 1000BASE-X link + 60/60 ping on lan2.
+
+## 10. 300-57 in the image, sw2 lan1 + lan4, 2026-12-11T17:12-18:26+11:00 (#227, owner approved)
+Conditions: 300-57 moved to `openwrt/patches/`; image `tmp/openwrt-7.4-a16b-rc6r-flash-sysupgrade.bin` (11,797,168 B, md5 `8e24a6719355bd52a6b87015579f67b6`, 565 s build, 0 warnings); flashed sw2 slot a then slot b (`openwrt-sysupgrade-ssh`, config kept; slot b had the known transient `/tmp/sysupgrade.conffiles` error once, rerun passed); sw1 untouched; no cabling change.
+- Baseline before flash, lan4 (MTC106627, SGMII image, up 39 min): link 1G/Full, rx 0, tx 5075, partner advertises 10baseT/Full only, no pause, `lost SGMII` 0; PHY reg 0 `0x1140`, 4 `0x0c01`, 5 `0xc141`, 17 `0xac00`, 20 `0x0568`, 25 `0` (marker lost), 27 `0x8084`.
+- After flash, boot 1 (no power cycle): lan1 + lan4 both `inband/1000base-x`. lan4: link 1G, rx 0, same partner words, `lost SGMII` 0: lan4 RX 0 is unchanged by 1000BASE-X, so it is a far-end/cable state, not the host SerDes mode.
+- lan1 on boot 1: no link. Module was left in SGMII (reg 27 `0x8084`) by the previous image; the driver only maps mode `0xc` to `0x8`, so 1000BASE-X host + SGMII-configured module never links. A module that is really power-on (`0x9088`) is not affected.
+- True power-on: not possible. Relay (.49) answered `No route to host` for `./dev.py power off|on`; no unit power cycle done. Emulated as in section 7 (reg 27 `0x9088`, soft reset, reg 4 `0x0c01`, reg 0 `0x0140`, `ip link set lan1 down/up`).
+- Emulated power-on result, lan1 (MTC106630, partner selwyn enp6s0 via house LAN): `configuring for inband/1000base-x`, Link up 1Gbps/Full about 4 s after link-up; rx 15 / tx 11 within seconds; FDB holds 1c:86:0b:3a:96:ba; ping to 192.168.25.254 2/2; PHY reg 27 `0x8088`, no `lost SGMII`.
+- Software reboot (boot 2, module keeps config): lan1 1000BASE-X link up 30 s after boot, rx 72, FDB learns 1c:86:0b:3a:96:ba, `lost SGMII` 0, slot `good b`, `check-log` CLEAN (ok 430, UNKNOWN 0, ERROR 0).
+- Boots: 2 (flash reboot, software reboot) + 1 emulated power-on; 0 true power-ons.
+- Not shown: behaviour from a true module power-on, or the `lost SGMII` revert under 1000BASE-X (fault absent in this SGMII boot too).
+- Left for sw1 + U-Boot twin: flash sw1 slots a and b (owner approval, lab unit); install U-Boot twin (`rtk_sfpmode.c` GLC-T media 0x04, built `-glct`) on both units via `uboot-chain-install`; optional kernel hardening: make `m88e1111_config_init_1000basex` force mode `0x8` from SGMII so a module left in SGMII links without a power cycle; retest after a true power cycle once the relay is reachable.
