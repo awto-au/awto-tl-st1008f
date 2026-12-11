@@ -143,6 +143,7 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
   - Link-up windows (partner booting, ~7 s each, ~80 s apart) end in `disabled` with no reconfigure (carrier loss); none is a reset.
   - Harm: dmesg ~8 lines/min per such port; no STP change while carrier 0 (port stays disabled); no counter errors; reset never lands in a link-up window shorter than 15 s. lan4 flaps have no phase to it (#207).
   - Quiet state 2026-12-08 06:01Z: partner up, lan6 10G forwarding, `lan6.nres` absent (no resets since boot), DDM tx 583 uW / rx 567 uW, 45.7 C.
+  - Repeat 2026-12-11 (sw2 rc6, 30 resets in 5 h 41 up): every lan6 down matches a woomera shutdown within ~2 s (03:50Z-06:16Z, woomera ~40 reboots since 03:28Z); link back 1-2 s after woomera boots; DDM both ends healthy, no CRC errors, no sw2 reboot, no lan1/lan2 correlation. #208 comment 7612110133.
   - Options (owner pick, none applied): (a) keep; (b) reset only if the port was carrier-up since boot (no reset for a never-linked port; risk: a module that never links after insert is not recovered); (c) back-off spacing 15 s doubling to 300 s, restart on carrier-up (risk: a hung link recovers up to 5 min late); (d) both b and c.
 - GLC-T `0xffff` / `0x9088` config loss stays with 300-53 (#188). Ops: [MAINLINE-NET-OPS.md](MAINLINE-NET-OPS.md#sfp-watch-st1008f-sfpwatch).
 
