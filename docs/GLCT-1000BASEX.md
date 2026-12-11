@@ -111,7 +111,7 @@ Conditions: 300-57 moved to `openwrt/patches/`; image `tmp/openwrt-7.4-a16b-rc6r
 - Software reboot (boot 2, module keeps config): lan1 1000BASE-X link up 30 s after boot, rx 72, FDB learns 1c:86:0b:3a:96:ba, `lost SGMII` 0, slot `good b`, `check-log` CLEAN (ok 430, UNKNOWN 0, ERROR 0).
 - Boots: 2 (flash reboot, software reboot) + 1 emulated power-on; 0 true power-ons.
 - Not shown: behaviour from a true module power-on, or the `lost SGMII` revert under 1000BASE-X (fault absent in this SGMII boot too).
-- Left for sw1 + U-Boot twin: flash sw1 slots a and b (owner approval, lab unit); install U-Boot twin (`rtk_sfpmode.c` GLC-T media 0x04, built `-glct`) on both units via `uboot-chain-install`; optional kernel hardening: make `m88e1111_config_init_1000basex` force mode `0x8` from SGMII so a module left in SGMII links without a power cycle; retest after a true power cycle once the relay is reachable.
+- Done 2026-12-11 (#227): sw1 slots a+b flashed with this image; U-Boot twin `20261211-210216` installed on both units (no reboot of the U-Boot yet, so not boot-tested). Left: optional kernel hardening: make `m88e1111_config_init_1000basex` force mode `0x8` from SGMII so a module left in SGMII links without a power cycle; retest after a true power cycle once the relay is reachable.
 
 ## 11. ethtool "Link partner advertised" on GLC-T, sw2 lan1/lan4, 2026-12-11T18:50+11:00 (#230, read-only)
 Conditions: sw2 slot b, 300-57 image (`inband/1000base-x`), no cabling change, `phytool read lanN/0x16/REG` (netdev PHY, copper page).

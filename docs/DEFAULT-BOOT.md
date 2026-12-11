@@ -408,4 +408,5 @@ Open items needing an owner decision:
 ## Pins 2026-12-10 (#204)
 
 - Default build pin = OpenWrt `a16b5d82d7` + Linux v7.4-rc6; series `openwrt/patches/` (a16b rebase). No flash-layout, U-Boot or A/B change.
-- sw2 runs the a16b image (r39096-a16b5d82d7, slots a+b); sw1 not yet reflashed. Details: [OPENWRT-BUMP.md](OPENWRT-BUMP.md).
+- Both units run the a16b rc6r image (r39096-a16b5d82d7, slots a+b; sw1 flashed 2026-12-11, #227). Details: [OPENWRT-BUMP.md](OPENWRT-BUMP.md).
+- Both units chained U-Boot `20261211-210216` since 2026-12-11 (#227, #73): GLC-T 1000BASE-X twin (`rtk_sfpmode.c`), slot md5 `d72e7334e5a0b49c7ccf49b61af42c22` (slot CRC32 `8b5ef3ca`), read back from `mtd4` over ssh on both, no reboot. Supersedes the `20261211-173243` pin above.

@@ -453,3 +453,10 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 - [ ] #160 retest (core-608 corruption matrix; `73fbf41590` per-ring more-fragments state).
 - [ ] #149 retest (truncated jumbo frame reaching GRO).
 - [ ] #171 retest (10GBase-R link from PCS RX status, `7441449e43`; RTL9313 DAC).
+
+## sw1 flashed to the rc6r image (2026-12-11T20:57+11:00, #227, #73)
+
+- Image `tmp/openwrt-7.4-a16b-rc6r-flash-sysupgrade.bin` (md5 `8e24a6719355bd52a6b87015579f67b6`, 300-57 included) written to sw1 slot b then slot a (`openwrt-sysupgrade-ssh --image`, config kept, backups in `private/sysupgrade-backup/192.168.25.48-*`). First slot-a attempt hit the `/tmp/sysupgrade.conffiles` transient, rerun passed.
+- Both slots read back identical to the image head; booted a, `good a, trial -`, switch-check rc 0, lan1 (GLC-T clone) 1G up on 1000base-x, lan2 up.
+- U-Boot `20261211-210216` (GLC-T media 0x04) installed on sw1 + sw2 with `uboot-chain-install-ssh`, read-back PASS (md5 `d72e7334e5a0b49c7ccf49b61af42c22`).
+- `check-log` reads the sw2 console only (sw1 has no serial): CLEAN, ok 809.
