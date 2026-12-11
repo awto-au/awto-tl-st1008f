@@ -525,15 +525,12 @@ rtk i2c read 8 1               # readback
 |---|---|---|
 | route, CPU path (l3_onlink=0) | ok | 284 Mbit/s, retrans 97, cpu0 softirq 95 % |
 | route, ASIC (l3_onlink=1, `/32` host row installed `fwd`) | fail | 0 Mbit/s (SYN passes, data dies), retrans 8 |
-| NAT + flowtable (`nat-ft`) | ok | 550 Mbit/s, retrans 149 |
-| NAT + HW flowtable (`nat-hw`) | ok | 586 Mbit/s, retrans 232 |
 
-  - ASIC L3 drops frames over its egress interface MTU (all egress ifaces share 1536 B, ROUTING-OFFLOAD.md): routed jumbo needs the CPU/flowtable path.
-  - `nat-hw` rows behave as CPU-path (cpu0 95 % softirq): no hardware gain at 9000.
+  - ASIC L3 drops frames over its egress interface MTU (all egress ifaces share 1536 B, ROUTING-OFFLOAD.md): routed jumbo needs the CPU path.
   - Routed natlan -> lizard (1G house path): 8972/4000 fail (same lan1 limit as (a)), 1472 ok; no iperf3.
   - No 1500 control run in this session (comparison: docs/NAT.md rows).
   - Host parent MTU change flaps enp7s0 and the VLAN subifs lose their routes: set the parent MTU before `nat_bench setup`.
 - (c) uci `option mtu '9000'` in `config device 'lan8_dev'` + `/etc/init.d/network restart`: persists. lan8 runtime MTU 9000, eth0 9004, lan8 port register `0x08D0A342`, CPU max len `0x2346`. Deleting the option + restart returns lan8 to 1500, eth0 1504, registers to stock. `network restart` takes ~19-25 s until ssh answers (port flaps + STP). Bridge `switch` and `switch.1` do not follow (stay 1500): SVI MTU needs its own `option mtu` on those devices.
 - (d) Mismatch, host 9000 / lan8 1500: 3 x 4000 B DF ping to SVI: 0/3, lan8 `ParserErrors` +3 and `rx_MacDiscards` +3, no ICMP back, same 1:1 as the first run. 1472 B control ok.
 - Restoration confirmed 2026-12-11T22:15: selwyn enp7s0, enp5s0, lizard eno1, sw2 lan1/lan8/switch/switch.1 all 1500, eth0 1504, port registers stock `0x017D85F6`, CPU max len `0x5FA`, uci has no mtu option, permanent neighbour pins removed.
-- Policy: jumbo only on host-to-host L2 paths where every hop is verified (`ping -M do -s <MTU-28>` both ways); keep routed/NAT paths at 1500 (ASIC L3 drops, CPU/flowtable paths slower at 9000 here).
+- Policy (owner 2026-12-11): no NAT with jumbo, never tested or used. Jumbo only on host-to-host L2 paths where every hop is verified (`ping -M do -s <MTU-28>` both ways); routed paths at 1500 (ASIC L3 drops, CPU path slower at 9000 here).
