@@ -436,3 +436,20 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 - Link table (lan1..8 state/speed) identical before and after on both units; sw1 lan6/lan7 untouched (10G up).
 - sw2: `check-log` CLEAN (no allowlist change), `selftest` PASS.
 - sw1 slot-b run: first attempt hit the transient `/tmp/sysupgrade.conffiles` error; rerun passed.
+
+### Build rc6q 2026-12-11 (#226)
+
+- rc6p + 300-48/300-49 as debugfs counters (no printk): `realtek_intc_spurious` (per CPU / parent IP: count, GIMR/GISR both banks, mask, cause, status), `mips/spurious_interrupt` (per CPU: count, Cause.IP histogram, last CP0 snapshot). Allowlist entries for the two dump lines removed.
+- Image `tmp/openwrt-7.4-a16b-rc6q-flash-sysupgrade.bin` 11,797,168 B, md5 `9bbb0df4157ba5c1813d9836848e8c1b`; flashed sw2 slot a then b only (sw1 untouched), config kept.
+- sw2: `check-log` CLEAN (ok 423, no allowlist addition), `selftest` PASS, debugfs files read. L3 offload re-trigger not run: `nat_bench_peer.py` reconfigures woomera, not done without owner say-so.
+
+## sw2 hardware checks not yet run (from #204 closure, 2026-12-11; gate #228)
+
+- [ ] M1/M3 mode-switch slide: cage transitions after the idle-SerDes power-down (`9d18a2a1b6`).
+- [ ] SFP module hotplug: link back after re-insert (`9d18a2a1b6`).
+- [ ] NAT matrices: nat-ft P4 fwd + rev, zc forward P4 fwd + rev, same bench settings as the last NAT-STACK-RESULTS set (RX path rewritten: `0b2a70ff03`, `73fbf41590`, 300-28/39/43).
+- [ ] GRO: 300-45 diagnostics quiet over the NAT runs; `rx-gro-list` hotplug still applies.
+- [ ] A/B trial boot: sysupgrade to the idle slot, trial boot, `st1008f-slot`.
+- [ ] #160 retest (core-608 corruption matrix; `73fbf41590` per-ring more-fragments state).
+- [ ] #149 retest (truncated jumbo frame reaching GRO).
+- [ ] #171 retest (10GBase-R link from PCS RX status, `7441449e43`; RTL9313 DAC).

@@ -232,8 +232,6 @@ rtl838x_eth 1b000000\.switch:ethernet eth0: Link is Down  # CPU port link at bri
 rtl83xx-switch 1b000000\.switch lan[1-8]: PHY \[smbus:sfp-p[1-8]:(16\] driver \[Marvell 88E1111|11\] driver \[Aquantia AQR113C)\] \(irq=POLL\)  # copper SFP module PHY attached: GLC-T 88E1111 at 0x16, FS SFP-10G-T AQR113C at 0x11 (#178)
 realtek-otto-pcs 1b000000\.switch:pcs: SerDes \d+: RX calibration did not pass after \d+ attempts: -\d+( \(repeats at debug level\))?  # light but no 10G partner, or calibration stuck; once per episode with 300-52; known #171
 Marvell 88E1111 smbus:sfp-p\d+:16: host mode 0x[0-9a-f]{4} lost SGMII \(power-on config\?\): re-init  # GLC-T PHY reverted to power-on config; 300-53 re-applies SGMII; known #188
-spurious interrupt cpu[01]: cause [0-9a-f]{8} \(IP [0-9a-f]{2}\) status [0-9a-f]{8} \(IM [0-9a-f]{2}\) count [0-9a-f]{8} compare [0-9a-f]{8}  # 300-49 dump; known #186
-spurious on cpu[01] parent IP[2-7]: GIMR [0-9a-f]{8} GISR [0-9a-f]{8}, cpu[01] GIMR [0-9a-f]{8} GISR [0-9a-f]{8}, mask [0-9a-f]{8}, cause [0-9a-f]{8} status [0-9a-f]{8}  # 300-48 dump; known #186
 VFS: Pivoted into new rootfs  # 7.4 pivot message of the overlay root
 overlayfs: upper fs does not support RENAME_WHITEOUT\.  # jffs2 overlay upper, benign #172
 realtek-otto-watchdog 18003260\.watchdog: running at probe: kept, \d+ s timeout  # 300-15: the watchdog keeps running across the handover (benign #166)

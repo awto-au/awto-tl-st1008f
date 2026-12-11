@@ -1,25 +1,85 @@
 From: Dan <dan@awto.au>
-Subject: [PATCH] irqchip/realtek-rtl: log spurious interrupts (#186)
+Subject: [PATCH] irqchip/realtek-rtl: count spurious interrupts in debugfs (#186, #226)
 
-- Spurious (GIMR & GISR & mask == 0): rate-limited warning with both CPU banks, CP0 cause and status.
+- Spurious (GIMR & GISR & mask == 0): per CPU and parent IP count + last GIMR/GISR (both banks), CP0 cause/status.
+- Read from debugfs `realtek_intc_spurious`; no printk (a log line per event floods the console under L3 offload, #226).
 - No "pending but masked" check: handle_level_irq masks a source in its owner's GIMR while servicing it,
   so the other CPU sees it pending + enabled nowhere on every timer collision (false positive, #193).
 ---
 --- a/drivers/irqchip/irq-realtek-rtl.c
 +++ b/drivers/irqchip/irq-realtek-rtl.c
-@@ -178,7 +178,15 @@
- 		  readl_be(REG(cpu, RTL_ICTL_GISR)) & output->mask;
+@@ -10,6 +10,8 @@
+  * Copyright (C) 2020 John Crispin <john@phrozen.org>
+  */
+ 
++#include <linux/debugfs.h>
++#include <linux/seq_file.h>
+ #include <linux/of_irq.h>
+ #include <linux/irqchip.h>
+ #include <linux/spinlock.h>
+@@ -155,6 +157,57 @@
+ 	.xlate	= irq_domain_xlate_onecell,
+ };
+ 
++/* #186/#226: last-event snapshot per CPU and CPU interrupt line (parent_hwirq 2..7) */
++struct realtek_spurious {
++	atomic_t count;
++	u32 gimr, gisr, ogimr, ogisr, mask, cause, status;
++};
++static struct realtek_spurious realtek_spur[NR_CPUS][8];
++
++static void realtek_spurious_note(unsigned int cpu, struct realtek_ictl_output *output)
++{
++	unsigned int other = cpu ? 0 : 1;
++	struct realtek_spurious *s;
++
++	if (output->parent_hwirq >= 8)
++		return;
++	s = &realtek_spur[cpu][output->parent_hwirq];
++	s->gimr = readl_be(REG(cpu, RTL_ICTL_GIMR));
++	s->gisr = readl_be(REG(cpu, RTL_ICTL_GISR));
++	s->ogimr = realtek_ictl_base[other] ? readl_be(REG(other, RTL_ICTL_GIMR)) : 0;
++	s->ogisr = realtek_ictl_base[other] ? readl_be(REG(other, RTL_ICTL_GISR)) : 0;
++	s->mask = output->mask;
++	s->cause = read_c0_cause();
++	s->status = read_c0_status();
++	atomic_inc(&s->count);
++}
++
++static int realtek_spurious_show(struct seq_file *m, void *unused)
++{
++	unsigned int cpu, ip;
++
++	seq_puts(m, "cpu ip count gimr gisr other_gimr other_gisr mask cause status\n");
++	for_each_possible_cpu(cpu)
++		for (ip = 0; ip < 8; ip++) {
++			struct realtek_spurious *s = &realtek_spur[cpu][ip];
++
++			if (!atomic_read(&s->count))
++				continue;
++			seq_printf(m, "%u %u %d %08x %08x %08x %08x %08x %08x %08x\n", cpu, ip,
++				   atomic_read(&s->count), s->gimr, s->gisr, s->ogimr, s->ogisr,
++				   s->mask, s->cause, s->status);
++		}
++	return 0;
++}
++DEFINE_SHOW_ATTRIBUTE(realtek_spurious);
++
++static int __init realtek_spurious_debugfs(void)
++{
++	debugfs_create_file("realtek_intc_spurious", 0444, NULL, NULL, &realtek_spurious_fops);
++	return 0;
++}
++late_initcall(realtek_spurious_debugfs);
++
+ static void realtek_irq_dispatch(struct irq_desc *desc)
+ {
+ 	struct realtek_ictl_output *output = irq_desc_get_handler_data(desc);
+@@ -169,6 +222,7 @@
  
  	if (unlikely(!pending)) {
-+		unsigned int other = cpu ? 0 : 1;
-+
  		spurious_interrupt();
-+		/* #186: which line, which CPU: both banks' enable/status and the CPU's own cause/status */
-+		pr_warn_ratelimited("spurious on cpu%u parent IP%u: GIMR %08x GISR %08x, cpu%u GIMR %08x GISR %08x, mask %08x, cause %08x status %08x\n",
-+				    cpu, output->parent_hwirq, readl_be(REG(cpu, RTL_ICTL_GIMR)), readl_be(REG(cpu, RTL_ICTL_GISR)),
-+				    other, realtek_ictl_base[other] ? readl_be(REG(other, RTL_ICTL_GIMR)) : 0,
-+				    realtek_ictl_base[other] ? readl_be(REG(other, RTL_ICTL_GISR)) : 0,
-+				    output->mask, read_c0_cause(), read_c0_status());
++		realtek_spurious_note(cpu, output);
  		goto out;
  	}
  

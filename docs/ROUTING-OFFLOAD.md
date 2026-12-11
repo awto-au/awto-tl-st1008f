@@ -198,6 +198,11 @@ Measured 2026-12-09 (sw2, flash image rc6h, 7.4-rc6, `tc ... flower skip_sw` on 
   - Not a permit that keeps ASIC forwarding: `action pass` stays unsupported (above). Smallest fix for that: accept `FLOW_ACTION_ACCEPT` in `otto_tc_validate_flow_actions()`/`otto_tc_add_flow()` as a PIE rule with no drop/redirect action (frame continues to the L3 lookup); untested, not written.
 - Still open: behaviour with `300-17` host rows active.
 
+### ASIC policy decisions (from #66)
+
+- #218 decided (owner 2026-12-11): inbound UDP traps to nftables. No ASIC offload for UDP (QUIC included); it takes the CPU / zero-copy path.
+- #219 (ICMPv6 allow-list) and #220 (per-host permits, PIE capacity): pending owner questions.
+
 ## Kernel visibility of offloaded traffic (switchdev model)
 
 Upstream model (mlxsw, prestera, OpenWrt `l3.c`): the kernel's FIB, neighbour table and netfilter stay the source of truth; the driver mirrors them into the ASIC through FIB/netevent notifiers and must fall back to `trap` whenever the ASIC cannot honour kernel state.

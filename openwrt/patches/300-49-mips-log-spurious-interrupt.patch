@@ -1,26 +1,69 @@
 From: Dan <dan@awto.au>
-Subject: [PATCH] mips: name the CPU interrupt line in spurious_interrupt() (#186)
+Subject: [PATCH] mips: count spurious_interrupt() per CPU in debugfs (#186, #226)
 
-- ERR in /proc/interrupts counts these without a source; log CPU, Cause.IP, Status.IM, Count and Compare, rate-limited.
+- ERR in /proc/interrupts counts these without a source; keep per CPU: count, Cause.IP line histogram, last Cause/Status/Count/Compare.
+- Read from debugfs `mips/spurious_interrupt`; no printk.
 ---
 --- a/arch/mips/kernel/irq.c
 +++ b/arch/mips/kernel/irq.c
-@@ -24,6 +24,7 @@
+@@ -24,6 +24,9 @@
  #include <linux/irqdomain.h>
  
  #include <linux/atomic.h>
++#include <linux/debugfs.h>
++#include <asm/debug.h>
 +#include <asm/mipsregs.h>
  #include <linux/uaccess.h>
  
  void *irq_stack[NR_CPUS];
-@@ -48,6 +49,10 @@
- asmlinkage void spurious_interrupt(void)
- {
- 	atomic_inc(&irq_err_count);
-+	/* #186: which CPU line fired: Cause.IP7..IP0 = bits 15..8, Status.IM = bits 15..8 */
-+	pr_warn_ratelimited("spurious interrupt cpu%u: cause %08x (IP %02x) status %08x (IM %02x) count %08x compare %08x\n",
-+			    smp_processor_id(), read_c0_cause(), (read_c0_cause() >> 8) & 0xff,
-+			    read_c0_status(), (read_c0_status() >> 8) & 0xff, read_c0_count(), read_c0_compare());
+@@ -45,10 +48,50 @@
+ 	return 0;
  }
  
++/* #186/#226: per CPU count, Cause.IP7..IP0 line histogram, last CP0 snapshot */
++static struct {
++	atomic_t count;
++	atomic_t ip[8];
++	u32 cause, status, cnt, compare;
++} mips_spur[NR_CPUS];
++
+ asmlinkage void spurious_interrupt(void)
+ {
++	unsigned int cpu = smp_processor_id(), ip, cause = read_c0_cause();
++
+ 	atomic_inc(&irq_err_count);
++	atomic_inc(&mips_spur[cpu].count);
++	for (ip = 0; ip < 8; ip++)
++		if (cause & (0x100 << ip))
++			atomic_inc(&mips_spur[cpu].ip[ip]);
++	mips_spur[cpu].cause = cause;
++	mips_spur[cpu].status = read_c0_status();
++	mips_spur[cpu].cnt = read_c0_count();
++	mips_spur[cpu].compare = read_c0_compare();
++}
++
++static int mips_spurious_show(struct seq_file *m, void *unused)
++{
++	unsigned int cpu, ip;
++
++	seq_puts(m, "cpu count ip0..ip7(cause line histogram) cause status count compare\n");
++	for_each_possible_cpu(cpu) {
++		seq_printf(m, "%u %d", cpu, atomic_read(&mips_spur[cpu].count));
++		for (ip = 0; ip < 8; ip++)
++			seq_printf(m, " %d", atomic_read(&mips_spur[cpu].ip[ip]));
++		seq_printf(m, " %08x %08x %08x %08x\n", mips_spur[cpu].cause, mips_spur[cpu].status,
++			   mips_spur[cpu].cnt, mips_spur[cpu].compare);
++	}
++	return 0;
++}
++DEFINE_SHOW_ATTRIBUTE(mips_spurious);
++
++static int __init mips_spurious_debugfs(void)
++{
++	debugfs_create_file("spurious_interrupt", 0444, mips_debugfs_dir, NULL, &mips_spurious_fops);
++	return 0;
+ }
++late_initcall(mips_spurious_debugfs);
+ 
  void __init init_IRQ(void)
+ {

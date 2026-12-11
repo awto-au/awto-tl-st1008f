@@ -20,7 +20,7 @@ Owner rules 2026-11-23: not a temperature issue; unhandled/spurious interrupts m
 - At the crash the CPU port is quiet to the last 10 ms sample (rx <= 7 packets, irq <= 6 per 10 ms, no drops, rings flat); no change in 256 KiB of kernel head + DTB watched ten times a second (`scripts/tools/fastsample.c`).
 - Crashes cluster at the start of 9 Gbit/s ASIC-forwarded traffic through sw1 and at boot-time selftest stress. Not reproduced by: 12 idle minutes, 6 x bench setup/teardown, 6 x offload on/off (no traffic).
 - Not the cause: eth0 IRQ pin (removed), DDR 662 vs 600, selftest alone (disabled).
-- Static interrupt check: only hwirq 5/7/13/23/24/30 enabled in the intc (all have consumers), switch IMR_GLB = 1 (link only). `ERR` (spurious_interrupt) about 1 per 5 min on both units: source unknown, logging patch 300-48.
+- Static interrupt check: only hwirq 5/7/13/23/24/30 enabled in the intc (all have consumers), switch IMR_GLB = 1 (link only). `ERR` (spurious_interrupt) about 1 per 5 min on both units: source unknown; per-source counts + last cause/status in debugfs `realtek_intc_spurious` and `mips/spurious_interrupt` (patches 300-48/300-49, no log lines, #226).
 
 ## Findings 2026-11-23 (image rc4b: Linux v7.4-rc4, 62 KiB pstore, 300-48/49/50, bus monitors enabled by devmem)
 - Spurious interrupts explained on sw2: UART hwirq 30 (IP3) and NIC hwirq 24 (IP5) glitches; benign, no ERR source left unexplained. `masked source pending` lines for hwirq 7/8 (timer bits) and 17 are raw GISR status of lines masked on that CPU, not faults.
