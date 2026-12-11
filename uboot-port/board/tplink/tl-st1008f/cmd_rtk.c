@@ -544,22 +544,32 @@ static void rtk_phy_delay(void *c, unsigned int ms)
 /* Copper module PHY: the register table and sequence are sfp_phy.c (awto-sfp-core). The 88E1111 module powers up
  * in 1000BASE-X with autoneg off (BMCR 0x0140, #178), so with the host SerDes in SGMII no link forms.
  * Returns 0 also for a module with no PHY or one the core leaves alone. */
+/* GLC-T quirk: host SerDes 1000BASE-X, module PHY mode 0x8 (Linux 300-57, #227) */
+static int cage_basex(int cage)
+{
+	const char *why;
+
+	return rtk_sfp_iface(cage, &why) == RTK_IF_1000BX;
+}
+
 int rtk_sfp_copper_phy_init(int cage)
 {
 	struct rtk_phy p = { rtk_chip(cage - 1, SFP_PHY), 0 };
 	struct sfp_phy_ops ops = { rtk_phy_rd, rtk_phy_wr, rtk_phy_delay, &p };
 	enum sfp_phy_id id;
-	int r;
+	int r, basex;
 
 	if (!p.dev)
 		return 0;
 	id = sfp_phy_identify(&ops);
 	if (id != SFP_PHY_88E1111)
 		return 0;
-	r = sfp_phy_init(&ops, id);
+	basex = cage_basex(cage);
+	r = sfp_phy_init_host(&ops, id, basex);
 	if (r == 1) {
 		if (!rtk_quiet)
-			printf("rtk: cage %d: copper PHY %s: SGMII, autoneg restarted\n", cage, sfp_phy_name(id));
+			printf("rtk: cage %d: copper PHY %s: %s, autoneg restarted\n", cage, sfp_phy_name(id),
+			       basex ? "1000BASE-X" : "SGMII");
 	}
 	else if (r == -SFP_E_TIMEOUT)
 		printf("rtk: cage %d: copper PHY reset did not clear in 600 ms\n", cage);
@@ -578,7 +588,7 @@ void rtk_sfp_copper_phy_check(int cage)
 
 	if (!p.dev || sfp_phy_identify(&ops) != SFP_PHY_88E1111)
 		return;
-	r = sfp_phy_check(&ops, SFP_PHY_88E1111, &v);
+	r = sfp_phy_check_host(&ops, SFP_PHY_88E1111, cage_basex(cage), &v);
 	if (r == 1 && !rtk_phy_rd(&p, 4, &v) && v != 0xffff && (v & 0x01e0)) {	/* ANAR 10/100 bits (#205) */
 		printf("rtk: cage %d: copper PHY advertises 10/100 (reg 4 0x%04x): re-init\n", cage, v);
 		rtk_sfp_copper_phy_init(cage);

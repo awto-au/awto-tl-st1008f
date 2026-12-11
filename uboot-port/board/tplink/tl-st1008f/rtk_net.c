@@ -778,7 +778,7 @@ static void network_on(bool quick)
 		ret = media_set(port, m);
 		if (ret)	/* e.g. 0xf00d: 1G next to a 2.5G pair partner (shared ring PLL) */
 			printf("rtk: cage %d media %d: FAIL (0x%x)\n", c, m, ret);
-		else if (m == MEDIA_SGMII)	/* host side SGMII: the module PHY must match (#178) */
+		else if (m == MEDIA_SGMII || m == MEDIA_1G)	/* host SGMII / GLC-T 1000BASE-X: the module PHY must match (#178, #227) */
 			sgmii[c - 1] = !rtk_sfp_copper_phy_init(c);
 	}
 	if (!quick)
@@ -870,7 +870,7 @@ void rtk_cage_up(int cage)
 		construct();
 	phy_enable(port, true);
 	m = cage_media(cage);
-	if (!media_set(port, m) && m == MEDIA_SGMII)
+	if (!media_set(port, m) && (m == MEDIA_SGMII || m == MEDIA_1G))
 		rtk_sfp_copper_phy_init(cage);
 }
 

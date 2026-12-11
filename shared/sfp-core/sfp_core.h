@@ -110,11 +110,14 @@ const char *sfp_phy_name(enum sfp_phy_id id);
  * or a firmware-managed AQR113C), -SFP_E_IO on a register access failure, -SFP_E_TIMEOUT if the soft reset
  * does not clear in 600 ms. */
 int sfp_phy_init(const struct sfp_phy_ops *o, enum sfp_phy_id id);
+/* Same, for a host SerDes in 1000BASE-X (basex != 0: 88E1111 mode 0x8 instead of SGMII 0x4; Linux 300-57) */
+int sfp_phy_init_host(const struct sfp_phy_ops *o, enum sfp_phy_id id, int basex);
 
 /* Is the init still in place? A module PHY can revert to its power-on config after init (st1008f #188).
  * Returns 1 if in place (or nothing to check), 0 if lost (re-run sfp_phy_init), -SFP_E_IO if the PHY does
  * not answer (read error or 0xffff: module mid-reset; treat as link down and check again later).
  * *val gets the register read. Linux twin: st1008f patch 300-53 m88e1111_read_status(). */
 int sfp_phy_check(const struct sfp_phy_ops *o, enum sfp_phy_id id, unsigned short *val);
+int sfp_phy_check_host(const struct sfp_phy_ops *o, enum sfp_phy_id id, int basex, unsigned short *val);
 
 #endif

@@ -111,7 +111,7 @@ Conditions: 300-57 moved to `openwrt/patches/`; image `tmp/openwrt-7.4-a16b-rc6r
 - Software reboot (boot 2, module keeps config): lan1 1000BASE-X link up 30 s after boot, rx 72, FDB learns 1c:86:0b:3a:96:ba, `lost SGMII` 0, slot `good b`, `check-log` CLEAN (ok 430, UNKNOWN 0, ERROR 0).
 - Boots: 2 (flash reboot, software reboot) + 1 emulated power-on; 0 true power-ons.
 - Not shown: behaviour from a true module power-on, or the `lost SGMII` revert under 1000BASE-X (fault absent in this SGMII boot too).
-- Done 2026-12-11 (#227): sw1 slots a+b flashed with this image; U-Boot twin `20261211-210216` installed on both units (no reboot of the U-Boot yet, so not boot-tested). Left: optional kernel hardening: make `m88e1111_config_init_1000basex` force mode `0x8` from SGMII so a module left in SGMII links without a power cycle; retest after a true power cycle once the relay is reachable.
+- Done 2026-12-11 (#227): sw1 slots a+b flashed with this image; U-Boot twin `20261211-210216` installed on both units (no reboot of the U-Boot yet, so not boot-tested). Hardening done in section 12.
 
 ## 11. ethtool "Link partner advertised" on GLC-T, sw2 lan1/lan4, 2026-12-11T18:50+11:00 (#230, read-only)
 Conditions: sw2 slot b, 300-57 image (`inband/1000base-x`), no cabling change, `phytool read lanN/0x16/REG` (netdev PHY, copper page).
@@ -125,3 +125,16 @@ Conditions: sw2 slot b, 300-57 image (`inband/1000base-x`), no cabling change, `
 - Unexplained: section 9/10 recorded lan4 as "10baseT/Full only" while reg 5 was `0xc141` (should list 100 full and 1000 full too). Today the same regs give 10/100/1000. Not reproduced; possible cause = ethtool snapshot taken before the PHY poll refreshed after a state change.
 - Real fault stays: lan4 rx 12 pkt vs tx 1.26 M after 2 h with partner AN complete and resolved 1000 full (#227). Far-end silence or host RX; the partner word does not distinguish.
 - lan2: no module PHY readable (regs `0xffff`, PHY detached while link down); not read.
+
+## 12. lan1 stuck LOWERLAYERDOWN: module left in SGMII, 2026-12-11T23:00-23:45+11:00 (#227)
+Conditions: sw2 (bench, 192.168.25.56), slot b image 300-57 (rc6r), copper link up, no cabling change, relay not used.
+- Diagnosis (phytool `lan1/0x16/REG`): reg 27 `0x8084` = mode 4 (SGMII, no clk) + copper/fibre auto; reg 17 `0xac0c` copper up 1000 full; reg 4 `0x0c01`, reg 9 `0x0200`, reg 0 `0x1000`. Host (1000BASE-X) and module (SGMII) modes disagree: no SerDes link.
+- Cause 1, U-Boot: `netwin_cage_on()` (bootsel.c) calls `rtk_sfp_copper_phy_init()` unconditionally; that ran the SGMII table (mode 4) on a GLC-T whose host side is 1000BASE-X.
+- Cause 2, Linux: `m88e1111_config_init_1000basex()` only converted mode `0xc` to `0x8`; mode `0x4` was left alone.
+- Fix, Linux (300-57, new marvell.c hunk): force mode `0x8` + AN bypass whenever not already set; the soft reset in `m88e1111_config_init()` applies it.
+- Fix, U-Boot twin (shared/sfp-core `sfp_phy_init_host`/`sfp_phy_check_host`, `cmd_rtk.c`, `rtk_net.c`): host 1000BASE-X (`rtk_sfp_iface` = 1000BX) runs table `m88e1111_1000basex` (mode `0x8` + bypass, reset, ANAR `0x0c01`, reg 9 `0x0200`, AN restart); the check expects mode 8 for that host. `network on` and `rtk_cage_up` now run the PHY init for 1G media too (no-op for fibre: no PHY answers).
+- Test: image rc6s (md5 `5e21297cf80d2d2c1b942e8cb46bfc90`) on sw2 slot a then b; U-Boot `20261211-232341` (slot md5 `0d560e334aa8ae22b43b0fdd63dcb8e5`) installed on sw2 only.
+  - Flash reboot from the stuck module (reg 27 `0x8084`): lan1 `inband/1000base-x`, link 1G/Full about 8 s after attach, reg 27 `0x8088`. No power cycle.
+  - Plain software reboot: lan1 up 1G/Full, reg 27 `0x8088`, `lost SGMII` 0, `check-log` CLEAN (ok 409).
+  - `--oneshot` reboot (`m2_boot_observe.py`): lan1 up 1G/Full, reg 27 `0x8088`, reg 17 `0xac4c`, `lost SGMII` 0, `check-log` CLEAN (ok 319). U-Boot `netwin` still prints cage 1 "no link in 3001 ms" (cage 5 wins the scan); U-Boot-side link of cage 1 not investigated.
+- Not shown: true module power-on (relay unreachable), sw1 (still U-Boot `20261211-210216` + rc6r image, owner-gated).

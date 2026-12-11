@@ -22,6 +22,8 @@
 #define M1111_EXT_SR		0x1b	/* HWCFG mode: Linux MII_M1111_PHY_EXT_SR */
 #define M1111_MODE_MASK		0xf
 #define M1111_MODE_SGMII_NO_CLK	0x4
+#define M1111_MODE_COPPER_1000X_AN	0x8
+#define M1111_SERIAL_AN_BYPASS	0x1000
 #define M1111_FIBER_COPPER_RES	0x2000
 #define M1111_FIBER_COPPER_AUTO	0x8000
 #define M1111_PAGE		0x16	/* page select; 0 = copper */
@@ -45,6 +47,20 @@ struct phy_step {
 static const struct phy_step m88e1111_sgmii[] = {
 	{ OP_RMW, M1111_EXT_SR, M1111_MODE_MASK | M1111_FIBER_COPPER_AUTO | M1111_FIBER_COPPER_RES,
 	  M1111_MODE_SGMII_NO_CLK | M1111_FIBER_COPPER_AUTO },
+	{ OP_WR, M1111_PAGE, 0, 0 },
+	{ OP_WR, PHY_BMCR, 0, BMCR_RESET },
+	{ OP_WAIT_CLEAR, PHY_BMCR, BMCR_RESET, 0 },
+	{ OP_WR, PHY_ANAR, 0, ANAR_1000TX_ONLY },
+	{ OP_WR, PHY_1000CTRL, 0, CTRL_1000_FULL },
+	{ OP_WR, PHY_BMCR, 0, BMCR_ANE_RESTART },
+	{ OP_END, 0, 0, 0 },
+};
+
+/* 88E1111 for a host SerDes in 1000BASE-X (GLC-T quirk, st1008f #188/#227): force mode 0x8 + AN bypass from
+ * whatever mode the module holds (SGMII 0x4 from an earlier init) before the reset. Linux twin: 300-57. */
+static const struct phy_step m88e1111_1000basex[] = {
+	{ OP_RMW, M1111_EXT_SR, M1111_MODE_MASK | M1111_SERIAL_AN_BYPASS,
+	  M1111_MODE_COPPER_1000X_AN | M1111_SERIAL_AN_BYPASS },
 	{ OP_WR, M1111_PAGE, 0, 0 },
 	{ OP_WR, PHY_BMCR, 0, BMCR_RESET },
 	{ OP_WAIT_CLEAR, PHY_BMCR, BMCR_RESET, 0 },
@@ -104,7 +120,7 @@ enum sfp_phy_id sfp_phy_identify(const struct sfp_phy_ops *o)
 	return SFP_PHY_OTHER;
 }
 
-int sfp_phy_init(const struct sfp_phy_ops *o, enum sfp_phy_id id)
+int sfp_phy_init_host(const struct sfp_phy_ops *o, enum sfp_phy_id id, int basex)
 {
 	const struct phy_entry *e = lookup(id);
 	const struct phy_step *s;
@@ -113,7 +129,7 @@ int sfp_phy_init(const struct sfp_phy_ops *o, enum sfp_phy_id id)
 
 	if (!e || !e->seq)
 		return 0;
-	for (s = e->seq; s->op != OP_END; s++) {
+	for (s = basex && id == SFP_PHY_88E1111 ? m88e1111_1000basex : e->seq; s->op != OP_END; s++) {
 		switch (s->op) {
 		case OP_WR:
 			if (o->wr(o->ctx, s->reg, s->val))
@@ -141,7 +157,12 @@ int sfp_phy_init(const struct sfp_phy_ops *o, enum sfp_phy_id id)
 	return 1;
 }
 
-int sfp_phy_check(const struct sfp_phy_ops *o, enum sfp_phy_id id, unsigned short *val)
+int sfp_phy_init(const struct sfp_phy_ops *o, enum sfp_phy_id id)
+{
+	return sfp_phy_init_host(o, id, 0);
+}
+
+int sfp_phy_check_host(const struct sfp_phy_ops *o, enum sfp_phy_id id, int basex, unsigned short *val)
 {
 	unsigned short v = 0xffff;
 
@@ -151,5 +172,10 @@ int sfp_phy_check(const struct sfp_phy_ops *o, enum sfp_phy_id id, unsigned shor
 	if (o->rd(o->ctx, M1111_EXT_SR, &v) || v == 0xffff)
 		return -SFP_E_IO;
 	*val = v;
-	return (v & M1111_MODE_MASK) == M1111_MODE_SGMII_NO_CLK;
+	return (v & M1111_MODE_MASK) == (basex ? M1111_MODE_COPPER_1000X_AN : M1111_MODE_SGMII_NO_CLK);
+}
+
+int sfp_phy_check(const struct sfp_phy_ops *o, enum sfp_phy_id id, unsigned short *val)
+{
+	return sfp_phy_check_host(o, id, 0, val);
 }

@@ -8,6 +8,8 @@ Subject: [PATCH] net: sfp: quirk to run the Cisco GLC-T in 1000BASE-X instead of
 - Quirk CISCO-FINISAR/GLC-T clears SGMII from the module caps. Cost: 1000 full only on the host side
   (docs/GLCT-1000BASEX.md). The clone (GLC-T-TX, vendor CISCO-EQUIV) is not matched: part string not recorded.
 - 300-53 self-heal only runs for phydev->interface == SGMII, so it stays inert for these modules.
+- 88E1111 1000BASE-X init forces HWCFG mode 0x8 + AN bypass from any mode (was: only 0xc), so a module
+  left in SGMII (0x4) by an earlier image/U-Boot links; the soft reset in config_init applies it (#227).
 - Parked: not run on hardware. U-Boot twin: shared/sfp-core (GLC-T media 0x04).
 ---
 --- a/drivers/net/phy/sfp-bus.c
@@ -48,3 +50,22 @@ Subject: [PATCH] net: sfp: quirk to run the Cisco GLC-T in 1000BASE-X instead of
  
  	// Alcatel Lucent G-010S-P can operate at 2500base-X, but incorrectly
  	// report 2500MBd NRZ in their EEPROM
+--- a/drivers/net/phy/marvell.c
++++ b/drivers/net/phy/marvell.c
+@@ -1055,12 +1055,12 @@
+ 	if (extsr < 0)
+ 		return extsr;
+ 
+-	/* If using copper mode, ensure 1000BaseX auto-negotiation is enabled.
+-	 * FIXME: this does not actually enable 1000BaseX auto-negotiation if
+-	 * it was previously disabled in the Fiber BMCR!
++	/* Force host mode 1000BASE-X (copper, AN, bypass): a module left in SGMII (0x4) or
++	 * power-on 0xc never links a 1000BASE-X host otherwise. Applied by the reset after.
+ 	 */
+ 	mode = extsr & MII_M1111_HWCFG_MODE_MASK;
+-	if (mode == MII_M1111_HWCFG_MODE_COPPER_1000X_NOAN) {
++	if (mode != MII_M1111_HWCFG_MODE_COPPER_1000X_AN ||
++	    !(extsr & MII_M1111_HWCFG_SERIAL_AN_BYPASS)) {
+ 		err = phy_modify(phydev, MII_M1111_PHY_EXT_SR,
+ 				 MII_M1111_HWCFG_MODE_MASK |
+ 				 MII_M1111_HWCFG_SERIAL_AN_BYPASS,
