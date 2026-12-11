@@ -346,7 +346,7 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 
 ### rc6f / rc6g: SPI fast read promoted (sw2, 2026-12-08, #50, #61)
 - rc6f = rc6d + 300-59 (0Ch + 8 dummy, `fastread` default on); rc6g = rc6f + 300-61 (`SerDes N powered down` is `dev_dbg`) + selftest SPI limit 122.5 MHz. Image `tmp/openwrt-7.4-bump35f-rc6g-flash-sysupgrade.bin` 11,272,880 B, md5 `857fafd69a8e3852f150353a68cb7d78` (rc6f `71939c3e975b1dd304b417dddf5b8446`).
-- Order: both slots carry 300-59, then the U-Boot with `spi=122` in the chain slot; flash boots read at 114.1 MHz (swcore 608 profile). Results: [SPI-LINUX.md](SPI-LINUX.md#end-to-end-result-2026-12-08).
+- Order: both slots carry 300-59, then the U-Boot with `spi=122` in the chain slot; flash boots read at 114.1 MHz (swcore 608 profile). Results: [SPI-LINUX.md](SPI-LINUX.md#end-to-end-result-2026-12-08-sw2-flash-boots).
 - lan4 (copper module) flaps 1G up/down about every 80 s; never below 1000 Mb/s when up; cause not investigated (seen on rc6f boots at 25.5 MHz SPI too: coordinator saw a down/up).
 
 
@@ -467,4 +467,4 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 - First 11,000,000 B of firmware_a and firmware_b = image prefix (md5 `7a85862c0bb4b6619349b8b5a44f1c30`); booted a, `good a, trial -`.
 - U-Boot `20261211-232341` (md5 `0d560e334aa8ae22b43b0fdd63dcb8e5`) installed on sw1 with `uboot-chain-install-ssh`, read-back PASS; both units same.
 - `check-runtime-log` after the slot-a boot: ERROR x1 `collectd rrdtool plugin: rrd_update_r failed ... memory-slab_recl.rrd: No such file` (boot-time race, not on sw2); slot-b boot CLEAN. Allowlist not changed.
-- lan1/lan2 no carrier afterwards: [GLCT-1000BASEX.md](GLCT-1000BASEX.md#12-lan1-stuck-lowerlayerdown-module-left-in-sgmii-2026-12-11t2300-2345-1100-227).
+- lan1/lan2 no carrier afterwards: [GLCT-1000BASEX.md](GLCT-1000BASEX.md#12-lan1-stuck-lowerlayerdown-module-left-in-sgmii-2026-12-11t2300-23451100-227).

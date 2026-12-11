@@ -43,7 +43,6 @@
 - [MAINLINE-PORT.md](MAINLINE-PORT.md) — Linux 7.3 port of the OpenWrt RTL930x drivers (#16). Ops: [MAINLINE-NET-OPS.md](MAINLINE-NET-OPS.md).
 - [BOOT-TIME.md](BOOT-TIME.md) — power-on to forwarding: per-stage timeline from the console logs, long waits and cut candidates (#114).
 - [BUILD-SETTINGS.md](BUILD-SETTINGS.md) — build settings vs the RTL9303 CPU (MIPS 34Kc) (#27).
-- [KERNEL-BUMP.md](KERNEL-BUMP.md) — kernel bump research v7.3-rc6 to v7.4-rc1 (owner 2026-11-07).
 - [OPENWRT-BUMP.md](OPENWRT-BUMP.md) — OpenWrt bump b455c5b851 to main, phase 1 research.
 - [PLAIN-KERNEL-TESTS.md](PLAIN-KERNEL-TESTS.md) — board tests on the plain mainline kernel (`plain_campaign.py`).
 - [SW1-PANICS.md](SW1-PANICS.md) — sw1 kernel panics: evidence, candidate causes, test order (#186). Ops: [SW1-PANICS-TESTS-OPS.md](SW1-PANICS-TESTS-OPS.md).
@@ -70,7 +69,6 @@
 - [BOGUS-TRAFFIC-POLICY.md](BOGUS-TRAFFIC-POLICY.md) — non-legitimate traffic to drop in the ASIC before NAT/routing (#209).
 - [ER605-TO-1008-MINIMAL.md](ER605-TO-1008-MINIMAL.md) — minimal setup to replace the ER605 gateway (#215).
 - [SNMP-MIB-COMPARE.md](SNMP-MIB-COMPARE.md) — TP-Link JetStream MIB vs our `snmpd` (#79).
-- [HANDOVER.md](HANDOVER.md) — handover 2026-11-09 (state snapshot).
 - [history/README.md](history/README.md) — old campaigns and experiments, kept unchanged (NAT-HISTORY, NAT-STACKS, CAMPAIGN-PLAIN-7.4, old results of FASTEST-SETTINGS / OVERCLOCK / NAT); not comparable.
 - [CPU-PORT.md](CPU-PORT.md) — CPU port 28 registers, 1400 B ceiling, frame-size and clock sweeps (#148).
 - [GRO-CORRUPTION-149.md](GRO-CORRUPTION-149.md) — #149 `gro_list_prepare` panic: reconstructed RX/GRO paths, opt-in diagnostics (300-45), board plan.
