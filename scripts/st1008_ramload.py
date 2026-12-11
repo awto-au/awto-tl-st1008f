@@ -712,6 +712,9 @@ def main() -> int:
                        capture_output=True, text=True, timeout=30)  # local file scan, <2 s
     sys.stdout.write(r.stdout)
     log(f"boot_log_check exit {r.returncode} ({['CLEAN', 'UNKNOWN', 'ERRORS'][min(r.returncode, 2)]})")
+    if a.image.startswith("openwrt"):  # report only (#231)
+        from runtime_log_check import report_only
+        report_only(SWITCH_IP)
     if a.image == "uboot-mainline" and not a.stock_clocks:
         # fast SPI only when Linux will not run: under Linux it corrupted squashfs reads (#50)
         fast_clocks(con, a.cpu or FAST_CPU_E208, spi=not (a.then or a.chain_test))
@@ -758,6 +761,9 @@ def main() -> int:
                            capture_output=True, text=True, timeout=30)  # local file scan, <2 s
         sys.stdout.write(r.stdout)
         log(f"boot_log_check exit {r.returncode}")
+        if a.then.startswith("openwrt"):  # ssh is up after openwrt_stp; report only (#231)
+            from runtime_log_check import report_only
+            report_only(SWITCH_IP)
         return r.returncode
     if a.fast and a.image == "uboot-mainline":
         from serial_speed_test import go_fast  # imports this module; late import avoids a cycle

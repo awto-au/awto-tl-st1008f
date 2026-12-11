@@ -755,6 +755,12 @@ def cmd_check_log(extra: list[str]) -> int:
     return _script("boot_log_check.py", extra)
 
 
+@command("strict allowlist check of a running unit's logread + dmesg (#231); exit 3 = unreachable",
+         args="[--ip A.B.C.D ...] [--show-ok]", kind="check")
+def cmd_check_runtime_log(extra: list[str]) -> int:
+    return _script("runtime_log_check.py", extra)
+
+
 @command("host flash-write gate (#81): selftest, or check console lines (refuses writes over 0x0-0xDFFFF)",
          args="[--selftest | \"<cmd>\" ...]", kind="check")
 def cmd_flash_guard(extra: list[str]) -> int:
@@ -855,7 +861,7 @@ def _daemon_policy_pass() -> None:
 
 
 # no board contact, or read-only network checks that may target sw1 (#91)
-HOST_ONLY = {"storm-watch", "check-log", "flash-guard", "doc-check", "console-watch", "console-window",
+HOST_ONLY = {"storm-watch", "check-log", "check-runtime-log", "flash-guard", "doc-check", "console-watch", "console-window",
              "switch-check", "mode-watch", "switch-logs",
              "canary"}  # orchestrator: every board flow it spawns goes through dev.py/board_guard itself
 # Owner-approved management of a running switch over SSH (any unit, sw1 included): no power, console or flash.

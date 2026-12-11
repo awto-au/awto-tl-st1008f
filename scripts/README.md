@@ -119,6 +119,10 @@ End-to-end workflow: [../README.md#workflow](../README.md#workflow).
 - Purpose: strict allowlist check of console boots (U-Boot, OpenWrt, mainline, stock). Every line must match a reviewed regex in `boot_log_allowlist.txt`; DENY-word lines (warning/error/failed/timed out/-Exxx/panic/Call Trace/loop signature …) fail unless the entry cites `known #NN` (open defect) or `benign #NN` (reviewed harmless: a DENY word in a normal line).
 - Run: `scripts/boot_log_check.py [--boot -1 | --all] [--from-line N] [--show-ok]` (default: last boot in `logs/serial/st1008-console.log`).
 - Exit 0 clean, 1 UNKNOWN lines, 2 ERROR. Log: `tmp/logs/boot_log_check.log`.
+
+### runtime_log_check.py
+
+- Running-unit twin of boot_log_check (#231): `logread` + `dmesg -r` over ssh against `runtime_log_allowlist.txt`; `./dev.py check-runtime-log`. Exit 0/1/2, 3 = unreachable. Log `tmp/logs/runtime_log_check.log`; details docs/SYSLOG.md. Test: `scripts/test_runtime_log_check.py`.
 - Notes: after a shell prompt only kernel-timestamped lines are checked (our own command output is skipped); U-Boot replies to `md`/`rtk i2c` skipped; stack-dump lines fold into their WARNING/Oops. Benign DENY lines: #28; OpenWrt driver gaps: #29. `own address as source` (bridge loop) always fails.
 
 ### switch_power.py

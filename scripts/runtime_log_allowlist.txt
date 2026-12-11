@@ -1,0 +1,32 @@
+# runtime_log_check.py allowlist (logread + dmesg of a running unit). Format: `regex  # reason known #NN | benign #NN`.
+# Regex is a FULL match on `<facility>.<severity> <tag>: <message>` (kernel timestamp and [pid] stripped).
+# Every entry needs an issue: `known #NN` = open defect (still printed), `benign #NN` = reviewed harmless.
+# Only lines at warn or worse, or with a DENY word, are checked. Keep patterns tight; no bare `.*`.
+# #231 = the gate itself (reviewed-benign lines without an issue of their own).
+
+[runtime]
+# ---- userspace ----
+daemon\.err collectd: (plugin_load: plugin "\w+" successfully loaded\.|rrdtool plugin: RRASingle = true: creating only AVERAGE RRAs|Initialization complete, entering read-loop\.)  # collectd logs info at err level; benign #231
+daemon\.err collectd: Sleeping only \d+s because the next interval is [0-9.]+ seconds in the past!  # collectd interval overrun, seen once after boot while the clock is stepped; benign #231
+daemon\.info logread: Failed to send log data to 192\.168\.25\.11:514 via udp  # logd sends before the link is up at boot; the sink works afterwards (docs/SYSLOG.md); benign #231
+daemon\.warn netifd: Wireless module not found  # no radio on this board; benign #231
+daemon\.info lldpd: unknown policy field \d+ received on lan\d  # neighbour sends an LLDP-MED policy TLV lldpd does not decode; benign #231
+daemon\.warn st1008f-policy: bad-ip-header: chip default changed, live field is not drop \(class not written\)  # policy script finds the ASIC default already non-drop; known #231
+(kern|user)\.warn (kernel: )?urandom-seed: (Seeding with /etc/urandom\.seed|Seed file not found \(/etc/urandom\.seed\))  # first boot after a flash/fresh overlay has no seed yet; benign #231
+daemon\.warn st1008f-sfpwatch: lan\d phy \d+mC of rated \d+mC \(own-crit\): (WARN|ERR|still) .*  # SFP PHY temperature at >= 90 / 100 % of the module's own limit: real thermal finding, not suppressed; known #232
+daemon\.err st1008f-sfpwatch: lan\d phy \d+mC of rated \d+mC \(own-crit\): (WARN|ERR|still) .*  # as above, ERR level; known #232
+daemon\.warn st1008f-sfpwatch: lan\d: RX \d+ uW but no carrier for 3 checks: link down/up #\d+ since boot \(dry-run=0\)  # reset loop on a port with light but no carrier; known #200
+
+# ---- kernel ----
+kern\.warn kernel: rtl83xx-switch 1b000000\.switch: routes in table 57 are not offloaded  # st1008f-mgmt-fallback reply table, management traffic via the CPU only (same as the boot allowlist); known #194
+kern\.err kernel: rtl838x_eth 1b000000\.switch:ethernet eth0: Failed to create a device link to DSA switch 1b000000\.switch  # conduit is a child of the switch: link would be a cycle (boot allowlist); benign #28
+kern\.info kernel: Initrd not found or empty - disabling initrd  # no external initrd passed; benign #28
+kern\.info kernel: realtek-otto-watchdog 18003260\.watchdog: running at probe: kept, \d+ s timeout  # 300-15 watchdog kept across the handover; benign #166
+kern\.warn kernel: gpio_button_hotplug: loading out-of-tree module taints kernel\.  # OpenWrt package module; benign #28
+kern\.warn kernel: This architecture does not have kernel memory protection\.  # MIPS has no strict kernel RWX; benign #231
+kern\.warn kernel: overlayfs: upper fs does not support (tmpfile|RENAME_WHITEOUT)\.  # jffs2 overlay upper; benign #172
+kern\.warn kernel: The pptp conntrack helper is scheduled for removal\.  # OpenWrt netfilter module notice; benign #231
+kern\.warn kernel: Please contact the netfilter-devel mailing list if you still need this\.  # second line of the pptp notice; benign #231
+kern\.notice kernel: jffs2: jffs2_scan_eraseblock\(\): Magic bitmask 0x1985 not found at 0x[0-9a-f]+: 0x[0-9a-f]+ instead  # first boot after sysupgrade: fwtool trailer in the overlay; benign #212
+kern\.warn kernel: realtek-otto-pcs 1b000000\.switch:pcs: SerDes \d+: RX calibration did not pass after \d+ attempts: -\d+ \(repeats at debug level\)  # light but no 10G partner or calibration stuck; known #171
+kern\.err kernel: Aquantia AQR113C smbus:sfp-p\d:11: (timeout: processor-intensive MDIO operation|aqr_gen1_wait_processor_intensive_op failed: -\d+)  # AQR113C MDIO busy while hot; known #232

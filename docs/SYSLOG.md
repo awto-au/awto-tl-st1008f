@@ -23,3 +23,16 @@
 - Set on sw1 (`.48`) and sw2 (`.56`) 2026-12-09, both PASS. Config survives sysupgrade; a `sysupgrade -n` install needs the flow again.
 - Not covered: U-Boot and the kernel before `logd` starts (serial console on the bench unit).
 - Tests: `python -m unittest scripts/test_syslog_sink.py`.
+
+## Runtime log gate (#231)
+
+- `./dev.py check-runtime-log [--ip A.B.C.D ...]` = `scripts/runtime_log_check.py`; default unit = bench unit. Log `tmp/logs/runtime_log_check.log`.
+- Source: `logread` + `dmesg -r` over ssh, read-only (BusyBox dmesg has no `-l`; `-r` gives `<N>` levels). Sink files carry no severity, so they are not used.
+- Gated line: severity warn/err/crit/alert/emerg, or a DENY word from `boot_log_check.py`. Info lines without a DENY word pass.
+- Allowlist `scripts/runtime_log_allowlist.txt`, section `[runtime]`: regex fullmatch on `<facility>.<severity> <tag>: <message>` (kernel timestamp and `[pid]` stripped). Entry without `known #NN` / `benign #NN` is refused at load.
+  - `known` = open defect, printed every run (not suppressed); `benign` = reviewed harmless.
+  - Not listed: err+ or DENY word = ERROR, else UNKNOWN.
+- Exit: 0 clean, 1 UNKNOWN, 2 ERROR, 3 unit unreachable (3 ssh tries, 5 s connect cap each, 5 s pause; a rebooting unit is not waited for).
+- dmesg lines already in logread are not counted twice.
+- Report only at the end of `ramload ... openwrt*` and `openwrt-sysupgrade-ssh` (never fails the flow until the owner decides).
+- Tests: `python -m unittest scripts/test_runtime_log_check.py`.
