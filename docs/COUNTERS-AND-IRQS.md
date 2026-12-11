@@ -142,7 +142,9 @@ SDK bit map of `ISR_GLB`; driver state in the last column (`otto_dsa.c` probe: `
 - DOM: `ethtool -m lanN` prints flags (bias/power/temp/vcc high/low alarm and warning); hwmon `sfp_pN` has `*_alarm` files (20 per module on sw2 lan2). Level only, nothing counts alarm transitions.
 - Link-state IRQ: link change on the 8 SFP cages is interrupt driven (IRQ 23) with phylink/PHY poll as the second path; unlike US-48 #227 the polling gap is smaller here. Latency per port type is unmeasured.
 
-## 5. Plan (ranked, nothing implemented)
+## 5. Plan (ranked)
+
+Status: items 1-8 written as `openwrt/patches/300-66`..`300-70` (2026-12-12), not yet built or run; see "Implemented" below. Item 9 open.
 
 Order = value per effort. "Upstream" = shape accepted by netdev/DSA reviewers (standard ops/fields) vs vendor names.
 
@@ -162,7 +164,26 @@ Order = value per effort. "Upstream" = shape accepted by netdev/DSA reviewers (s
 - Item 4 interacts with #186 (shared-line spurious IRQ source unknown): keep behind a debugfs switch, default masked, until the 8 spurious IRQs are attributed.
 - Every counter added: one source of truth (the driver struct), shown by ethtool -S, mirrored by debugfs, and the `ip -s` fields filled only from standard classes.
 
+### Implemented (code only, unbuilt)
+
+- **300-66** (items 1, 2; `otto_stats.c/h`):
+  - stats64: `rx_length_errors` = undersize + oversize + fragments + jabbers + LengthFieldError; `rx_frame_errors` = FramingErrors + symbol errors; `rx_errors` = crc + length + frame. `rx_dropped` unchanged (DropEvents).
+  - eth-mac: FrameTooLongErrors, InRangeLengthErrors, FramesLostDueToIntMACRcvError (= rx_MacDiscards). eth-ctrl: MACControlFramesTransmitted/Received.
+  - `ethtool -S` vendor list: accumulated u64; names unchanged.
+  - Not mapped: FalseCarrierTimes (RX PHY event, not TX carrier sense); OutOfRangeLengthField and AlignmentErrors (no separate counter); `rx_missed_errors`.
+- **300-67** (items 3 switch side, 6, 8 link part; `otto_dsa.c/h`, `otto_stats.c`, `otto_tc.c`, `otto_qos.c`):
+  - Switch IRQ: `irq`, `irq_no_link_chg`, `irq_link_chg` on the CPU port: `ethtool -S eth0` as `s00_p28_*`.
+  - Per lan: `link_irq_up`, `link_irq_down` (IRQ bits by latched link state), `tx_queueN_drops`.
+  - Queue drops: counter is 16 bits (SDK mask 0xFFFF); the 50 ms drops poll now runs for every port, not only offloaded qdiscs.
+  - debugfs `realtek_otto_stats/port_counters`: same counters + per-port `PARSER_DROP_REASON` raw code. Drop-reason counters have no per-port selector: stay global.
+- **300-68** (items 3 NIC side, 7; `rtl838x_eth.c/h`): `ethtool -S eth0` + debugfs `rteth/stats`: NIC IRQ runs, per ring rx-done vs rx-runout, frames, alloc failures, dropped, errors, NAPI budget-full polls, zc and foreign-reclaim mirrors; per TX ring packets, bytes, busy, pad/map failures, pending; tx timeouts (now also a warning line), reset runs/failures.
+- **300-69** (item 4, default off): `rtl_otto_dsa.glb_irq=1` or debugfs `realtek_otto_stats/glb_irq` (write 1/0). Unmasks SERDES_LINK_FAULT_P, OAM_DYGASP, TM_HIGH/LOW, AUTO_REC, ROUT_PBUF, ROUT_L2_NTFY_BUF, SDS_RX_SYM_ERR; count + rate-limited warning; a source over 100/s is masked again. sw2 first.
+- **300-70** (item 5, default off): `rtl_otto_dsa.mac_err_poll=1`. 1 s read-only poll of FIFO/descriptor/token flags (per-port 0->1 edges, `mac_*` in `ethtool -S`), TXERR_CNT, AUTO_REC flags, 0x660; FIFO overflow edges fill `rx/tx_fifo_errors`; raw words in debugfs `mac_errors` (sticky / clear-on-read check).
+- Item 8 not done: SerDes fault count needs 300-69; SFP state-machine retries, sfpwatch resets, DOM alarm transitions.
+
 ## Decisions for the owner
+
+Decided 2026-12-12 (#235 coordinator comment): 1 = DropEvents only; 2 = sw2 first, count + log only; 3 = keep vendor names and add the standard fields.
 
 1. `rx_dropped` today = DropEvents. Add policy drops (`dot1dTpPortInDiscards`, `rx_MacDiscards`) to it, or keep policy drops out of `ip -s`?
 2. Unmask the masked ISR_GLB sources (plan item 4) on sw2 before the sw1 spurious-IRQ source is known?
