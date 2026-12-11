@@ -26,6 +26,7 @@
 - [UBOOT-REFERENCE.md](UBOOT-REFERENCE.md) — stock U-Boot: source match, `rtk` commands, bring-up path, datapath registers.
 - [UBOOT-FUNCMAP.md](UBOOT-FUNCMAP.md) — SDK function addresses in the stock loader.
 - [UBOOT-MAINLINE.md](UBOOT-MAINLINE.md) — our mainline U-Boot port (#23).
+- [UBOOT-LINUX-SHARED.md](UBOOT-LINUX-SHARED.md) — U-Boot/Linux shared source: what is shared, what is duplicated, register-header sharing plan (#83, #102).
 - [RTK-COMMANDS.md](RTK-COMMANDS.md) — `rtk` command parity, stock vs ours.
 - [SW-DEFAULTS.md](SW-DEFAULTS.md) — stock switch defaults in our `rtk network on`: reg-diff vs stock, per-row verdict (#80).
 - [SDS-TOOLS.md](SDS-TOOLS.md) — SerDes test tools `rtk sds` (#74).
