@@ -76,7 +76,7 @@ Built into rc6u; results below. Tables above = before.
    - `netwin:` line: new tokens `last N first;` and `N no light;` (allowlist updated). `bootsel` prints the RAM word (`netwin last cage:`).
    - Expected: oneshot with cage 5 linking after dark cages 1-4: 9.7-11.4 s -> about 0.3 s (DDM read) + cage 5 link from the 2nd boot on; first boot after a power cut: dark fibre cages save 2.5 s each, copper/DAC cages without partner still cost 3 s / 2.5 s.
 2. ESC window 2 s -> 1 s (`bootsel.c BOOTDELAY`): every chained boot. Expected -1.0 s at every stage after `window over`. M2 / oneshot window stays 6 s.
-3. RSTP: `ustp` in the image (`build_openwrt.py` SEED), uci `network.switch`: `stp 1`, `stp_proto rstp`, `forward_delay 4`, `max_age 6` (`90-st1008f-defaults`, ramload `openwrt_stp`). ustpd rejects `forward_delay` < 4 s and `2 x (fd - 1) < max_age`, so 2 s is no longer possible. `stp_state` reads 2 (user STP) instead of 1; every checker accepts 1 or 2.
+3. RSTP: `ustp` in the image (`build_openwrt.py` SEED), uci `network.switch`: `stp 1`, `stp_proto rstp`, `forward_delay 4`, `max_age 6` (`95_st1008f_rstp` in every image, `90-st1008f-defaults`, ramload `openwrt_stp`; ustpd needs `openwrt/ustp/patches/100-*`, [OPENWRT-BUMP.md](OPENWRT-BUMP.md#build-rc6u-sw2-flashed-2026-12-12t10371100-114-235)). ustpd rejects `forward_delay` < 4 s and `2 x (fd - 1) < max_age`, so 2 s is no longer possible. `stp_state` reads 2 (user STP) instead of 1; every checker accepts 1 or 2.
    - Expected: port to another RSTP bridge (sw1 <-> sw2) forwards after the proposal/agreement handshake (< 1 s); port to a host: edge after MigrateTime 3 s; port to a legacy-STP bridge: 2 x fd = 8 s (was 4 s). No ustpd running = kernel STP with the same timers (8 s).
    - Loop safety: `st1008f-linkcheck` (S19) still removes looped cages before netifd (S20); ustpd starts at S15.
 
@@ -85,6 +85,16 @@ What to measure (sw2, `scripts/boot_timeline_console.py --summary --last 5` afte
 - oneshot, 2nd+ boot: `netwin scan result` minus `network on` < 1 s when the last cage links; `netwin:` line shows `last N first;` and `no light` for dark fibre cages.
 - RSTP: `first lanN Link Up` -> `first port forwarding` per port kind (sw1 link, host link, house-switch link); `logread | grep ustpd` (a rejected timer config logs `Bridge Forward Delay must be ...`); `cat /sys/class/net/switch/bridge/stp_state` = 2; `bridge link` port states.
 - `uboot-chain-env prompt`: ESC caught in the 1 s window (PASS line), 3 runs.
+
+## Results rc6u, sw2 (2026-12-12)
+Conditions: sw2, slider M1, U-Boot `20261212-100625`, rc6u slots a+b, CPU 1325 / DDR 662; sw1 still rc6s (kernel STP). `boot_timeline_console.py`.
+- ESC prompt: 3/3 PASS, window seen 1.5 s after reboot, prompt 0.0 s after ESC.
+- plain (n=3, median): `window over` 3.5 -> 2.5, kernel entered 7.0 -> 6.0, linkcheck verdict 19.6, netifd first port 23.5, first port forwarding 28.3 (rc6t 31.6; 27.4 / 28.3 / ~28.5 per boot).
+- oneshot boot 1 (no last-cage record): scan 1, 2, 3 (empty), 4 then cage 5 = 11.7 s after `network on`. Boot 2: `last 5 first;`, 1.5 s after `network on` (target < 1 s: lasers off + DDM read of 8 cages); kernel entered 25.3 -> 15.1, first forwarding 46.3 -> 37.2.
+  - No `no light` token: cages 1, 2, 4 are copper (tried, 3 s each), no dark fibre on sw2.
+- RSTP: `stp_state` 2, ustpd running, 0 ustpd timer/`get_port_file` errors, `uci` 4 / 6 after `95_st1008f_rstp`. sw2-lan7 (second link to sw1) blocking in steady state; root swaps sw2-lan7/sw2-lan5 at boot with at most one forwarding at a time.
+  - Port link-up to forwarding (kernel log, legacy-STP or unknown peers): sw2-lan5 (sw1, kernel STP) 3.1-3.2 s (0.35 s once); sw2-lan1 (US-48) 4.1-8.6 s; sw2-lan6 / sw2-lan8 3.3-8.6 s; sw2-lan2 2.2-2.9 s.
+  - RSTP-to-RSTP (sw1 <-> sw2, < 1 s expected): not measured, sw1 not on rc6u.
 
 ## Cut candidates (each needs a hardware test after the build)
 1. netwin scan (oneshot / M2 only; oneshot adds 16.3 s before the kernel vs plain, 9.7-11.4 s of it scan when early cages have no partner):

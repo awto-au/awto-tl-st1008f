@@ -516,6 +516,15 @@ def mdio_netlink_version() -> None:
                                              "  DEPENDS:=+kmod-libphy\n  VERSION:=$(PKG_VERSION)-r$(PKG_RELEASE)\n"))
 
 
+def ustp_patches() -> None:
+    """openwrt/ustp/patches -> package/network/services/ustp/patches (#114: our kernel has no brport bpdu_filter)."""
+    dst = TREE / "package/network/services/ustp/patches"
+    dst.mkdir(exist_ok=True)
+    for p in sorted((ROOT / "openwrt/ustp/patches").glob("*.patch")):
+        shutil.copy2(p, dst)
+        log(f"ustp: {p.name}")
+
+
 def overlay_73() -> None:
     pin = git("rev-parse", "HEAD", cwd=OWRT_PIN)
     if pin != OWRT_COMMIT:
@@ -973,6 +982,7 @@ def main() -> int:
         return 1
     if a.kernel == "mainline":
         mdio_netlink_version()
+    ustp_patches()
     disk_check("config", comment)
     if config(a.kernel, default_boot_files(a.default_boot)):
         return 1

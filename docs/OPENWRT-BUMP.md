@@ -475,3 +475,14 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 - Image `tmp/openwrt-7.4-a16b-rc6t-flash-sysupgrade.bin` 11,797,168 B, md5 `d0fe061c0987ba79d32aca8cbba8d32a`; sw2 slot a then b (`openwrt-sysupgrade-ssh`, b needed one rerun after the `/tmp/sysupgrade.conffiles` transient). sw1 not flashed.
 - Runtime gate: collectd `rrd_update_r failed: <path>: opening '<path>': No such file or directory` (x1 per boot, varies by boot) does not match the #231 allowlist line (which lacks the `opening` part); same boot race, allowlist change proposed in #114 comment, not applied.
 - Timings: [BOOT-TIME.md](BOOT-TIME.md).
+
+## Build rc6u, sw2 flashed (2026-12-12T10:37+11:00, #114, #235)
+
+- rc6t + #114 owner cuts (RSTP via ustpd, `forward_delay 4`, `max_age 6`) + #235 counters 300-66..300-70 (300-69/300-70 default off). Recipe: `build-openwrt --kernel mainline --flash --tag=-a16b-rc6u-flash` (334 s incremental).
+- Image `tmp/openwrt-7.4-a16b-rc6u-flash-sysupgrade.bin` 11,797,168 B, md5 `4a56575797f4e75564a99d8c44709e7f`; sw2 slot b then a (`openwrt-sysupgrade-ssh`, both PASS, runtime gate CLEAN). sw1 not flashed (rc6s).
+- First rc6u build (md5 `5f0334e7`, sw2 slot a, replaced) had no working RSTP:
+  - Our 7.4 kernel has no `brport/bpdu_filter` (OpenWrt generic 710 not ported; it does not apply to 7.4). ustpd read -1 into a `bool` = BPDU filter on for every port: no BPDUs sent or processed, every port forwarding after 3.8 s.
+  - Result on sw2: sw2-lan5 and sw2-lan7 (both to sw1) forwarding together, own-MAC frames back on both, multicast storm guard tripped 1 s; sw1 (kernel STP) broke the loop.
+  - Fix: `openwrt/ustp/patches/100-bpdu-filter-missing-knob-means-off.patch` (missing knob = no filter, read error not "on"), copied by `build_openwrt.py ustp_patches()`.
+- Kept configs had `forward_delay 2` and no `stp_proto`: `90-st1008f-defaults` is only in `--default-boot` images. New `openwrt/linkcheck/files/etc/uci-defaults/95_st1008f_rstp` (every image, every new overlay) sets `stp_proto rstp`, 4 / 6.
+- Tests: [BOOT-TIME.md](BOOT-TIME.md#results-rc6u-sw2-2026-12-12), [COUNTERS-AND-IRQS.md](COUNTERS-AND-IRQS.md#test-rc6u-sw2-2026-12-12).

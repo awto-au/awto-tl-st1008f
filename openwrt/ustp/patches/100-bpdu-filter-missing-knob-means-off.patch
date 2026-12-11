@@ -1,0 +1,26 @@
+--- a/netif_utils.c	2026-10-28 21:08:43.000000000 +1100
++++ b/netif_utils.c	2026-12-12 10:25:44.980113814 +1100
+@@ -178,6 +178,12 @@
+ 
+ int get_bpdu_filter(char *if_name)
+ {
++	char path[PATH_MAX];
++
++	/* kernel without the OpenWrt bridge BPDU filter knob (generic 710): no filter */
++	snprintf(path, sizeof(path), SYSFS_CLASS_NET "/%s/brport/bpdu_filter", if_name);
++	if (access(path, R_OK))
++		return 0;
+ 	return get_port_file(if_name, "bpdu_filter");
+ }
+ 
+--- a/bridge_track.c	2026-10-28 21:08:43.000000000 +1100
++++ b/bridge_track.c	2026-12-12 10:25:44.980213367 +1100
+@@ -263,7 +263,7 @@
+             changed = true;
+         }
+ 
+-	bpdu_filter = get_bpdu_filter(prt->sysdeps.name);
++	bpdu_filter = get_bpdu_filter(prt->sysdeps.name) > 0;	/* -1 (read error) is not "filter on" */
+ 	if (bpdu_filter != prt->bpduFilterPort) {
+ 	    CIST_PortConfig cfg = {
+ 		    .bpdu_filter_port = bpdu_filter,

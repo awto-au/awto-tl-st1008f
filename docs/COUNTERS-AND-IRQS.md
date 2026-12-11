@@ -144,7 +144,7 @@ SDK bit map of `ISR_GLB`; driver state in the last column (`otto_dsa.c` probe: `
 
 ## 5. Plan (ranked)
 
-Status: items 1-8 written as `openwrt/patches/300-66`..`300-70` (2026-12-12), not yet built or run; see "Implemented" below. Item 9 open.
+Status: items 1-8 in `openwrt/patches/300-66`..`300-70`, built into rc6u and run on sw2 (2026-12-12); see "Implemented" and "Test" below. Item 9 open.
 
 Order = value per effort. "Upstream" = shape accepted by netdev/DSA reviewers (standard ops/fields) vs vendor names.
 
@@ -164,7 +164,7 @@ Order = value per effort. "Upstream" = shape accepted by netdev/DSA reviewers (s
 - Item 4 interacts with #186 (shared-line spurious IRQ source unknown): keep behind a debugfs switch, default masked, until the 8 spurious IRQs are attributed.
 - Every counter added: one source of truth (the driver struct), shown by ethtool -S, mirrored by debugfs, and the `ip -s` fields filled only from standard classes.
 
-### Implemented (code only, unbuilt)
+### Implemented (rc6u)
 
 - **300-66** (items 1, 2; `otto_stats.c/h`):
   - stats64: `rx_length_errors` = undersize + oversize + fragments + jabbers + LengthFieldError; `rx_frame_errors` = FramingErrors + symbol errors; `rx_errors` = crc + length + frame. `rx_dropped` unchanged (DropEvents).
@@ -180,6 +180,20 @@ Order = value per effort. "Upstream" = shape accepted by netdev/DSA reviewers (s
 - **300-69** (item 4, default off): `rtl_otto_dsa.glb_irq=1` or debugfs `realtek_otto_stats/glb_irq` (write 1/0). Unmasks SERDES_LINK_FAULT_P, OAM_DYGASP, TM_HIGH/LOW, AUTO_REC, ROUT_PBUF, ROUT_L2_NTFY_BUF, SDS_RX_SYM_ERR; count + rate-limited warning; a source over 100/s is masked again. sw2 first.
 - **300-70** (item 5, default off): `rtl_otto_dsa.mac_err_poll=1`. 1 s read-only poll of FIFO/descriptor/token flags (per-port 0->1 edges, `mac_*` in `ethtool -S`), TXERR_CNT, AUTO_REC flags, 0x660; FIFO overflow edges fill `rx/tx_fifo_errors`; raw words in debugfs `mac_errors` (sticky / clear-on-read check).
 - Item 8 not done: SerDes fault count needs 300-69; SFP state-machine retries, sfpwatch resets, DOM alarm transitions.
+
+### Test rc6u, sw2 (2026-12-12)
+Conditions: sw2, rc6u slot a, uptime 1-8 min, 300-69/300-70 default off. Commands read-only except the glb_irq toggle.
+- `ethtool -S eth0`: 45 counters (NIC IRQ, per-ring done/runout/frames/drops/zc, per-TX-ring, `s00_p28_irq*`); was "no stats" before.
+- `ip -s -s link show lan5`: `RX errors: length crc frame fifo overrun` filled (length 1 after the rc6u0 loop boot).
+- `ethtool -S lanN --groups eth-mac`: FramesLostDueToIntMACRcvError, InRangeLengthErrors, FrameTooLongErrors present; `--groups eth-ctrl`: MACControlFramesTransmitted/Received present.
+- `ethtool -S lanN`: `link_irq_up/down`, `tx_queue0..7_drops`; debugfs `realtek_otto_stats/{drop_counters,glb_irq,port_counters}`, `rteth/stats`.
+  - `link_irq_up` 6-17 per port at uptime 8 min (boot + `network restart` link bounces; not compared with link events yet).
+- `/proc/interrupts` `ERR`: 5 and 8 on two boots (same order as the 8 per boot of #186); 300-66..68 add no IRQ source.
+- 300-69, one bounded run: `echo 1 > glb_irq`, 60 s, read, `echo 0`:
+  - serdes_link_fault: 101 counts at once (status `0xfffefe`), storm guard masked it (storms 1); serdes_rx_sym_err: 101 (status `0x424`), masked. Both fire at once on unmask: the per-SerDes status is not cleared by the handler (needs the SerDes-side W1C before item 8 can count faults).
+  - oam_dying_gasp, thermal_high_low, auto_recover, rout_pbuf, rout_l2_ntfy_buf: 0.
+  - IRQ 23 (`rtldsa-link-state`, shared) +101; `ERR` 8 -> 10; 12 rate-limited warning lines; `echo 0` disables all. Stays default off.
+- 300-70: not enabled.
 
 ## Decisions for the owner
 

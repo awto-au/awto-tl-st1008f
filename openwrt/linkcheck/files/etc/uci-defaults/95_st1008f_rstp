@@ -1,0 +1,11 @@
+#!/bin/sh
+# Every image, every new overlay (kept config included): bridge STP via ustpd RSTP (owner 2026-12-12, #114).
+# ustpd rejects forward_delay < 4 and 2 x (fd - 1) < max_age: 4 / 6. Same lines as default-boot 90-st1008f-defaults.
+uci -q batch <<EOF
+set network.switch.stp='1'
+set network.switch.stp_proto='rstp'
+set network.switch.forward_delay='4'
+set network.switch.max_age='6'
+commit network
+EOF
+exit 0
