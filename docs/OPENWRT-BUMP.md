@@ -460,3 +460,11 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 - Both slots read back identical to the image head; booted a, `good a, trial -`, switch-check rc 0, lan1 (GLC-T clone) 1G up on 1000base-x, lan2 up.
 - U-Boot `20261211-210216` (GLC-T media 0x04) installed on sw1 + sw2 with `uboot-chain-install-ssh`, read-back PASS (md5 `d72e7334e5a0b49c7ccf49b61af42c22`).
 - `check-log` reads the sw2 console only (sw1 has no serial): CLEAN, ok 809.
+
+## sw1 flashed to the rc6s image (2026-12-11T23:51+11:00, #227, #73)
+
+- Image `tmp/openwrt-7.4a16b-rc6s-sysupgrade.bin` (md5 `5e21297cf80d2d2c1b942e8cb46bfc90`, 300-57 forced mode 0x8) written to sw1 slot b then slot a (`openwrt-sysupgrade-ssh --image`, config kept, backups in `private/sysupgrade-backup/192.168.25.48-*`); second run hit the `/tmp/sysupgrade.conffiles` transient once, rerun passed. Both units now rc6s.
+- First 11,000,000 B of firmware_a and firmware_b = image prefix (md5 `7a85862c0bb4b6619349b8b5a44f1c30`); booted a, `good a, trial -`.
+- U-Boot `20261211-232341` (md5 `0d560e334aa8ae22b43b0fdd63dcb8e5`) installed on sw1 with `uboot-chain-install-ssh`, read-back PASS; both units same.
+- `check-runtime-log` after the slot-a boot: ERROR x1 `collectd rrdtool plugin: rrd_update_r failed ... memory-slab_recl.rrd: No such file` (boot-time race, not on sw2); slot-b boot CLEAN. Allowlist not changed.
+- lan1/lan2 no carrier afterwards: [GLCT-1000BASEX.md](GLCT-1000BASEX.md#12-lan1-stuck-lowerlayerdown-module-left-in-sgmii-2026-12-11t2300-2345-1100-227).

@@ -137,4 +137,7 @@ Conditions: sw2 (bench, 192.168.25.56), slot b image 300-57 (rc6r), copper link 
   - Flash reboot from the stuck module (reg 27 `0x8084`): lan1 `inband/1000base-x`, link 1G/Full about 8 s after attach, reg 27 `0x8088`. No power cycle.
   - Plain software reboot: lan1 up 1G/Full, reg 27 `0x8088`, `lost SGMII` 0, `check-log` CLEAN (ok 409).
   - `--oneshot` reboot (`m2_boot_observe.py`): lan1 up 1G/Full, reg 27 `0x8088`, reg 17 `0xac4c`, `lost SGMII` 0, `check-log` CLEAN (ok 319). U-Boot `netwin` still prints cage 1 "no link in 3001 ms" (cage 5 wins the scan); U-Boot-side link of cage 1 not investigated.
-- Not shown: true module power-on (relay unreachable), sw1 (still U-Boot `20261211-210216` + rc6r image, owner-gated).
+- Not shown: true module power-on (relay unreachable).
+- sw1 (lab, 192.168.25.48), 2026-12-11T23:48-23:55+11:00, owner-approved: rc6s in slot b then a, U-Boot `20261211-232341` installed (read-back md5 `0d560e334aa8ae22b43b0fdd63dcb8e5`), no console.
+  - lan1 is the clone `GLC-T-TX` (not quirk-matched): stays host `inband/sgmii`, module reg 27 `0x8084`; the fix does not apply to it. lan3 (clean GLC-T) up 1G on 1000base-x.
+  - After the reboots lan1 (reg 17 `0x8140`, copper down) and lan2 (FS SFP-10G-T, AQR113C, `10gbase-r`) have no carrier; cabling map 21:26 had both up. `lost SGMII` 0. Cause not established (no cabling change by us; partner side open).
