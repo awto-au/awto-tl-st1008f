@@ -410,3 +410,12 @@ Open items needing an owner decision:
 - Default build pin = OpenWrt `a16b5d82d7` + Linux v7.4-rc6; series `openwrt/patches/` (a16b rebase). No flash-layout, U-Boot or A/B change.
 - Both units run the a16b rc6r image (r39096-a16b5d82d7, slots a+b; sw1 flashed 2026-12-11, #227). Details: [OPENWRT-BUMP.md](OPENWRT-BUMP.md).
 - Both units chained U-Boot `20261211-210216` since 2026-12-11 (#227, #73): GLC-T 1000BASE-X twin (`rtk_sfpmode.c`), slot md5 `d72e7334e5a0b49c7ccf49b61af42c22` (slot CRC32 `8b5ef3ca`), read back from `mtd4` over ssh on both, no reboot. Supersedes the `20261211-173243` pin above.
+
+## Verify chained U-Boot 20261211-210216 on sw2, 2026-12-11 (#227, #223, #221)
+
+- Conditions: slider M1, sw2 software `reboot` x2 via `scripts/m2_boot_observe.py` (plain, then `--oneshot` for the network window); image 300-57 (rc6r); sw1 untouched; no relay, no cabling change.
+- Banner `U-Boot 2026.07-st1008f-e72de84-dirty (Dec 11 2026 - 21:02:15 +1100)`; `TX slot` lines: 0 in both boots (#223).
+- `check-log --boot -1`: CLEAN both boots (ok 419 / 422, UNKNOWN 0, ERROR 0); `Mode:`, `Boot:`, `netwin:` (oneshot boot), `bootsel:` lines allowlisted (#221).
+- Linux: slot b, bootstate good b, trial none; `lost SGMII` in dmesg: 0 on both boots.
+- Links, plain boot: lan1 1G, lan2 1G, lan5/lan7/lan8 10G, all up.
+- Links, oneshot boot: lan2 1G, lan5/lan7/lan8 10G up; **lan1 (GLC-T MTC106630, Marvell 88E1111 PHY) stays `lowerlayerdown`** 3+ min after boot and after `ip link set lan1 down/up`; U-Boot `netwin` scan also reported cage 1 "no link in 3009 ms". Only 2 boots, 1 of each kind: not yet attributable to the oneshot path vs GLC-T flakiness.
