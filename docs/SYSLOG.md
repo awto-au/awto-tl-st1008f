@@ -13,6 +13,9 @@
 - Firewall: none active on lizard (firewalld off, iptables INPUT ACCEPT); nothing to open. If one is enabled, allow 514/udp (+tcp) from `192.168.25.0/24` only.
 - Rebuild (needs sudo on lizard): install `20-remote-receiver.conf` to `/etc/rsyslog.d/`, `awto-syslog.logrotate` to `/etc/logrotate.d/awto-syslog`, `awto-syslog.tmpfiles` to `/etc/tmpfiles.d/awto-syslog.conf`; `systemd-tmpfiles --create`, `rsyslogd -N1`, `systemctl restart rsyslog`.
 
+- Rule lost once: 2026-12-10 13:45 the awto-terminal `lizard_monitor.py` redeploy overwrote `20-remote-receiver.conf` with the house copy; sw1/sw2 logs then landed in `/var/log/remote/<ip>/` (no data lost) until restored 2026-12-11 23:27. Source of truth for the deploy now carries the rule: awto-terminal `hosts/lizard/files/monitoring/rsyslog-remote.conf` (19ba7de). Check: `logger -t syslog-path-test x` on a unit, then grep the day file.
+- Switch syslog timestamps are UTC (no TZ set): 11 h behind lizard's AEDT stamps.
+
 ## Senders
 
 - `./dev.py openwrt-syslog [--ip A.B.C.D]`: `system.@system[0].log_ip=<lizard>`, `log_port=514`, `log_proto=udp`, `uci commit system`, `log` restart, test line (re-sent each second until it lands), PASS when the token is in the sink file (read over ssh).
