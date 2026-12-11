@@ -51,6 +51,7 @@
 - [LAN4-FLAP-207.md](LAN4-FLAP-207.md) — sw2-lan4 1G flap: partner reboot, not a sw2 fault (#207).
 - [OPENWRT-BUILD.md](OPENWRT-BUILD.md) — local OpenWrt build (#73). Ops: [OPENWRT-BUILD-OPS.md](OPENWRT-BUILD-OPS.md).
 - [STORM-PROTECTION.md](STORM-PROTECTION.md) — storm control + loop detection in the switch hardware, U-Boot and Linux defaults (#111). Ops: [STORM-PROTECTION-OPS.md](STORM-PROTECTION-OPS.md).
+- [COUNTERS-AND-IRQS.md](COUNTERS-AND-IRQS.md) — audit: per-port MIB, error flags, interrupt sources, ring and SFP counters: exposed vs missing, ranked plan (#235).
 - [MONITORING.md](MONITORING.md) — 1 s trends in Prometheus + Grafana on lizard: SNMP + switch sensor daemon, costs (#115).
 - [SYSLOG.md](SYSLOG.md) — remote syslog to TrueNAS (decommissioned 2026-12-07): receiver app, file layout, `openwrt-syslog` flow (#115).
 - [CANARY.md](CANARY.md) — `./dev.py canary`: regression run on sw2 (flash image + plain kernel), baseline, what each check protects, what is not covered.
