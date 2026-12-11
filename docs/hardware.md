@@ -135,7 +135,8 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
 | PHY unreadable | carrier 1, copper PHY seen before, temp unreadable | 3 checks (15 s) |
 
 - No rx-silence trigger (owner 2026-12-07, #206): link state is the only reset signal; an idle but healthy port (US-48 ge1 partner) was reset every ~25 s. Hung module = link state + PHY readable + DDM.
-- No reset cap. Spacing per port = the detection time of the trigger (15 s): counters restart at zero after a reset. Each reset logs `link down/up #k since boot` (k = resets of that port; state `/tmp/st1008f-sfpwatch/<port>.nres`).
+- Spacing per port = the detection time of the trigger (15 s): counters restart at zero after a reset. Each reset logs `link down/up #k since boot` (k = resets of that port; state `/tmp/st1008f-sfpwatch/<port>.nres`).
+- Back-off (#200): after 4 resets of one port with no carrier return in between (`GIVEUP`, 4 x 15 s = 60 s of tries) the port is not reset again; one `info` line `giving up on lanN until carrier returns or manual reset`. Carrier 1 (PHY trigger: carrier 1 and PHY readable) or admin down/up clears the count and watching resumes. State `<port>.cres`, `<port>.gaveup`; tests `scripts/test_sfpwatch.py` (8).
 - Skipped: admin-down ports; the management path (default-route port, or last carrier-up member of its bridge) while its carrier is up (logged once). ERR temperature does not block a reset.
 - Cannot: tell a dead partner from a failed module; power-cycle a module.
 - Light-but-no-carrier loop on a partner-down port (#208): sw2-lan6 (SR, partner woomera enp0s2 10G, MAC in FDB when up) while the partner cycled (awto-unvr ddr-boot-sweep), captures 2026-12-08 15:11-15:44 +11:00, rc6g:

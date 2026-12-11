@@ -59,7 +59,15 @@ Reference for where boot time goes and which waits can be cut. Table regenerated
 - From 14.96 to 21.6 a loop runs `/etc/init.d/<svc> enabled` for about 35 services, 0.1-0.2 s each (6.6 s), concurrent with S19-S21. Caller not identified yet.
 - Boot order from console and stamps agree: linkcheck verdict at console 24.3 = kernel 17.0 s.
 
-## Cut candidates (no firmware changed yet; each needs a hardware test after the build)
+## Cuts in rc6t (#114; measured below)
+- `firewall` back to START=21 (after network): the move existed in `AFTER_NETWORK` but its glob matched nothing after a tree reset (`root/` unpacked source gone); now falls back to the packaged copy (`.pkgdir`). Loop safety unchanged: `st1008f-linkcheck` and `st1008f-mode` stay START=19 before network (S20).
+- The `<svc> enabled` loop = `sysupgrade -b` in `st1008f-cfgslot` (`save_detached` at boot, plus `sysupgrade -l` for the hash): 35 `/etc/init.d/<svc> enabled` calls, 0.1-0.2 s each. Boot save now waits for a forwarding bridge port (poll 1 s, limit 30 s, then runs anyway); the post-commit reload save is immediate.
+- Not done: crng wait (no safe earlier seed identified: `urandom_seed` does not credit entropy and runs at S99); netwin scan; ESC window 2 s to 1 s; STP timers (owner decisions pending).
+
+- Measured (sw2, plain `reboot`, rc6t slot b, 2026-12-12; one boot vs median of 5 rc6s boots 2026-12-11; spread < 0.5 s): linkcheck verdict 24.2 to 20.1, netifd first port 29.1 to 23.8, first port forwarding 36.3 to 31.6 (-4.7 s). Kernel entry, procd init unchanged (7.0, 14.7). Boot `sysupgrade -b` now starts at kernel 25.9 s (was concurrent with S19-S21); `S21firewall` takes 7.6 s while it runs (off path).
+- A plain boot straight after a sysupgrade boot that was not yet confirmed runs the SPI at 25.5 MHz (`bootsel: earlier boot not confirmed`): kernel entry 13.9 instead of 7.0; not a valid timeline sample.
+
+## Cut candidates (earlier analysis)
 1. netwin scan (oneshot / M2 only; oneshot adds 16.3 s before the kernel vs plain, 9.7-11.4 s of it scan when early cages have no partner):
    - Try the cage that linked last time first (record page word, like the NWRQ word) then the rest; saves the dead 3 s waits.
    - Skip fibre cages with RX_LOS asserted (no light = no partner, link cannot come); copper cages keep the 3 s wait.

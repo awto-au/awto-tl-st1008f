@@ -468,3 +468,10 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 - U-Boot `20261211-232341` (md5 `0d560e334aa8ae22b43b0fdd63dcb8e5`) installed on sw1 with `uboot-chain-install-ssh`, read-back PASS; both units same.
 - `check-runtime-log` after the slot-a boot: ERROR x1 `collectd rrdtool plugin: rrd_update_r failed ... memory-slab_recl.rrd: No such file` (boot-time race, not on sw2); slot-b boot CLEAN. Allowlist not changed.
 - lan1/lan2 no carrier afterwards: [GLCT-1000BASEX.md](GLCT-1000BASEX.md#12-lan1-stuck-lowerlayerdown-module-left-in-sgmii-2026-12-11t2300-23451100-227).
+
+## Build rc6t, sw2 flashed (2026-12-12T00:24+11:00, #114, #200)
+
+- rc6s + sfpwatch back-off (4 resets without carrier, #200) + firewall START=21 + deferred boot config save (#114). Recipe: `build-openwrt --kernel mainline --flash --tag=-a16b-rc6t-flash` (default, 660 s).
+- Image `tmp/openwrt-7.4-a16b-rc6t-flash-sysupgrade.bin` 11,797,168 B, md5 `d0fe061c0987ba79d32aca8cbba8d32a`; sw2 slot a then b (`openwrt-sysupgrade-ssh`, b needed one rerun after the `/tmp/sysupgrade.conffiles` transient). sw1 not flashed.
+- Runtime gate: collectd `rrd_update_r failed: <path>: opening '<path>': No such file or directory` (x1 per boot, varies by boot) does not match the #231 allowlist line (which lacks the `opening` part); same boot race, allowlist change proposed in #114 comment, not applied.
+- Timings: [BOOT-TIME.md](BOOT-TIME.md).

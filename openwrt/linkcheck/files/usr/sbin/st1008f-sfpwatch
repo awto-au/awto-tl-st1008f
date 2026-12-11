@@ -1,14 +1,15 @@
 #!/bin/sh
 # st1008f-sfpwatch: runtime SFP module watch. Usage: st1008f-sfpwatch [once] [dry-run]
 # TEMP (every 60 s): WARN >= 90 % / ERR >= 100 % of the module's rated temperature, edge-triggered.
-# NIC (every 5 s): hung module / light-but-no-carrier -> ip link down/up, no cap,
-# spaced by the detection time. Replaces st1008f-linkwatch. Docs: docs/hardware.md#runtime-sfp-watch
+# NIC (every 5 s): hung module / light-but-no-carrier -> ip link down/up, spaced by the detection time;
+# gives up on a port after GIVEUP resets without carrier, resumes when carrier returns (#200). Replaces st1008f-linkwatch. Docs: docs/hardware.md#runtime-sfp-watch
 # Test hooks: ST1008F_SYSFS_ROOT (mock tree), ST1008F_STATE, ST1008F_NOW (clock, s), ST1008F_LOGFILE.
 R=${ST1008F_SYSFS_ROOT:-}
 ST=${ST1008F_STATE:-/tmp/st1008f-sfpwatch}
 # Both periods are poll periods, not timeouts: a cycle is ~100 sysfs reads (<50 ms, I2C-backed hwmon reads
 # up to ~9 ms each per SW1-PANICS 2026-11-28); 60 s = owner request; 5 s x3 checks = 15 s to a hung-link verdict.
-TEMP_S=60 NIC_S=5 STUCK=3 RX_LIVE=5 REMIND_N=10
+# GIVEUP = resets of one port without a carrier return before it stops (4 x 15 s detection = 60 s of tries).
+TEMP_S=60 NIC_S=5 STUCK=3 RX_LIVE=5 REMIND_N=10 GIVEUP=4
 DEF_RATED=70 LIM_LO=40 LIM_HI=110
 ONCE=0 DRY=${ST1008F_DRYRUN:-0}
 for a in "$@"; do
@@ -103,6 +104,11 @@ reset_ok() {	# <port> <reason> <gap s>: spacing = detection time of the reason, 
 	p=$1 why=$2 gap=$3
 	sget "$p" lastreset -1000000
 	[ $((NOW - V)) -ge "$gap" ] || return
+	sget "$p" cres 0
+	if [ "$V" -ge $GIVEUP ]; then
+		sget "$p" gaveup 0; [ "$V" = 1 ] || say info "$p: giving up on $p until carrier returns or manual reset"
+		sput "$p" gaveup 1; return
+	fi
 	rd "$R/sys/class/net/$p/carrier" || V=0
 	if [ "$V" = 1 ] && is_mgmt "$p"; then
 		sget "$p" mg 0; [ "$V" = 1 ] || say warning "$p: $why: reset skipped, carrier up on the management path"
@@ -113,6 +119,7 @@ reset_ok() {	# <port> <reason> <gap s>: spacing = detection time of the reason, 
 	say warning "$p: $why: link down/up #$k since boot (dry-run=$DRY)"
 	[ "$DRY" = 1 ] || { ip link set "$p" down; ip link set "$p" up; }
 	sput "$p" nres $k; sput "$p" lastreset "$NOW"
+	sget "$p" cres 0; sput "$p" cres $((V + 1))
 	sput "$p" c_opt 0; sput "$p" c_phy 0
 }
 
@@ -122,7 +129,7 @@ nic_check() {
 		p=${d##*/}; n=${p#lan}
 		rd "$d/flags" || continue
 		case $V in 0x*[!0-9a-fA-Fx]*|"") continue ;; esac
-		[ $((V & 1)) -eq 1 ] || { sput "$p" c_opt 0; sput "$p" c_phy 0; continue; }	# admin down: linkcheck loop guard
+		[ $((V & 1)) -eq 1 ] || { sput "$p" c_opt 0; sput "$p" c_phy 0; sput "$p" cres 0; sput "$p" gaveup 0; continue; }	# admin down: linkcheck loop guard
 		rd "$d/carrier" || V=0; car=$V
 		why= gap=$((STUCK * NIC_S))
 		sget "$p" physeen 0
@@ -135,6 +142,7 @@ nic_check() {
 			sget "$p" c_opt 0; c=$((V + 1)); sput "$p" c_opt $c
 			[ $c -ge $STUCK ] && why="RX ${rx} uW but no carrier for $c checks"
 		else sput "$p" c_opt 0; fi
+		sget "$p" c_phy 0; [ "$car" = 1 ] && [ "$V" = 0 ] && { sput "$p" cres 0; sput "$p" gaveup 0; }
 		[ -n "$why" ] || continue
 		sget "$p" lv_case 0; l1=$V; sget "$p" lv_phy 0
 		[ "$l1" = 2 ] || [ "$V" = 2 ] && why="$why, temp at ERR level"

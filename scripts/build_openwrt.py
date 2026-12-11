@@ -720,7 +720,8 @@ def router_profile_files(dst: Path) -> None:
 
 def init_after_network(dst: Path) -> None:
     for name, glob, start in AFTER_NETWORK:
-        srcs = sorted(TREE.glob(glob))
+        # the unpacked source is gone after a clean tree reset: the packaged copy (.pkgdir) is the same file
+        srcs = sorted(TREE.glob(glob)) or sorted(TREE.glob(glob.replace("/root/", "/.pkgdir/*/")))
         if not srcs:  # firewall4 is unpacked by the first build; the next build moves it
             log(f"WARN {name}: {glob} not in the buildroot yet; START unchanged this build")
             continue

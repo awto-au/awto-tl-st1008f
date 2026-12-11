@@ -196,6 +196,20 @@ def main() -> int:
         r.run(5, "dry-run")
     check("dry-run: logged, ip untouched", r.ips() == [] and any("dry-run=1" in x for x in r.lines()), str(r.lines()))
 
+    # 8: back-off (#200): 4 resets without carrier, then one info line and no more; carrier return resumes
+    r = mk()
+    r.port(1, carrier=1); r.port(5, carrier=0)
+    r.hwmon("sfp_p5", temp1_input=40000, power2_input=400)
+    for _ in range(40):
+        r.run(5)
+    check("back-off: 4 resets then stop", len(r.ips()) == 8, str(len(r.ips())))
+    check("back-off: one info give-up line", len(prio(r, "info")) == 1 and "giving up on lan5 until carrier returns" in r.lines()[-1], str(r.lines()[-2:]))
+    r.w("sys/class/net/lan5/carrier", 1); r.run(5)
+    r.w("sys/class/net/lan5/carrier", 0)
+    for _ in range(3):
+        r.run(5)
+    check("carrier returned: watching resumes (reset #5)", len(r.ips()) == 10 and any("#5 since boot" in x for x in r.lines()), str(r.lines()[-2:]))
+
     for rg in rigs:
         shutil.rmtree(rg.d, ignore_errors=True)
     ok = sum(results)
