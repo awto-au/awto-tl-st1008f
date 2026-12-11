@@ -130,7 +130,7 @@ def analyse(seg, prev_seg, prev2=None):
         kind = "ramload" if "U-Boot 2026" in txt else "other"
     elif "Appending jffs2 data" in prev_tail:
         kind = "sysupgrade"
-    elif win == 2 and not netwin:
+    elif win in (1, 2) and not netwin:  # power-up window 2 s, 1 s from owner 2026-12-12 (#114)
         kind = "plain"
     else:
         kind = "oneshot"

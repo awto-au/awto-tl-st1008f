@@ -89,7 +89,7 @@ def boot(expect: int) -> int:
         want = r"bootsel: M2: stock clocks" if expect == 2 else r"bootsel: M[13]: [^\n]*turbo[^\n]*"
         m, _ = con.expect(want, 4, mark, f"M{expect} clock policy", boot_ok=True)
         log(f"  {m.group(0).strip()}")
-        # 2 s ESC window + bootm from flash + kernel to console ~24 s after ours; x1.25
+        # bootm from flash + kernel to console ~24 s after ours; x1.25
         con.expect(OW_READY, 30, mark, "flash OpenWrt console", boot_ok=True)
         openwrt_stp(con)
     finally:

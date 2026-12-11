@@ -119,6 +119,7 @@ void rtk_cage_up(int cage);	/* rtk_net.c: SerDes on with the module's media (lin
 void rtk_network_open(void);	/* rtk_net.c: chip construct + guards, no cage, quiet (window scan, #222) */
 void rtk_network_open_done(void);
 int rtk_sfp_phy_link(int cage);	/* rtk_linkcheck.c: 88E1111 copper link, -1 unreadable */
+u32 rtk_cage_dark_mask(void);	/* rtk_linkcheck.c: BIT(cage - 1) = fibre with no far-end light; lasers left off */
 int rtk_cage_link_wait(int cage, ulong limit_ms);	/* ms until MAC link up, -1 after limit_ms */
 void rtk_cage_down(int cage);
 bool rtk_cage_is_sgmii(int cage);

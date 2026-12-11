@@ -70,7 +70,8 @@ def main() -> int:
     out = r.stdout.strip().splitlines()
     for ln in out:
         log(ln)
-    stp_on = any(ln.startswith("bridge=") and ln.endswith("stp=1") for ln in out)
+    # stp 1 = kernel STP, 2 = user STP (ustpd RSTP, #114)
+    stp_on = any(ln.startswith("bridge=") and (ln.endswith("stp=1") or ln.endswith("stp=2")) for ln in out)
     fwd = any(ln.startswith("port=") and ln.endswith("stp=forwarding") for ln in out)
     mgmt = any(ln.startswith("mgmt=") and a.ip in ln or ln.startswith("mgmt=dhcp") for ln in out)
     ok = stp_on and fwd and mgmt

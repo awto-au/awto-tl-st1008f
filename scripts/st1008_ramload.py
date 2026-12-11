@@ -454,7 +454,8 @@ def openwrt_stp(con: Console, persist_cap: float = 2, mgmt_ip: str = "",
     try:
         con.run("until [ -d $B ];do sleep 1;done;echo 1 >$B/stp_state",
                 OW_PROMPT, bridge_cap, "stp on", checked=True)
-        con.run("cat $B/stp_state", r"\n1\r?\n" + OW_PROMPT, 1, "stp_state = 1")
+        # 1 = kernel STP, 2 = user STP (ustpd RSTP, #114): echo 1 is a no-op when ustpd already has the bridge
+        con.run("cat $B/stp_state", r"\n[12]\r?\n" + OW_PROMPT, 1, "stp_state = 1 or 2")
     except SystemExit:
         con.send("\x03")
         con.send("for p in /sys/class/net/lan*; do ip link set ${p##*/} down; done")
@@ -467,7 +468,7 @@ def openwrt_stp(con: Console, persist_cap: float = 2, mgmt_ip: str = "",
                 break
         power("off")
         raise SystemExit(f"FAIL: bridge STP not enabled in {bridge_cap:g} s: lan* down + relay off (#19)")
-    # 2 s (sysfs unit 1/100 s) = bridge minimum: ports forward ~4 s after STP on, not 2 x 8 s.
+    # Kernel STP (image without ustpd): 2 s (sysfs 1/100 s) = bridge minimum, this boot only; inert under ustpd.
     # The write waits for RTNL, held by phylink SerDes calibration at boot (8 ports x ~0.3 s, #131); x1.25.
     # STP is already on, so a miss only slows forwarding: warn, no kill.
     try:
@@ -476,7 +477,9 @@ def openwrt_stp(con: Console, persist_cap: float = 2, mgmt_ip: str = "",
         log(f"  WARN forward_delay 2 s not confirmed ({e}); STP on, uci below sets it for the next boot")
     # BusyBox wraps lines > 60 chars and breaks the echo check: short commands
     con.run("S=network.switch", OW_PROMPT, 1, "uci section", checked=True)
-    con.run("uci set $S.stp='1'; uci set $S.forward_delay='2'", OW_PROMPT, 1, "stp uci", checked=True)
+    # as openwrt/default-boot 90-st1008f-defaults: RSTP, ustpd minimums fd 4 / max_age 6 (#114)
+    con.run("uci set $S.stp='1'; uci set $S.stp_proto='rstp'", OW_PROMPT, 1, "stp uci", checked=True)
+    con.run("uci set $S.forward_delay='4'; uci set $S.max_age='6'", OW_PROMPT, 1, "stp timers uci", checked=True)
     con.run("uci commit network; sync", OW_PROMPT, persist_cap, "stp persistent", checked=True)
     log("  OpenWrt bridge STP on")
     if mgmt_ip:
@@ -495,8 +498,8 @@ def set_mgmt_ip(con: Console, ip: str) -> None:
     con.run("/etc/init.d/dropbear stop; dropbear -R -B; echo DROPBEAR_OK",  # < 80 cols with the prompt: wrapped echo failed the line-echo check (#204)
             r"\r?\nDROPBEAR_OK\r?\n" + OW_PROMPT, 60, "dropbear up")  # -R keygen is slow on debug kernels
     (ROOT / "tmp/nat_bench.ssh").unlink(missing_ok=True)  # stale ssh mux from the previous boot hangs scripts 20 s
-    # STP forwards ~4 s after it is on (forward_delay 2 s); unreachable replies return at once, so pace with -i 1:
-    # 4 x 3 pings = 12 s = 3x that
+    # Forwarding after STP on: RSTP edge port 3 s (MigrateTime), legacy-STP peer 8 s (2 x forward_delay 4 s, #114);
+    # unreachable replies return at once, so pace with -i 1: 4 x 3 pings = 12 s = 1.5x the 8 s
     for _ in range(4):
         if subprocess.run(["ping", "-c3", "-i1", "-W1", ip], capture_output=True).returncode == 0:
             log(f"  mgmt {ip} answers ping")

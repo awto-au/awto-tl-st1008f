@@ -14,7 +14,11 @@ start() {
 			sleep 1
 			i=$((i + 1))
 		done
-		if [ "$(cat $b/stp_state 2>/dev/null)" = 1 ]; then
+		case "$(cat $b/stp_state 2>/dev/null)" in	# 1 kernel STP, 2 user STP (ustpd RSTP, #114)
+		1|2) ok=1 ;;
+		*) ok=0 ;;
+		esac
+		if [ $ok = 1 ]; then
 			/usr/sbin/st1008f-slot mark-good
 		else
 			logger -p daemon.err -t st1008f-slot "no bridge with STP after ${WAIT_S} s: boot not confirmed"

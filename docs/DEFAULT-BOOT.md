@@ -12,7 +12,7 @@ Design + code 2026-10-12 (modes: owner 2026-10-12); nothing run on the board. Fl
 
 ## Today
 
-- Power-up: stock U-Boot → saved `bootcmd` → CRC check → our U-Boot from `jffs2-log` (0x200000) → 2 s ESC window → `bootsel fast` (clocks by mode, [below](#clocks-by-mode-46)) → `bootm 0xb4300000` → flash OpenWrt.
+- Power-up: stock U-Boot → saved `bootcmd` → CRC check → our U-Boot from `jffs2-log` (0x200000) → 1 s ESC window (2 s before 2026-12-12, #114) → `bootsel fast` (clocks by mode, [below](#clocks-by-mode-46)) → `bootm 0xb4300000` → flash OpenWrt.
 - `firmware` 0x300000-0x2000000 (29 MiB), split by OpenWrt `mtdsplit` (boot log 2026-10-11):
 
 | Part | Flash | Size |
@@ -120,7 +120,7 @@ Chained boot only (`ramload` boots never autoboot). First match wins:
 
 | # | Condition | Boot |
 |---|---|---|
-| 1 | ESC during the 2 s `bootdelay` | prompt, no idle reset |
+| 1 | ESC during the 1 s `bootdelay` | prompt, no idle reset |
 | 2 | Stock env `st1008f_boot=prompt` | prompt |
 | 3 | No valid bootstate | legacy: slot a, watchdog off before `bootm` |
 | 4 | Good slot uImage header bad, other slot fine | other slot |
@@ -144,8 +144,8 @@ Chained boot only (`ramload` boots never autoboot). First match wins:
 
 ### Autoboot stop and prompt (#46, #105)
 
-- Countdown `Autoboot in 2 s, ESC for the prompt`: ESC (0x1b) only (`CONFIG_AUTOBOOT_KEYED`, stop string `\x1b`); other bytes are ignored, so line noise cannot stop an unattended boot. Owner 2026-10-13.
-- Always on: the build fails without `AUTOBOOT_KEYED` / `BOOT_RETRY` (`#error` in `bootsel.c`); `bootsel` sets `bootdelay=2` and clears `bootstopkey` / `bootdelaykey` (env is RAM-only, `ENV_IS_NOWHERE`).
+- Countdown `Autoboot in 1 s, ESC for the prompt` (2 s until owner 2026-12-12, #114): ESC (0x1b) only (`CONFIG_AUTOBOOT_KEYED`, stop string `\x1b`); other bytes are ignored, so line noise cannot stop an unattended boot. Owner 2026-10-13.
+- Always on: the build fails without `AUTOBOOT_KEYED` / `BOOT_RETRY` (`#error` in `bootsel.c`); `bootsel` sets `bootdelay=1` (6 in the network window) and clears `bootstopkey` / `bootdelaykey` (env is RAM-only, `ENV_IS_NOWHERE`).
 - Ctrl-C is ignored while `bootcmd` runs (keyed autoboot without `AUTOBOOT_KEYED_CTRLC`).
 - Prompt after a failed autoboot: `bootcmd` sets `bootretry=300` first, so the prompt resets the board after 300 s without console input (`CONFIG_RESET_TO_RETRY`); each command restarts the 300 s. ESC never runs `bootcmd`, so a stopped prompt never times out. `BOOT_RETRY_TIME=-1` = off for `ramload` sessions.
   - Waits for: a person at the console to start typing. Expected ≤ 240 s, x1.25 = 300 s (owner accepted 2026-10-13). Expiry: `Timeout waiting for command`, reset → attempt count → good slot after 2.
@@ -248,7 +248,8 @@ What each position does (clocks, Linux switching, network window): [MODE-SWITCH.
 
 | uci | Value | Why |
 |---|---|---|
-| `network.switch.stp` / `forward_delay` | 1 / 2 | loop safety (#19), ports forward ~4 s after link |
+| `network.switch.stp` / `stp_proto` | 1 / `rstp` | loop safety (#19); RSTP via ustpd (owner 2026-12-12, #114) |
+| `network.switch.forward_delay` / `max_age` | 4 / 6 | ustpd minimums; legacy-STP peer forwards 8 s after link |
 | `network.lan.proto` | dhcp | house LAN: reservation `.48` (below) |
 | `network.lan_fb` | static 192.168.0.1/24 on `switch.1` | always-present fallback, TP-Link convention |
 | `network.lan6` | dhcpv6 on `switch.1`, `reqprefix no` | SLAAC (+ DHCPv6 if offered); link-local is automatic |
@@ -259,7 +260,7 @@ What each position does (clocks, Linux switching, network window): [MODE-SWITCH.
 - Aliases bind to `switch.1` directly, not `@lan`: an alias on a DHCP interface stays down until a lease.
 - DHCP reservation (owner action): `.48` (registry block `st1008f-1`) for the `switch.1` MAC (expected `16:b0:46:e9:0d:c0`; check `ip link show switch.1`). Until then `ramload`/`mode-watch` tools that use `.48` need it, or reach `192.168.0.1` from a host with a 192.168.0.x/24 address.
 - Fallback address change: edit `network.lan_fb.ipaddr`/`netmask` (`uci set …; uci commit network; /etc/init.d/network reload`) on the primary (persists, sysupgrade keeps it); for both images edit `90-st1008f-defaults` and rebuild. Avoid the house subnet 192.168.25.0/24 (clash).
-- uci-defaults run in `/etc/init.d/boot` (START=10), before `st1008f-mode` (19) and `network` (20): the bridge is created with STP on, forward delay 2 s → ports forward ~4 s after link (listening + learning). rtl83xx offloads the STP port state.
+- uci-defaults run in `/etc/init.d/boot` (START=10), before `st1008f-mode` (19) and `network` (20): the bridge is created with STP on; ustpd (START=15) runs RSTP on it (`stp_state` 2): RSTP peer forwards after the handshake (< 1 s), host port after edge detection (3 s), legacy-STP peer after 2 x 4 s. No ustpd = kernel STP, same timers. rtl83xx offloads the port state.
 - SSH: dropbear defaults, root with blank password = today's flash OpenWrt. fw4: default lan zone.
 - Recovery: same config (tmpfs: uci-defaults every boot = immutable known-good).
 - Primary: `90-st1008f-defaults` changes `lan` only while it is still the factory lan (c402392, #191). It used to rerun on every new A/B overlay and replace the kept config with DHCP + 192.168.0.1.

@@ -40,8 +40,8 @@ Reference for where boot time goes and which waits can be cut. Table regenerated
 | wait | what for | duration | cut? |
 |---|---|---|---|
 | stock `Hit Esc` countdown | only serial way into stock if ours breaks (`bootdelay=1`, DEFAULT-BOOT.md) | 1.0 s + 0.22 s CRC32 of the 960 KiB slot | no: recovery path, owner 2026-10-12 |
-| our ESC window | host ESC arrives (ramload / `uboot-chain-env prompt`) | 2.0 s (owner 2026-10-13, ESC only) | maybe 1 s, see below |
-| netwin cage scan | link on one cage, up to 3 s per populated cage (2.5 s fibre/DAC, 3 s 88E1111 copper) | 9.7-11.4 s when cages 1-4 stay dark and cage 5 links (3 boots, 2026-12-11), 3.2-4.0 s when cage 1 links or none does (pinned) | yes, see below |
+| our ESC window | host ESC arrives (ramload / `uboot-chain-env prompt`) | 2.0 s (owner 2026-10-13, ESC only) | 1 s in code, see [Changes](#changes-2026-12-12-owner-114) |
+| netwin cage scan | link on one cage, up to 3 s per populated cage (2.5 s fibre/DAC, 3 s 88E1111 copper) | 9.7-11.4 s when cages 1-4 stay dark and cage 5 links (3 boots, 2026-12-11), 3.2-4.0 s when cage 1 links or none does (pinned) | last cage first + dark fibre skipped in code, see [Changes](#changes-2026-12-12-owner-114) |
 | netwin window | far bridge forwards 4 s after link-up + ESC reaction, x1.25 | 6.0 s | partly |
 | bootm: checksum | CRC32 of the 3.5 MiB image over the SPI mmio window | 0.5 s | no |
 | bootm: LZMA | 3.5 MiB LZMA to 80100000 at CPU 1325 | 2.6 s | not without a different image format |
@@ -50,7 +50,7 @@ Reference for where boot time goes and which waits can be cut. Table regenerated
 | `procd - ubus -` to `procd - init -` | coincides with `random: crng init done` at kernel 7.3 s in all 6 boots checked | 2.0 s | candidate, see below |
 | init.d S00-S19 | `rc.d` scripts one at a time (procd `max_running_tasks = 1`) | 9.6 s from procd init to linkcheck verdict | yes, see below |
 | netifd to first port configured | S20 network start, bridge + 8 ports | 5.1 s from verdict | partly |
-| STP | bridge `forward_delay 2 s`: listening 2 s + learning 2 s after link up | 5.1 s link up to forwarding | floor 4 s with kernel STP |
+| STP | bridge `forward_delay 2 s`: listening 2 s + learning 2 s after link up | 5.1 s link up to forwarding | RSTP (ustpd) in code, see [Changes](#changes-2026-12-12-owner-114) |
 
 ## Stamps of the init phase (read-only `cat /tmp/st1008f-boot.log`, sw2 at uptime 1115 s, 2026-12-11 evening, one boot, kernel seconds)
 - S00-S05: 7.4-8.5 (urngd, cfgslot 0.5 s). S10boot 1.6 s (8.55-10.15). S10system 0.8 s. S12log 0.5 s, S12rpcd 0.4 s.
@@ -62,23 +62,41 @@ Reference for where boot time goes and which waits can be cut. Table regenerated
 ## Cuts in rc6t (#114; measured below)
 - `firewall` back to START=21 (after network): the move existed in `AFTER_NETWORK` but its glob matched nothing after a tree reset (`root/` unpacked source gone); now falls back to the packaged copy (`.pkgdir`). Loop safety unchanged: `st1008f-linkcheck` and `st1008f-mode` stay START=19 before network (S20).
 - The `<svc> enabled` loop = `sysupgrade -b` in `st1008f-cfgslot` (`save_detached` at boot, plus `sysupgrade -l` for the hash): 35 `/etc/init.d/<svc> enabled` calls, 0.1-0.2 s each. Boot save now waits for a forwarding bridge port (poll 1 s, limit 30 s, then runs anyway); the post-commit reload save is immediate.
-- Not done: crng wait (no safe earlier seed identified: `urandom_seed` does not credit entropy and runs at S99); netwin scan; ESC window 2 s to 1 s; STP timers (owner decisions pending).
+- Not done in rc6t: crng wait (no safe earlier seed identified: `urandom_seed` does not credit entropy and runs at S99). netwin scan, ESC window, STP: [Changes 2026-12-12](#changes-2026-12-12-owner-114).
 
 - Measured (sw2, plain `reboot`, rc6t slot b, 2026-12-12; one boot vs median of 5 rc6s boots 2026-12-11; spread < 0.5 s): linkcheck verdict 24.2 to 20.1, netifd first port 29.1 to 23.8, first port forwarding 36.3 to 31.6 (-4.7 s). Kernel entry, procd init unchanged (7.0, 14.7). Boot `sysupgrade -b` now starts at kernel 25.9 s (was concurrent with S19-S21); `S21firewall` takes 7.6 s while it runs (off path).
 - A plain boot straight after a sysupgrade boot that was not yet confirmed runs the SPI at 25.5 MHz (`bootsel: earlier boot not confirmed`): kernel entry 13.9 instead of 7.0; not a valid timeline sample.
 
-## Cut candidates (earlier analysis)
+## Changes 2026-12-12 (owner, #114)
+Built into rc6u; results below. Tables above = before.
+
+1. netwin scan (`bootsel.c netwin()`, `rtk_linkcheck.c rtk_cage_dark_mask()`):
+   - Order: cage that linked in the last window first (RAM word `0x0e000018` = `0x4e574c00 | cage`, kept over warm resets, invalid after a power cut), then 1-8. Pin `netwin_cage` unchanged: that cage only, no scan, no skip.
+   - Skip: before the scan, all lasers off, 125 ms DDM settle, one read of every cage; fibre with DDM and no far-end light (RX < 5 uW and soft RX_LOS set or not implemented) skipped. DAC, copper, no DDM, unreadable: tried as before (unknown = try). Per-cage waits unchanged (2.5 s / 3 s).
+   - `netwin:` line: new tokens `last N first;` and `N no light;` (allowlist updated). `bootsel` prints the RAM word (`netwin last cage:`).
+   - Expected: oneshot with cage 5 linking after dark cages 1-4: 9.7-11.4 s -> about 0.3 s (DDM read) + cage 5 link from the 2nd boot on; first boot after a power cut: dark fibre cages save 2.5 s each, copper/DAC cages without partner still cost 3 s / 2.5 s.
+2. ESC window 2 s -> 1 s (`bootsel.c BOOTDELAY`): every chained boot. Expected -1.0 s at every stage after `window over`. M2 / oneshot window stays 6 s.
+3. RSTP: `ustp` in the image (`build_openwrt.py` SEED), uci `network.switch`: `stp 1`, `stp_proto rstp`, `forward_delay 4`, `max_age 6` (`90-st1008f-defaults`, ramload `openwrt_stp`). ustpd rejects `forward_delay` < 4 s and `2 x (fd - 1) < max_age`, so 2 s is no longer possible. `stp_state` reads 2 (user STP) instead of 1; every checker accepts 1 or 2.
+   - Expected: port to another RSTP bridge (sw1 <-> sw2) forwards after the proposal/agreement handshake (< 1 s); port to a host: edge after MigrateTime 3 s; port to a legacy-STP bridge: 2 x fd = 8 s (was 4 s). No ustpd running = kernel STP with the same timers (8 s).
+   - Loop safety: `st1008f-linkcheck` (S19) still removes looped cages before netifd (S20); ustpd starts at S15.
+
+What to measure (sw2, `scripts/boot_timeline_console.py --summary --last 5` after 5 boots per kind):
+- plain: `window over` 3.5 -> 2.5 s, kernel entered 7.0 -> 6.0 s.
+- oneshot, 2nd+ boot: `netwin scan result` minus `network on` < 1 s when the last cage links; `netwin:` line shows `last N first;` and `no light` for dark fibre cages.
+- RSTP: `first lanN Link Up` -> `first port forwarding` per port kind (sw1 link, host link, house-switch link); `logread | grep ustpd` (a rejected timer config logs `Bridge Forward Delay must be ...`); `cat /sys/class/net/switch/bridge/stp_state` = 2; `bridge link` port states.
+- `uboot-chain-env prompt`: ESC caught in the 1 s window (PASS line), 3 runs.
+
+## Cut candidates (each needs a hardware test after the build)
 1. netwin scan (oneshot / M2 only; oneshot adds 16.3 s before the kernel vs plain, 9.7-11.4 s of it scan when early cages have no partner):
-   - Try the cage that linked last time first (record page word, like the NWRQ word) then the rest; saves the dead 3 s waits.
-   - Skip fibre cages with RX_LOS asserted (no light = no partner, link cannot come); copper cages keep the 3 s wait.
+   - Last cage first + dark fibre skip: done, [Changes](#changes-2026-12-12-owner-114).
    - Existing tool: pin `netwin_cage N` (no scan); not set on either unit by owner choice (DEFAULT-BOOT.md).
    - Window 6 s: the far-bridge 4 s starts at link-up, so the scan time already elapsed could be subtracted; needs a measured ESC-to-stop run.
 2. Linux order (every boot, about 5-7 s to forwarding):
    - Start linkcheck + network right after S12log/rpcd; firewall (2.7 s) and the rest are not needed for bridging. Network start at about 12 instead of 18.
-   - Identify and remove the `enabled` loop (6.6 s of CPU on a 2-core 34Kc while the path runs).
-   - STP 4 s is the kernel floor (`forward_delay` 2 s, 802.1D minimum); below that needs RSTP (mstpd), a loop-safety change: owner decision.
+   - `enabled` loop (`sysupgrade -b`) deferred past forwarding, firewall after network: done in rc6t, [Cuts in rc6t](#cuts-in-rc6t-114-measured-below).
+   - STP: RSTP via ustpd done, [Changes](#changes-2026-12-12-owner-114).
 3. `procd ubus` to `procd init` 2.0 s waits on `crng init done` at kernel 7.3 s: seeding the RNG earlier (urandom-seed is applied at 4.4 s and does not credit it) or crediting it would remove it. Test: boot with a changed seed credit, check `random:` line time.
-4. ESC window 2 s to 1 s: saves 1.0 s on every boot; the window only has to cover the host's first ESC after the hand-off. Needs a ramload/prompt run at 1 s (host reaction not measured here).
+4. ESC window 2 s to 1 s: done, [Changes](#changes-2026-12-12-owner-114); host reaction at 1 s still to measure.
 
 ## Not cuttable or not worth it
 - sysupgrade first boot: preinit to procd early 5.5 s vs 1.4 s plain (overlay re-created, config restored); one time per flash.

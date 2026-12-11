@@ -148,8 +148,9 @@ def shell_checks(con: Console) -> int:
     """At an OpenWrt-on-7.3 shell: loop safety, config, layout, record access. Read-only."""
     fails = 0
     checks = [
-        ("cat /sys/class/net/switch/bridge/stp_state", r"\n1\r?\n", "bridge STP on (all modes)"),
-        ("cat /sys/class/net/switch/bridge/forward_delay", r"\n200\r?\n", "forward_delay 2 s"),
+        # 1 kernel STP, 2 ustpd RSTP; forward_delay 4 s = ustpd minimum (#114)
+        ("cat /sys/class/net/switch/bridge/stp_state", r"\n[12]\r?\n", "bridge STP on (all modes)"),
+        ("cat /sys/class/net/switch/bridge/forward_delay", r"\n400\r?\n", "forward_delay 4 s"),
         ("uci get network.lan.proto", r"\ndhcp\r?\n", "lan DHCP client"),
         ("ip -4 a s switch.1 | grep -c 192.168.0.1/24", r"\n1\r?\n", "fallback 192.168.0.1/24 up"),
         ("uci get dhcp.lan.ignore", r"\n1\r?\n", "no DHCP server"),

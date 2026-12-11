@@ -9,7 +9,7 @@
           verifies; --allow-fallback = save anyway, boots stock `boota` until uboot-chain-install),
           then saveenv; printenv check.
 - revert: stock prompt: setenv bootcmd boota; clear the chain vars; saveenv.
-- prompt: power cycle with the saved chain, ESC in our 2 s window -> our prompt (#46).
+- prompt: power cycle with the saved chain, ESC in our 1 s window -> our prompt (#46, #114).
 - selftest: host-only check of the turbo profile validator (swcore keys).
 - turbo show|set PROFILE: `st1008f_turbo` in the stock env = override of the built-in turbo default (bootsel.c TURBO_DEFAULT; applied in M1 and M3, M2 stock).
   No profile (or stock values) = stock clocks in every mode; apply never writes one (owner 2026-10-13).
@@ -166,12 +166,12 @@ def boot() -> int:
         # stock banner ~2 s after power-on; chain + our banner < 1 s more; x1.25 + relay latency
         m, _ = con.expect(r"U-Boot 2026\.07[^\n(]*", 6, mark, "stock -> saved bootcmd -> our U-Boot", boot_ok=True)
         stamp_check(m.group(0))
-        # clock line after the 2 s window: `bootsel: M<n>:` (#46 slot) or `clocks: fast =` (pre-#46 slot, #113)
-        m, _ = con.expect(r"bootsel: M\d: [^\n]*|clocks: fast = [^\n]*", 4, mark,
+        # clock line `bootsel: M<n>:` (#46 slot) or `clocks: fast =` (pre-#46 slot, #113): banner -> window
+        # 0.2 s + 1 s ESC window (owner 2026-12-12, #114) = 1.2 s; x1.25. M1/M3 only (M2 adds the network window).
+        m, _ = con.expect(r"bootsel: M\d: [^\n]*|clocks: fast = [^\n]*", 1.5, mark,
                           "our autoboot: clock policy (#46)", boot_ok=True)
         log(f"  {m.group(0).strip()}")
-        # 2 s ESC window + bootm from flash + kernel to console ~24 s after ours (measured 24 s with a
-        # 1 s window); x1.25
+        # bootm from flash + kernel to console ~24 s after ours (measured with a 1 s window); x1.25
         try:
             m, _ = con.expect(f"(?:{OW_READY})|{JFFS2_FORMAT}", 31, mark, "flash OpenWrt console", boot_ok=True)
         except SystemExit:
@@ -240,13 +240,14 @@ def hang_test(slot: str, probe: list[int] | None = None) -> int:
 
 
 def prompt() -> int:
-    """Power cycle with the saved chain; ESC in our 2 s window (#46) -> our prompt."""
+    """Power cycle with the saved chain; ESC in our 1 s window (#46, #114) -> our prompt."""
     con = Console()
     mark = restart_board(con, policy="pass")  # software reboot; relay only as fallback
     # ~5 s to our banner (x1.25 -> 8 s) + netwin bring-up in M2 (U-Boot guards it at 22 s)
-    con.expect(ESC_WINDOW, 8 + 22, mark, "our 2 s ESC window", boot_ok=True)
+    con.expect(ESC_WINDOW, 8 + 22, mark, "our ESC window", boot_ok=True)
     con.send("\x1b", cr=False)
-    con.expect(OURS_PROMPT, 3, mark, "our prompt after ESC", boot_ok=True)  # window 2 s; x1.25 + echo
+    # prompt follows the ESC at once; ESC later than the 1 s window = autoboot runs: window x1.25
+    con.expect(OURS_PROMPT, 1.25, mark, "our prompt after ESC", boot_ok=True)
     log("PASS prompt: ESC stopped our autoboot")
     return 0
 
@@ -464,7 +465,7 @@ def main() -> int:
             con.run(f"mw.l 0x{LOAD + 0x100:08x} 0x5a5aa5a5", STOCK, 1, "corrupt one RAM word of the copy")
             con.run("run ub_ck ub_go; run bootcmd_stock", CHECK_BAD, 2, "check must fail")
             what = "check failed -> stock boota -> flash OpenWrt"
-        # no keypress here (ESC stops ours). 2 s window + bootm from flash + kernel ~25 s; x1.25 + slack
+        # no keypress here (ESC stops ours). 1 s window + bootm from flash + kernel ~25 s; x1.25 + slack
         _, out = con.expect(OW_READY, 40, mark, what)
         if a.mode == "test-bad" and re.search(r"U-Boot 2026\.07", out):
             log("FAIL test-bad: our U-Boot ran from a corrupt copy (`run` did not stop on cmp.l)")

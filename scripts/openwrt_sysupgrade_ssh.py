@@ -287,7 +287,7 @@ def main() -> int:
         raise SystemExit(f"FAIL: running revision {after!r}, expected {rev}")
     stp = ssh(a.ip, "cat /sys/class/net/switch/bridge/stp_state").strip()
     log(f"  running {after}, bridge STP {stp}")
-    if stp != "1":
+    if stp not in ("1", "2"):  # 1 kernel STP, 2 ustpd RSTP (#114)
         raise SystemExit("FAIL: bridge STP off after the upgrade")
     rc = subprocess.call([sys.executable, str(ROOT / "scripts/switch_check.py"), "--ip", a.ip, "--wait", "50"])
     from runtime_log_check import report  # fails the flow on UNKNOWN/ERROR, same codes as boot_log_check (#231)

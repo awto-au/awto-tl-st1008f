@@ -161,7 +161,7 @@ Conditions: RAM boot via our U-Boot (CPU 1 GHz), one 10G SR in cage 1, SMP.
 
 ### Bridge STP (#43)
 
-- Overlay (`rootfs_data`, mtd8) has `network.switch.stp='1'` (checked read-only with `scripts/openwrt_flash_stp.py`), `forward_delay` 2 s since 2026-10-11: ports forward ~4 s after STP is up.
+- Overlay (`rootfs_data`, mtd8) has `network.switch.stp='1'` (checked read-only with `scripts/openwrt_flash_stp.py`), `forward_delay` 2 s from 2026-10-11; RSTP (`stp_proto rstp`, `forward_delay 4`, `max_age 6`) from the first image with `ustp` (#114).
 - Boot transient, flash boot 2026-10-11T11:51+11:00 (dmesg): lan1 blocking → listening 27.1 s → learning 35.7 s → forwarding 44.0 s; lan2 blocking → listening 28.7 s → blocking 30.1 s. No port forwards before STP decides.
 - Steady state +110 s: `stp_state 1`, lan2 blocking, lan1 + lan8 forwarding, lan3-7 disabled; no storm. Holds the cage-1/cage-2 house-LAN loop.
 - Loop-safe at boot and steady state. The 2026-10-10/11 house-LAN alerts traced to a RAM-loaded OpenWrt without STP ([HISTORY.md](HISTORY.md)); `ramload` now enforces STP or cuts power.
