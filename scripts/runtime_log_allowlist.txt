@@ -8,7 +8,7 @@
 # ---- userspace ----
 daemon\.err collectd: (plugin_load: plugin "\w+" successfully loaded\.|rrdtool plugin: RRASingle = true: creating only AVERAGE RRAs|Initialization complete, entering read-loop\.)  # collectd logs info at err level; benign #231
 daemon\.err collectd: Sleeping only \d+s because the next interval is [0-9.]+ seconds in the past!  # collectd interval overrun, seen once after boot while the clock is stepped; benign #231
-daemon\.err collectd: rrdtool plugin: rrd_update_r failed: /tmp/rrd/[\w-]+/[\w-]+/[\w.-]+\.rrd: No such file or directory  # collectd first write races the rrd file creation at boot; benign #231
+daemon\.err collectd: rrdtool plugin: rrd_update_r failed: /tmp/rrd/[\w-]+/[\w-]+/[\w.-]+\.rrd: (opening '[^']+': )?No such file or directory  # collectd first write races the rrd file creation at boot; benign #231
 daemon\.info logread: Failed to send log data to 192\.168\.25\.11:514 via udp  # logd sends before the link is up at boot; the sink works afterwards (docs/SYSLOG.md); benign #231
 daemon\.warn netifd: Wireless module not found  # no radio on this board; benign #231
 daemon\.info lldpd: unknown policy field \d+ received on lan\d  # neighbour sends an LLDP-MED policy TLV lldpd does not decode; benign #231
