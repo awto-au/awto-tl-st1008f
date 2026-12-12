@@ -453,6 +453,32 @@ rtk i2c read 8 1               # readback
 - Open (#44): with the stock network on and cage 1 lit, `MAC_LINK_STS 0xcb10` showed cage 2 "mac up" (laser off) and cage 1 "mac down" (2026-10-10/11).
 - Port counters (#94): `/proc/net/dev` (`get_stats64`) of a DSA port = the switch hardware MIB, CPU path included. sw1 lan5 2026-10-12T14:51+11:00: rx 25,320,515,134 B / 31,444,618 pkts = MIB `rx_PktsFlexibleOctetsSet0`; tx likewise. Read with `./dev.py switch-vlan stats --ports P --ip A` (read-only).
 
+## Watchdog
+
+Stalls and hung reboots end in a reset, every image from rc6v (#237). Check a unit: `./dev.py stall-check --ip IP`.
+
+- SoC WDT `realtek-otto-watchdog`: kept running from U-Boot, max 29 s (300-24), fed by procd every 5 s. Phase 1 IRQ -> panic governor, phase 2 = reset; pretimeout is 0 (1 tick, ~1.75 s), the S11 script that sets 5 s is a no-op (#238).
+- Panics: `kernel.panic=3` (OpenWrt `10-default.conf`), `PANIC_ON_OOPS=y`.
+- `/etc/sysctl.d/11-st1008f-panic.conf` (from `openwrt/linkcheck/files`, applied by `/etc/init.d/sysctl` at S11, so not during preinit):
+  - `kernel.panic_on_rcu_stall=1`: an RCU stall (stall timeout 60 s, `RCU_CPU_STALL_TIMEOUT`) panics. #237 livelock: first stall report at 137 s uptime.
+  - `kernel.hung_task_panic=1`, `hung_task_timeout_secs=120`, `hung_task_check_interval_secs=10` (detects at 120-130 s; the default scan interval = timeout gives up to 240 s). Needs `CONFIG_DETECT_HUNG_TASK=y` (OpenWrt `KERNEL_DETECT_HUNG_TASK`, `build_openwrt.py` STALL_CFG; the build fails without it).
+  - Timeout basis: a task is "hung" only after 120 s in D state without one context switch. Longest legitimate wait on this box = a lock waiter behind one 64 KiB erase (W25Q256 tBE2 max 2 s; `mtd`, JFFS2 GC and sysupgrade erase one block per call). The first-boot overlay erase (up to ~59 blocks) runs in preinit, before the sysctl applies. 120 s (kernel default, owner pick 2026-12-12) is 60x that, for lock chains.
+- Reboot deadline, userspace: `/etc/init.d/st1008f-shutdown-wdt` (K00, first K script) calls `ubus call system watchdog '{"timeout": 23, "stop": true}'`: procd pings once, then closes `/dev/watchdog` without the magic close; the WDT keeps running unfed.
+  - 23 s: `timeleft` 22 right after the stop; phase 1 (panic) 23.0 s after the hook, reset ~25 s after `- shutdown -` (sw2 test below). Basis: last 100 shutdowns in the console log (`- shutdown -` -> `reboot: Restarting system`, `scripts/console_stats.py shutdown`, 2026-12-12): median 9.9 s, max 16.8 s; 1.25 x 16.8 = 21 s <= phase 1. Older debug kernels with an IRQ-warning flood on the console took up to 31.9 s; such a shutdown now ends by the WDT.
+  - Sysupgrade does not run K scripts (procd hands the WDT fd to `upgraded`, which feeds it during the flash write).
+- Reboot deadline, kernel: DT bootargs `watchdog.stop_on_reboot=0` (mainline DTS). The driver asks the core to stop the WDT in the reboot notifier, before `device_shutdown`; with 0 the WDT keeps running through `kernel_restart`, so a hang there resets too. `halt`/`poweroff` therefore reset the unit 23 s later.
+- Reboot-to-network after any of these: the normal power-up chain (stock U-Boot -> ours -> A/B slot); a panic or WDT reset in a confirmed boot keeps the same slot.
+- A test panic or WDT reset makes the next boot's gates report ERROR (`Last: panic`, `lastreset=panic`, black-box line), as intended; one clean `reboot` clears them.
+
+### Tests rc6v sw2 2026-12-12
+
+- 2026-12-12T20:58-21:02+11:00, slot a, `./dev.py stall-reboot-test`.
+- sysrq panic (`echo c > /proc/sysrq-trigger`, uptime 67 s): `Kernel panic` -> `Rebooting in 3 seconds` -> stock banner 5.25 s after the panic line; back on ssh, same slot a, `lastreset=panic`, black-box `sysrq triggered crash`.
+- Hung shutdown (temp K02/K03 ignoring SIGTERM, procd kills each after 15 + 10 s): hook line 0.07 s after `- shutdown -` (`reset in 22 s`), `phase 1 timeout` -> `Kernel panic - not syncing: watchdog pretimeout event` 23.0 s after the hook, stock banner 25.4 s after `- shutdown -`, no `reboot: Restarting system`. Without the hook this shutdown runs ~60 s. U-Boot `Last: panic ... "watchdog pretimeout event"`. Test K scripts removed after the boot. The script's verdict was FAIL from a parser bug (hook line in the same read as the shutdown line was dropped; fixed), the console log above is the result.
+  - The panic from the pretimeout IRQ prints `WARNING: kernel/smp.c:951 smp_call_function_many_cond` (vpanic stops the other CPU from IRQ context); reset not affected.
+- Normal `reboot` with the hook: `- shutdown -` -> `reboot: Restarting system` 11.3 s, no WDT.
+- After a clean reboot: `check-log` CLEAN, `check-runtime-log` CLEAN, `switch-check` PASS, `stall-check` PASS, STP 2, sw2-lan7 blocking.
+
 ## Hazards
 
 - **Cage loop.** Cages 1 and 2 both cabled to the same LAN switch + both lasers on + `rtk network on` → the U-Boot SDK forwards front↔front → broadcast storm (TX mcast 39M in ~1 min). Break with `rtk port disable 8`. Light one cage only. OpenWrt initramfs lights all lasers and bridges all ports with no STP → unplug the second fiber before `bootm`.

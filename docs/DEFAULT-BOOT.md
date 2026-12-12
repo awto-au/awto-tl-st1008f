@@ -409,7 +409,7 @@ Open items needing an owner decision:
 ## Pins 2026-12-10 (#204)
 
 - Default build pin = OpenWrt `a16b5d82d7` + Linux v7.4-rc6; series `openwrt/patches/` (a16b rebase). No flash-layout, U-Boot or A/B change.
-- sw2: rc6u (slots a+b, md5 `4a565757`, 2026-12-12, #114/#235); sw1: rc6s (slots a+b, md5 `5e21297c`, 2026-12-11, #227). Details: [OPENWRT-BUMP.md](OPENWRT-BUMP.md#build-rc6u-sw2-flashed-2026-12-12t10371100-114-235).
+- sw1 + sw2: rc6v (slots a+b, md5 `4112998a`, 2026-12-12, #237: stall panics + reboot deadline, [hardware.md](hardware.md#watchdog)). Details: [OPENWRT-BUMP.md](OPENWRT-BUMP.md#build-rc6v-sw2-and-sw1-flashed-2026-12-12t21081100-237).
 - sw2 chained U-Boot `20261212-100625` (1 s ESC window, netwin last-cage-first + dark-fibre skip, #114), slot md5 `6e27a93602460d2673ec9e554c41d4a3`, read-back PASS. sw1: `20261211-232341` (GLC-T 1000BASE-X twin, slot md5 `0d560e334aa8ae22b43b0fdd63dcb8e5`, #227). Supersedes `20261211-210216` (md5 `d72e7334`) and the `20261211-173243` pin above.
 
 ## Verify chained U-Boot 20261211-210216 on sw2, 2026-12-11 (#227, #223, #221)

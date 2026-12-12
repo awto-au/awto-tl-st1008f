@@ -93,7 +93,8 @@
 
 	chosen {
 		stdout-path = "serial0:115200n8";
-		bootargs = "earlycon";
+		/* watchdog.stop_on_reboot=0: SoC WDT keeps running through a reboot, so a hung one still resets (#237) */
+		bootargs = "earlycon watchdog.stop_on_reboot=0";
 	};
 
 	/* M1/M2/M3 switch, read raw like stock rtk.ko (openwrt/patches/300-06, #64).

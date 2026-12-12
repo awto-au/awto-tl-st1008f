@@ -761,6 +761,18 @@ def cmd_check_runtime_log(extra: list[str]) -> int:
     return _script("runtime_log_check.py", extra)
 
 
+@command("read-only: stall panics (RCU, hung task), reboot-deadline hook and WDT bootarg are live (#237)",
+         args="[--ip A.B.C.D]", kind="check")
+def cmd_stall_check(extra: list[str]) -> int:
+    return _script("stall_reboot_test.py", ["verify", *extra])
+
+
+@command("one-shot self-reboot proof on the bench sw2 (#237): sysrq panic, or a shutdown hung by a temp K script",
+         args="panic|hung-shutdown", kind="hardware")
+def cmd_stall_reboot_test(extra: list[str]) -> int:
+    return _script("stall_reboot_test.py", extra)
+
+
 @command("host flash-write gate (#81): selftest, or check console lines (refuses writes over 0x0-0xDFFFF)",
          args="[--selftest | \"<cmd>\" ...]", kind="check")
 def cmd_flash_guard(extra: list[str]) -> int:
@@ -861,7 +873,7 @@ def _daemon_policy_pass() -> None:
 
 
 # no board contact, or read-only network checks that may target sw1 (#91)
-HOST_ONLY = {"storm-watch", "check-log", "check-runtime-log", "flash-guard", "doc-check", "console-watch", "console-window",
+HOST_ONLY = {"storm-watch", "check-log", "check-runtime-log", "stall-check", "flash-guard", "doc-check", "console-watch", "console-window",
              "switch-check", "mode-watch", "switch-logs",
              "canary"}  # orchestrator: every board flow it spawns goes through dev.py/board_guard itself
 # Owner-approved management of a running switch over SSH (any unit, sw1 included): no power, console or flash.

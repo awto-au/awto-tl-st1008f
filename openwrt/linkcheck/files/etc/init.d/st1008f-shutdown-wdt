@@ -1,0 +1,16 @@
+#!/bin/sh /etc/rc.common
+# Reboot deadline (#237): first K script; procd stops feeding the SoC watchdog, so a shutdown that hangs resets.
+# Kernel side: DT bootargs watchdog.stop_on_reboot=0. Value and test: docs/hardware.md#watchdog
+
+STOP=00
+WDT_S=23
+
+shutdown() {
+	w=/sys/class/watchdog/watchdog0
+	# ubus -t 2: procd answers in ms; a dead ubus must not delay the shutdown
+	if ubus -t 2 call system watchdog "{\"timeout\": $WDT_S, \"stop\": true}" >/dev/null; then
+		echo "st1008f-shutdown-wdt: watchdog unfed, reset in $(cat $w/timeleft) s unless restarted" > /dev/kmsg
+	else
+		echo "st1008f-shutdown-wdt: ubus watchdog stop failed: no reboot deadline" > /dev/kmsg
+	fi
+}

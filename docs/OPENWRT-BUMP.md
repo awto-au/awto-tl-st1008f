@@ -486,3 +486,12 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
   - Fix: `openwrt/ustp/patches/100-bpdu-filter-missing-knob-means-off.patch` (missing knob = no filter, read error not "on"), copied by `build_openwrt.py ustp_patches()`.
 - Kept configs had `forward_delay 2` and no `stp_proto`: `90-st1008f-defaults` is only in `--default-boot` images. New `openwrt/linkcheck/files/etc/uci-defaults/95_st1008f_rstp` (every image, every new overlay) sets `stp_proto rstp`, 4 / 6.
 - Tests: [BOOT-TIME.md](BOOT-TIME.md#results-rc6u-sw2-2026-12-12), [COUNTERS-AND-IRQS.md](COUNTERS-AND-IRQS.md#test-rc6u-sw2-2026-12-12).
+
+## Build rc6v, sw2 and sw1 flashed (2026-12-12T21:08+11:00, #237)
+
+- rc6u + stall reboots ([hardware.md](hardware.md#watchdog)): `CONFIG_DETECT_HUNG_TASK=y`, `/etc/sysctl.d/11-st1008f-panic.conf` (RCU-stall + hung-task panic), K00 `st1008f-shutdown-wdt` (reboot deadline), DT bootargs `watchdog.stop_on_reboot=0`. Recipe: `build-openwrt --kernel mainline --flash --tag=-a16b-rc6v-flash` (598 s).
+- Image `tmp/openwrt-7.4-a16b-rc6v-flash-sysupgrade.bin` 11,797,168 B, md5 `4112998abfb394748f71519f764fe5f3`.
+- Flashed with the fixed uploader (per-attempt `/tmp/sysup-<pid>-<n>.bin`, #237): sw2 slot b then a, sw1 slot a then b (slot b needed one rerun: `/tmp/sysupgrade.conffiles` transient, #239). All `openwrt-sysupgrade-ssh` PASS, runtime gate CLEAN, `stall-check` PASS on both; both units booted with `good` = booted slot.
+- Boot gate: new cmdline token allowlisted (`watchdog.stop_on_reboot=0`); `check-log` CLEAN on sw2.
+- RSTP after sw1's last boot: stp_state 2 on both, sw2-lan7 blocking, sw1-lan5/lan8 forwarding.
+- Self-reboot tests (sw2): [hardware.md](hardware.md#tests-rc6v-sw2-2026-12-12).

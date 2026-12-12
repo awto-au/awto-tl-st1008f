@@ -20,3 +20,13 @@ Facts: [RESET-REASON.md](RESET-REASON.md).
 
 ## Deploy to a console-less unit (sw1) remotely
 1. `./dev.py uboot-chain-install-ssh --ip IP` (U-Boot slot with the `Last:` read), 2. `./dev.py openwrt-sysupgrade-ssh --ip IP` (image with the black box + DTS reservation). Both only on owner request for sw1.
+
+## Stall reboots (#237)
+Facts: [hardware.md](hardware.md#watchdog).
+```
+./dev.py stall-check --ip IP                  # read-only, any unit: sysctls, hung-task knobs, stop_on_reboot=0, K00 hook, procd WDT
+./dev.py stall-reboot-test panic              # bench sw2 only, one shot: sysrq c -> panic=3 reboot, same slot
+./dev.py stall-reboot-test hung-shutdown      # bench sw2 only, one shot: temp K02/K03 ignore SIGTERM; WDT must end the reboot
+```
+- Both tests need the console daemon (markers from its log); the temp K scripts are removed after the boot, also on FAIL.
+- Shutdown durations for the deadline: `python3 scripts/console_stats.py shutdown [--last N]`.

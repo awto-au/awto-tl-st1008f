@@ -203,7 +203,8 @@ CONFIG_SRAM=y
 CONFIG_ST1008F_SRAM_BENCH=y
 CONFIG_DMADEVICES=y
 CONFIG_RTL9300_GDMA=y
-"""  # DTB_EXTEND: U-Boot bootargs (st1008f.mode, #73) appended to DT bootargs; MEMTEST + SRAM + SRAM_BENCH (depends on SRAM): selftest (#108); RTL9300_GDMA: 300-41, selects DMA_ENGINE (#62)
+CONFIG_DETECT_HUNG_TASK=y
+"""  # DETECT_HUNG_TASK: #237 (OpenWrt's KERNEL_DETECT_HUNG_TASK in STALL_CFG decides; kept here for --regen-config); DTB_EXTEND: U-Boot bootargs (st1008f.mode, #73) appended to DT bootargs; MEMTEST + SRAM + SRAM_BENCH (depends on SRAM): selftest (#108); RTL9300_GDMA: 300-41, selects DMA_ENGINE (#62)
 
 NF_BUILTIN = ["nfnetlink", "nf-conntrack", "nf-nat", "nf-flow", "nf-reject", "nf-reject6", "nf-log",
               "nft-core", "nft-nat", "nft-offload", "nft-fib",
@@ -253,6 +254,9 @@ CONFIG_BUSYBOX_CONFIG_XZCAT=y
 CONFIG_BUSYBOX_CONFIG_TASKSET=y
 CONFIG_BUSYBOX_CONFIG_SETSID=y
 """
+# every image (#237): hung-task detector; panics via /etc/sysctl.d/11-st1008f-panic.conf (docs/hardware.md#watchdog)
+STALL_CFG = "CONFIG_KERNEL_DETECT_HUNG_TASK=y\n"
+STALL_KCONFIG = ["CONFIG_DETECT_HUNG_TASK=y"]  # checked in the built kernel's .config
 
 # Timeouts. Basis: this host (30 threads), -j8, nice 19; measured values in docs/OPENWRT-BUILD.md.
 # Shared dev box (awto-dan#53): primary guard = STALL_S without an output line; T_* = overall backstop,
@@ -790,7 +794,7 @@ def config(kernel: str, dboot: str = "") -> int:
         extra += "".join(f"CONFIG_PACKAGE_kmod-{k}=y\n" for k in NF_BUILTIN)
     if DEBUG73:
         extra += DEBUG_OWRT_CFG
-    extra += SELFTEST_CFG + dboot + "".join(f"CONFIG_PACKAGE_{p}=y\n" for p in FEED_PKGS) + shared_config()
+    extra += SELFTEST_CFG + STALL_CFG + dboot +"".join(f"CONFIG_PACKAGE_{p}=y\n" for p in FEED_PKGS) + shared_config()
     seed = SEED
     if CLEAN:
         seed = "".join(ln + "\n" for ln in SEED.splitlines() if ln.split("=")[0] not in CLEAN_OFF)
@@ -886,6 +890,10 @@ def outputs(kernel: str) -> int:
         name = f"openwrt-{PV}{TAG}"  # A/B flash image: tmp/openwrt-<PV>-sysupgrade.bin
         if DEBUG73:
             name += "-debug"
+    built = list((TREE / "build_dir").glob(f"target-*/linux-realtek_rtl930x/linux-{VER if kernel == 'mainline' else '6.18.*'}/.config"))
+    if len(built) != 1 or not set(STALL_KCONFIG) <= set(built[0].read_text().splitlines()):
+        log(f"FAIL: built kernel config {built}: stall detectors missing (#237): {STALL_KCONFIG}")
+        return 1
     if DEBUG73:
         version = VER if kernel == "mainline" else "6.18.*"
         kernels = list((TREE / "build_dir").glob(f"target-*/linux-realtek_rtl930x/linux-{version}/.config"))
