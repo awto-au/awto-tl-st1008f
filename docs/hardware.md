@@ -177,6 +177,7 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
 - Baselines on the same module + replacement-switch cable: hot insert into an empty sw2-lan4 = 1G up 5 s, stable (cc 1); soft reboot with it present = up, stable. Failing history = GLC-T in the cage before.
 - Cause (syslog on lizard, 2026-12-12): 300-06 `st_apply()` ran with the old GLC-T decision after `sfp: module removed` and before its own `outsert` (`ST_REMOVE_MISSES` polls): `lan4 1000base-x, autoneg on (0)` 0.1 s after the removal (10:30:00Z), `lan1 ...` 0.5 s after (11:41:26Z). On the empty cage that ethtool set reaches `phylink_ethtool_ksettings_set` (no PHY): `link_config.interface` = 1000base-x, major_config, speed/duplex/autoneg kept for the next module.
 - Fix (rc6z): 300-06 drops the override at the first missed presence poll; 300-72: media removal powers the SerDes off and caches mode OFF (next insert runs the full config / PLL select / rx-cal), phylink resets `link_config` speed/duplex/autoneg on `module_remove`. U-Boot twin: none.
+- rc7a (713 limit 150 ms) on sw1, both slots, 2026-12-13T01:55-02:02+11:00: gates PASS (check-runtime-log UNKNOWN 0, ERROR 0), 0 `RollBall MDIO poll` lines, sw1-lan2/6/8 up, DOM compare 0 diffs. sw2 held for the woomera rsync.
 - sw2-lan1 capped to 1G (`ethtool -s lan1 advertise 0x20`) with the AQR: stable 24 s, restored. SerDes dump: `scripts/sfp_cage_state.py`.
 
 ### Runtime SFP watch
