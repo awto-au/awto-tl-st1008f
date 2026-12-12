@@ -1,13 +1,13 @@
 From: awto-tl-st1008f
-Subject: [PATCH] net: dsa: rtl_otto: count masked RTL930x switch fault IRQs, default off (#235)
+Subject: [PATCH] net: dsa: rtl_otto: count RTL930x switch fault IRQs per port, default off (#235)
 
-- Default off: boot arg `rtl_otto_dsa.glb_irq=1`, or write 1/0 to debugfs `realtek_otto_stats/glb_irq` (read: per source enabled, count, last status, storms).
+- Default off: boot arg `rtl_otto_dsa.glb_irq=1`, or write 1/0 to debugfs `realtek_otto_stats/glb_irq` (read: per source enabled, count, last, held mask, storms, live ISR/IMR).
 - Sources: SERDES_LINK_FAULT_P, OAM_DYGASP, TM_HIGH/LOW, AUTO_REC, ROUT_PBUF, ROUT_L2_NTFY_BUF, SDS_RX_SYM_ERR (SDK `swcore_rtl9300.h` IMR/ISR pairs). SMI_CHECK, EXT_GPIO, RLFD, SDS_UPD_PHYSTS stay masked.
-- Handler: per enabled source with its ISR_GLB summary bit set, read the source ISR, write 1 to clear its own bits, count, rate-limited warning. No recovery action.
-- A source over 100 events/s is masked again and logged once (storm guard on the shared link-state IRQ).
-- ISR_GLB treated as a summary that clears with the source ISR, as the link-change path already relies on.
+- The SerDes per-port ISR bits follow the SerDes state (level): write-1-to-clear leaves them set while the condition holds (sw2: 0xfffefe = every port without link). Handler: W1C, re-read; bits still set are "held" (IMR bit cleared, not counted again); a 1 s re-arm poll runs only while a bit is held and unmasks it once it drops. At enable the current state is the baseline (not an event).
+- Per-port counts `serdes_link_fault`, `serdes_rx_sym_err` in `ethtool -S lanN` and debugfs `port_counters` (0 unless glb_irq is on).
+- Rate-limited warning per new event; a source over 100 events/s is masked again and logged once (storm guard on the shared link-state IRQ). No recovery action.
 - Test on sw2 first; mask again on any new `ERR:` in `/proc/interrupts` (#226 spurious source unknown, #235 decision 2).
-- Drop-safe: touches `otto_dsa.c` only.
+- Drop-safe: touches `otto_dsa.c/.h`, `otto_stats.c`.
 ---
 --- a/drivers/net/dsa/rtl_otto/otto_dsa.c
 +++ b/drivers/net/dsa/rtl_otto/otto_dsa.c
@@ -27,12 +27,14 @@ Subject: [PATCH] net: dsa: rtl_otto: count masked RTL930x switch fault IRQs, def
  
  #include <net/arp.h>
  #include <net/dsa.h>
-@@ -698,6 +700,139 @@
+@@ -698,6 +700,235 @@
  		dsa_port_phylink_mac_change(ds, port, up);
  }
  
 +/* RTL930x switch fault IRQ sources that probe leaves masked (#235 item 4): count and
 + * log rate-limited, no recovery. Boot arg rtl_otto_dsa.glb_irq=1 or debugfs glb_irq.
++ * The per-port ISR bits follow the SerDes state (level): a bit still set after write-1-
++ * to-clear is "held" (not counted again, masked) until a 1 s re-arm poll sees it clear.
 + */
 +static bool glb_irq;
 +module_param(glb_irq, bool, 0444);
@@ -41,6 +43,8 @@ Subject: [PATCH] net: dsa: rtl_otto: count masked RTL930x switch fault IRQs, def
 +#define RTL930X_ISR_GLB_SUMMARY		0xc658
 +/* a fault source firing more often than this per second is masked again */
 +#define OTTO_GLB_IRQ_STORM		100
++/* re-arm poll of level-held bits: link-change scale, only runs while a bit is held */
++#define OTTO_GLB_REARM_INTERVAL		HZ
 +
 +struct otto_glb_irq_src {
 +	const char *name;
@@ -48,52 +52,121 @@ Subject: [PATCH] net: dsa: rtl_otto: count masked RTL930x switch fault IRQs, def
 +	u16 imr;
 +	u16 isr;	/* write 1 to clear, as ISR_PORT_LINK_STS_CHG */
 +	u32 mask;
++	unsigned long off;	/* offsetof(struct otto_dsa_port, counter) for per-port bits, 0: none */
++	bool by_sds;		/* ISR bits are SerDes numbers, not ports */
 +};
 +
 +static const struct otto_glb_irq_src otto_glb_irq_930x[] = {
-+	{ "serdes_link_fault", 2, 0xc634, 0xc668, GENMASK(27, 0) },
++	{ "serdes_link_fault", 2, 0xc634, 0xc668, GENMASK(27, 0),
++	  offsetof(struct otto_dsa_port, serdes_link_fault) },
 +	{ "oam_dying_gasp", 10, 0xc63c, 0xc670, BIT(0) },
 +	{ "thermal_high_low", 13, 0xc648, 0xc688, GENMASK(1, 0) },
 +	{ "auto_recover", 16, 0xc64c, 0xc68c, BIT(6) },
 +	{ "rout_pbuf", 19, 0xc654, 0xc694, BIT(0) },
 +	{ "rout_l2_ntfy_buf", 20, 0xc654, 0xc694, BIT(1) },
-+	{ "serdes_rx_sym_err", 21, 0xc638, 0xc66c, GENMASK(11, 0) },
++	{ "serdes_rx_sym_err", 21, 0xc638, 0xc66c, GENMASK(11, 0),
++	  offsetof(struct otto_dsa_port, serdes_rx_sym_err), true },
 +};
 +
 +#define OTTO_GLB_IRQ_N	ARRAY_SIZE(otto_glb_irq_930x)
 +
 +static struct {
-+	spinlock_t lock;	/* enabled, window */
++	spinlock_t lock;	/* everything below */
++	struct otto_dsa_priv *priv;
 +	u32 enabled;		/* bit per otto_glb_irq_930x entry */
 +	unsigned long window_start;
 +	unsigned int window[OTTO_GLB_IRQ_N];
 +	unsigned long count[OTTO_GLB_IRQ_N];
 +	u32 last[OTTO_GLB_IRQ_N];
++	u32 held[OTTO_GLB_IRQ_N];	/* ISR bits still set after clear: masked, not counted */
 +	unsigned long storms[OTTO_GLB_IRQ_N];
 +} otto_glb = { .lock = __SPIN_LOCK_UNLOCKED(otto_glb.lock) };
++
++static void otto_glb_irq_rearm_work(struct work_struct *work);
++static DECLARE_DELAYED_WORK(otto_glb_rearm, otto_glb_irq_rearm_work);
++
++/* count new event bits: global and, for per-port sources, on the port */
++static void otto_glb_irq_count(struct otto_dsa_priv *priv, int i, u32 bits)
++{
++	const struct otto_glb_irq_src *src = &otto_glb_irq_930x[i];
++	unsigned long b = bits;
++	int port, bit;
++
++	otto_glb.count[i] += hweight32(bits);
++	if (!src->off)
++		return;
++	for_each_set_bit(bit, &b, 32) {
++		for (port = 0; port < priv->r->cpu_port; port++)
++			if (src->by_sds ? priv->ports[port].sds == bit : port == bit)
++				(*(unsigned long *)((char *)&priv->ports[port] + src->off))++;
++	}
++}
++
++static void otto_glb_irq_rearm_work(struct work_struct *work)
++{
++	struct otto_dsa_priv *priv = otto_glb.priv;
++	bool again = false;
++	unsigned long flags;
++	u32 r;
++
++	spin_lock_irqsave(&otto_glb.lock, flags);
++	for (int i = 0; i < OTTO_GLB_IRQ_N && otto_glb.enabled; i++) {
++		const struct otto_glb_irq_src *src = &otto_glb_irq_930x[i];
++		u32 held = otto_glb.held[i], still;
++
++		if (!held)
++			continue;
++		regmap_write(priv->map, src->isr, held);
++		if (regmap_read(priv->map, src->isr, &r))
++			r = held;
++		/* bits that cleared: unmask, new edges are events again */
++		still = r & held;
++		if (held & ~still)
++			regmap_update_bits(priv->map, src->imr, held & ~still, held & ~still);
++		otto_glb.held[i] = still;
++		again |= !!still;
++	}
++	spin_unlock_irqrestore(&otto_glb.lock, flags);
++
++	if (again)
++		schedule_delayed_work(&otto_glb_rearm, OTTO_GLB_REARM_INTERVAL);
++}
 +
 +static void otto_glb_irq_set(struct otto_dsa_priv *priv, bool on)
 +{
 +	unsigned long flags;
++	u32 r;
 +
 +	if (priv->family_id != RTL9300_FAMILY_ID || (on && !priv->link_state_irq_requested))
 +		return;
 +
 +	spin_lock_irqsave(&otto_glb.lock, flags);
++	otto_glb.priv = priv;
 +	for (int i = 0; i < OTTO_GLB_IRQ_N; i++) {
 +		const struct otto_glb_irq_src *src = &otto_glb_irq_930x[i];
 +
-+		if (on)
++		otto_glb.held[i] = 0;
++		if (on) {
++			/* state at enable is the baseline: bits still set are held, not events */
 +			regmap_write(priv->map, src->isr, src->mask);
-+		regmap_update_bits(priv->map, src->imr, src->mask, on ? src->mask : 0);
++			if (regmap_read(priv->map, src->isr, &r))
++				r = src->mask;
++			otto_glb.held[i] = r & src->mask;
++		}
++		regmap_update_bits(priv->map, src->imr, src->mask, on ? src->mask & ~otto_glb.held[i] : 0);
 +	}
 +	otto_glb.enabled = on ? GENMASK(OTTO_GLB_IRQ_N - 1, 0) : 0;
 +	spin_unlock_irqrestore(&otto_glb.lock, flags);
++
++	if (on)
++		schedule_delayed_work(&otto_glb_rearm, OTTO_GLB_REARM_INTERVAL);
++	else
++		cancel_delayed_work(&otto_glb_rearm);
 +}
 +
 +static void otto_glb_irq_handle(struct otto_dsa_priv *priv)
 +{
-+	u32 glb, v;
++	u32 glb, v, r;
 +
 +	if (regmap_read(priv->map, RTL930X_ISR_GLB_SUMMARY, &glb))
 +		return;
@@ -106,6 +179,7 @@ Subject: [PATCH] net: dsa: rtl_otto: count masked RTL930x switch fault IRQs, def
 +
 +	for (int i = 0; i < OTTO_GLB_IRQ_N; i++) {
 +		const struct otto_glb_irq_src *src = &otto_glb_irq_930x[i];
++		u32 fresh;
 +
 +		if (!(otto_glb.enabled & BIT(i)) || !(glb & BIT(src->glb_bit)))
 +			continue;
@@ -114,8 +188,21 @@ Subject: [PATCH] net: dsa: rtl_otto: count masked RTL930x switch fault IRQs, def
 +
 +		v &= src->mask;
 +		regmap_write(priv->map, src->isr, v);
-+		otto_glb.count[i]++;
-+		otto_glb.last[i] = v;
++		/* still set after clear: the source is a level, hold it masked until it drops */
++		if (regmap_read(priv->map, src->isr, &r))
++			r = 0;
++		r &= src->mask;
++		fresh = (v | r) & ~otto_glb.held[i];
++		otto_glb.held[i] |= r;
++		if (r) {
++			regmap_update_bits(priv->map, src->imr, r, 0);
++			schedule_delayed_work(&otto_glb_rearm, OTTO_GLB_REARM_INTERVAL);
++		}
++		if (!fresh)
++			continue;
++
++		otto_glb_irq_count(priv, i, fresh);
++		otto_glb.last[i] = fresh;
 +
 +		if (++otto_glb.window[i] > OTTO_GLB_IRQ_STORM) {
 +			regmap_update_bits(priv->map, src->imr, src->mask, 0);
@@ -125,7 +212,7 @@ Subject: [PATCH] net: dsa: rtl_otto: count masked RTL930x switch fault IRQs, def
 +				 src->name, OTTO_GLB_IRQ_STORM);
 +		} else {
 +			dev_warn_ratelimited(priv->dev, "switch irq %s: status 0x%x, count %lu\n",
-+					     src->name, v, otto_glb.count[i]);
++					     src->name, fresh, otto_glb.count[i]);
 +		}
 +	}
 +	spin_unlock(&otto_glb.lock);
@@ -133,11 +220,20 @@ Subject: [PATCH] net: dsa: rtl_otto: count masked RTL930x switch fault IRQs, def
 +
 +static int otto_glb_irq_show(struct seq_file *m, void *v)
 +{
-+	for (int i = 0; i < OTTO_GLB_IRQ_N; i++)
-+		seq_printf(m, "%s: enabled %d count %lu last 0x%x storms %lu\n",
-+			   otto_glb_irq_930x[i].name, !!(READ_ONCE(otto_glb.enabled) & BIT(i)),
++	struct otto_dsa_priv *priv = m->private;
++
++	for (int i = 0; i < OTTO_GLB_IRQ_N; i++) {
++		const struct otto_glb_irq_src *src = &otto_glb_irq_930x[i];
++		u32 isr = 0, imr = 0;
++
++		regmap_read(priv->map, src->isr, &isr);
++		regmap_read(priv->map, src->imr, &imr);
++		seq_printf(m, "%s: enabled %d count %lu last 0x%x held 0x%x storms %lu isr 0x%x imr 0x%x\n",
++			   src->name, !!(READ_ONCE(otto_glb.enabled) & BIT(i)),
 +			   READ_ONCE(otto_glb.count[i]), READ_ONCE(otto_glb.last[i]),
-+			   READ_ONCE(otto_glb.storms[i]));
++			   READ_ONCE(otto_glb.held[i]), READ_ONCE(otto_glb.storms[i]),
++			   isr & src->mask, imr & src->mask);
++	}
 +	return 0;
 +}
 +
@@ -167,7 +263,7 @@ Subject: [PATCH] net: dsa: rtl_otto: count masked RTL930x switch fault IRQs, def
  static irqreturn_t otto_dsa_switch_irq(int irq, void *dev_id)
  {
  	struct dsa_switch *ds = dev_id;
-@@ -708,6 +843,9 @@
+@@ -708,6 +939,9 @@
  	priv = ds->priv;
  	priv->irq_count++;
  
@@ -177,7 +273,7 @@ Subject: [PATCH] net: dsa: rtl_otto: count masked RTL930x switch fault IRQs, def
  	for (int i = 0; i < DIV_ROUND_UP(priv->r->cpu_port + 1, 32); i++) {
  		if (regmap_read(priv->map, priv->r->isr_port_link_sts_chg + i * 4,
  				&ports))
-@@ -755,6 +893,8 @@
+@@ -755,6 +989,8 @@
  
  	if (priv->r->imr_glb)
  		regmap_write(priv->map, priv->r->imr_glb, 0);
@@ -186,7 +282,23 @@ Subject: [PATCH] net: dsa: rtl_otto: count masked RTL930x switch fault IRQs, def
  }
  
  static bool otto_dsa_phy_load_deferred(struct phy_device *phydev)
-@@ -1039,6 +1179,9 @@
+@@ -889,6 +1125,15 @@
+ 		of_node_put(phy_node);
+ 		priv->ports[pn].has_pcs = fwnode_property_present(of_fwnode_handle(dn),
+ 								  "pcs-handle");
++		priv->ports[pn].sds = -1;
++		if (priv->ports[pn].has_pcs) {
++			struct of_phandle_args pcs;
++
++			if (!of_parse_phandle_with_args(dn, "pcs-handle", "#pcs-cells", 0, &pcs)) {
++				of_property_read_u32(pcs.np, "reg", (u32 *)&priv->ports[pn].sds);
++				of_node_put(pcs.np);
++			}
++		}
+ 		if (pn != priv->r->cpu_port && !priv->ports[pn].phy && !priv->ports[pn].has_pcs) {
+ 			dev_err(priv->dev, "Port node %d has neither pcs-handle nor phy-handle\n", pn);
+ 			continue;
+@@ -1039,6 +1284,9 @@
  	if (priv->r->imr_glb)
  		regmap_write(priv->map, priv->r->imr_glb, 1);
  
@@ -196,7 +308,7 @@ Subject: [PATCH] net: dsa: rtl_otto: count masked RTL930x switch fault IRQs, def
  	otto_l2_get_ageing_time(priv);
  
  	if (priv->r->qos_init)
-@@ -1078,6 +1221,9 @@
+@@ -1078,6 +1326,9 @@
  		priv->r->lag_switch_init(priv);
  
  	otto_stats_dbgfs_init(priv);
@@ -206,3 +318,62 @@ Subject: [PATCH] net: dsa: rtl_otto: count masked RTL930x switch fault IRQs, def
  
  	return 0;
  
+--- a/drivers/net/dsa/rtl_otto/otto_dsa.h
++++ b/drivers/net/dsa/rtl_otto/otto_dsa.h
+@@ -163,11 +163,15 @@
+ 	bool has_pcs;
+ 	bool inband;
+ 	int led_set;
++	int sds;	/* SerDes number from pcs-handle, -1 none */
+ 	int leds_on_this_port;
+ 	struct otto_stats_counter_state counters;
+ 	/* link-change IRQ bits by latched link state, written by the IRQ handler only */
+ 	unsigned long link_irq_up;
+ 	unsigned long link_irq_down;
++	/* RTL930x switch IRQ sources, counted only with glb_irq on (new events, not levels) */
++	unsigned long serdes_link_fault;
++	unsigned long serdes_rx_sym_err;
+ 	const struct dsa_port *dp;
+ };
+ 
+--- a/drivers/net/dsa/rtl_otto/otto_stats.c
++++ b/drivers/net/dsa/rtl_otto/otto_stats.c
+@@ -757,7 +757,7 @@
+ }
+ 
+ /* Per user port, after the vendor MIB list: link IRQ events, then egress queue drops */
+-#define OTTO_STATS_LINK_IRQ_COUNT	2
++#define OTTO_STATS_LINK_IRQ_COUNT	4
+ 
+ static int otto_stats_queue_drop_count(struct otto_dsa_priv *priv)
+ {
+@@ -788,6 +788,8 @@
+ 
+ 	ethtool_puts(&data, "link_irq_up");
+ 	ethtool_puts(&data, "link_irq_down");
++	ethtool_puts(&data, "serdes_link_fault");
++	ethtool_puts(&data, "serdes_rx_sym_err");
+ 	for (int q = 0; q < otto_stats_queue_drop_count(priv); q++)
+ 		ethtool_sprintf(&data, "tx_queue%d_drops", q);
+ }
+@@ -822,6 +824,8 @@
+ 
+ 	*data++ = READ_ONCE(pp->link_irq_up);
+ 	*data++ = READ_ONCE(pp->link_irq_down);
++	*data++ = READ_ONCE(pp->serdes_link_fault);
++	*data++ = READ_ONCE(pp->serdes_rx_sym_err);
+ 
+ 	if (!otto_stats_queue_drop_count(priv))
+ 		return;
+@@ -1576,8 +1580,9 @@
+ 		if (!pp->phy && !pp->has_pcs)
+ 			continue;
+ 
+-		seq_printf(m, "port%d: link_irq_up %lu link_irq_down %lu", port,
+-			   READ_ONCE(pp->link_irq_up), READ_ONCE(pp->link_irq_down));
++		seq_printf(m, "port%d: link_irq_up %lu link_irq_down %lu serdes_link_fault %lu serdes_rx_sym_err %lu", port,
++			   READ_ONCE(pp->link_irq_up), READ_ONCE(pp->link_irq_down),
++			   READ_ONCE(pp->serdes_link_fault), READ_ONCE(pp->serdes_rx_sym_err));
+ 		for (int q = 0; q < otto_stats_queue_drop_count(priv); q++)
+ 			seq_printf(m, " q%d_drops %llu", q, pp->queues[q].drops);
+ 		if (priv->family_id == RTL9300_FAMILY_ID &&

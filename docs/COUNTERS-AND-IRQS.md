@@ -11,16 +11,16 @@ Audit 2026-12-11/12, RTL9303 (RTL930x). Read-only: code reading + live reads on 
 | Area | State |
 |---|---|
 | Per-port MAC MIB | read and exposed: `ethtool -S` (28 vendor + 4 DSA), `--groups eth-mac/eth-phy/eth-ctrl/rmon`, `--include-statistics -a` pause, `ip -s link` stats64. Mapping to stats64 is thin (below) |
-| Per-port MAC error flags (FIFO overflow, TXERR, parser drop reason, descriptor errors) | not read anywhere |
+| Per-port MAC error flags (FIFO overflow, TXERR, descriptor/token errors, AUTO_REC flags, learn discards) | polled read-only at 1 s, **default on** (300-70): `ethtool -S lanN` `mac_*`, `ip -s` fifo errors, debugfs `mac_errors`. Parser drop reason raw in debugfs `port_counters` |
 | Global drop-reason counters (85) | debugfs `realtek_otto_stats/drop_counters`, not per port, not in ethtool |
 | Per-queue egress drops | read for `tc -s` only |
-| Switch-core IRQ (ISR_GLB) | link change only; all other sources masked, no counters |
-| CPU-port NIC IRQ | one IRQ (24); rx-done and rx-runout OR-ed, no counter; tx-done not used |
+| Switch-core IRQ (ISR_GLB) | link change counted per port (`link_irq_up/down`); fault sources counted per port with `glb_irq` on (300-69, **default off**): `serdes_link_fault`, `serdes_rx_sym_err`; the others global in debugfs `glb_irq` |
+| CPU-port NIC IRQ | `ethtool -S eth0` / debugfs `rteth/stats`: runs, rx-done vs rx-runout per ring (300-68) |
 | Spurious IRQ | debugfs only (300-48/49) |
 | SER / parity / ECC | no such registers in the RTL9300 SDK header: nothing to enable (differs from US-48 #219) |
 | Link up/down counts | generic `carrier_up_count`/`carrier_down_count` in sysfs; PHY/PCS-level events not counted |
-| sfpwatch resets/warnings | syslog + `/tmp/st1008f-sfpwatch/` files only |
-| DOM alarm flags | `ethtool -m` (all lanes with DDM) + hwmon `*_alarm`; not counted, not in `-S` |
+| sfpwatch resets, module changes, DOM flag rising edges | per-port files `lanN.nres/nmod/ndom` in `/tmp/st1008f-sfpwatch/` (**default on**), statsd gauges `sfp_resets`, `sfp_module_changes`, `sfp_dom_flag_events` via `st1008f-metricsd` |
+| DOM alarm flags (level) | `ethtool -m` + hwmon `*_alarm`; transitions counted as above, not in `ethtool -S` |
 
 ## 1. Per-port MAC MIB
 
@@ -144,7 +144,7 @@ SDK bit map of `ISR_GLB`; driver state in the last column (`otto_dsa.c` probe: `
 
 ## 5. Plan (ranked)
 
-Status: items 1-8 in `openwrt/patches/300-66`..`300-70`, built into rc6u and run on sw2 (2026-12-12); see "Implemented" and "Test" below. Item 9 open.
+Status: items 1-8 in `openwrt/patches/300-66`..`300-70` plus `st1008f-sfpwatch`/`st1008f-metricsd` (rc6y); see "Implemented" and "Test" below. Item 9 open.
 
 Order = value per effort. "Upstream" = shape accepted by netdev/DSA reviewers (standard ops/fields) vs vendor names.
 
@@ -177,9 +177,16 @@ Order = value per effort. "Upstream" = shape accepted by netdev/DSA reviewers (s
   - Queue drops: counter is 16 bits (SDK mask 0xFFFF); the 50 ms drops poll now runs for every port, not only offloaded qdiscs.
   - debugfs `realtek_otto_stats/port_counters`: same counters + per-port `PARSER_DROP_REASON` raw code. Drop-reason counters have no per-port selector: stay global.
 - **300-68** (items 3 NIC side, 7; `rtl838x_eth.c/h`): `ethtool -S eth0` + debugfs `rteth/stats`: NIC IRQ runs, per ring rx-done vs rx-runout, frames, alloc failures, dropped, errors, NAPI budget-full polls, zc and foreign-reclaim mirrors; per TX ring packets, bytes, busy, pad/map failures, pending; tx timeouts (now also a warning line), reset runs/failures.
-- **300-69** (item 4, default off): `rtl_otto_dsa.glb_irq=1` or debugfs `realtek_otto_stats/glb_irq` (write 1/0). Unmasks SERDES_LINK_FAULT_P, OAM_DYGASP, TM_HIGH/LOW, AUTO_REC, ROUT_PBUF, ROUT_L2_NTFY_BUF, SDS_RX_SYM_ERR; count + rate-limited warning; a source over 100/s is masked again. sw2 first.
-- **300-70** (item 5, default off): `rtl_otto_dsa.mac_err_poll=1`. 1 s read-only poll of FIFO/descriptor/token flags (per-port 0->1 edges, `mac_*` in `ethtool -S`), TXERR_CNT, AUTO_REC flags, 0x660; FIFO overflow edges fill `rx/tx_fifo_errors`; raw words in debugfs `mac_errors` (sticky / clear-on-read check).
-- Item 8 not done: SerDes fault count needs 300-69; SFP state-machine retries, sfpwatch resets, DOM alarm transitions.
+- **300-69** (item 4, **default off**): `rtl_otto_dsa.glb_irq=1` or debugfs `realtek_otto_stats/glb_irq` (write 1/0; read: per source enabled, count, last, held mask, storms, live ISR/IMR).
+  - Sources: SERDES_LINK_FAULT_P, OAM_DYGASP, TM_HIGH/LOW, AUTO_REC, ROUT_PBUF, ROUT_L2_NTFY_BUF, SDS_RX_SYM_ERR; count + rate-limited warning per new event; a source over 100/s is masked again (storm guard stays).
+  - ISR bits of the per-port sources are levels, not pulses: write-1-to-clear leaves them set while the state holds (serdes_link_fault = every port without link, 0x1fefefe on sw2; ISR also reads set with IMR = 0). The old handler re-read the same bits until the storm guard fired (101 counts).
+  - Now: W1C, re-read; bits still set are "held" (IMR bit cleared, not counted again). A 1 s re-arm poll runs only while a bit is held; a bit that dropped is unmasked, its next rise is an event. State at enable = baseline.
+  - Per-port counters `serdes_link_fault` (bit = port) and `serdes_rx_sym_err` (bit = SerDes number, mapped to the port through the DTS `pcs-handle`) in `ethtool -S lanN` and debugfs `port_counters`. A SerDes link fault edge = SerDes link down (admin down or cable); it duplicates `link_irq_down` by design, the sym-err edge is the extra signal.
+  - Default stays off: shared link-state IRQ, #186/#226 spurious source unattributed; `ERR:` rises about 1 per 1-2 min on sw2 with or without it.
+- **300-70** (item 5, **default on**): 1 s read-only poll of FIFO/descriptor/token flags (per-port 0->1 edges, `mac_*` in `ethtool -S lanN`, always listed), TXERR_CNT (`mac_tx_err_cnt`), AUTO_REC flags and 0x660 (debugfs `mac_errors`); FIFO overflow edges fill `rx/tx_fifo_errors`. Switch: debugfs `realtek_otto_stats/mac_err_poll` (0/1) or boot arg `rtl_otto_dsa.mac_err_poll=0`. Registers only read, never written.
+- **Item 8 remainder** (`st1008f-sfpwatch`, default on): per port files `/tmp/st1008f-sfpwatch/lanN.nres` (link down/up resets), `lanN.nmod` (module identity changes), `lanN.ndom` (DOM `*_alarm` flag 0->1 edges, checked every 60 s; flags set at the first look are the baseline). `st1008f-metricsd` sends them as gauges `<node>.lanN.sfp_resets|sfp_module_changes|sfp_dom_flag_events` (shell builtin reads, no forks; mapping in `lizard/st1008f-statsd-mapping.yml`). Files appear on the first count (nres/nmod/ndom absent = 0, gauge not sent).
+  - Fixed on the way: the `fp=` fingerprint `eval` in `nic_check` ran its `|` as a pipe (fingerprint always empty, `modcheck` = `ethtool -m` on every cage every 5 s, "Permission denied" from the eval).
+- Not exposed: SFP state-machine retries (debugfs `sfp-pN/state` only), PCS rx-cal retries (debugfs, 300-62), MDIO errors, parser drop reasons per port (raw code in debugfs), drop-reason counters per port (chip has no per-port selector).
 
 ### Test rc6u, sw2 (2026-12-12)
 Conditions: sw2, rc6u slot a, uptime 1-8 min, 300-69/300-70 default off. Commands read-only except the glb_irq toggle.
@@ -193,7 +200,15 @@ Conditions: sw2, rc6u slot a, uptime 1-8 min, 300-69/300-70 default off. Command
   - serdes_link_fault: 101 counts at once (status `0xfffefe`), storm guard masked it (storms 1); serdes_rx_sym_err: 101 (status `0x424`), masked. Both fire at once on unmask: the per-SerDes status is not cleared by the handler (needs the SerDes-side W1C before item 8 can count faults).
   - oam_dying_gasp, thermal_high_low, auto_recover, rout_pbuf, rout_l2_ntfy_buf: 0.
   - IRQ 23 (`rtldsa-link-state`, shared) +101; `ERR` 8 -> 10; 12 rate-limited warning lines; `echo 0` disables all. Stays default off.
-- 300-70: not enabled.
+
+### Test rc6y, sw2 (2026-12-13)
+Conditions: sw2 slot a/b, uptime 5-10 min, links: lan1,2,3,4,6,7,8 up. Registers read only through debugfs; no devmem.
+- 300-69 (glb_irq on, 60 s, no link change): 0 events, 0 storms, `held` = every port without link, IRQ 23 +0. Link bounce of sw2-lan3 (down 3 s, up): `serdes_link_fault` 1 (port 16 bit), `serdes_rx_sym_err` 1 (SerDes 4 -> lan3), held bit cleared by the re-arm poll and unmasked; `ethtool -S lan3` shows 1/1, others 0. `ERR:` rose 4 -> 5 during the 60 s window and 5 -> 6 in the next 120 s with glb_irq off: not caused by it.
+- 300-70 (poll on, boot default; debugfs 0/1 toggled): all flags 0 and TXERR_CNT 0 over about 10 min with a link bounce and normal traffic, `polls` 430 after 7 min; dmesg, `ip -s` and link counters unchanged by the reads. Sticky vs clear-on-read: not decided, no flag was ever set (needs a real overflow; the poll counts edges either way).
+- CPU cost (`scripts/counter_poll_cost.py --window 30 --rounds 3`, /proc/stat busy ticks, both VPEs, 100 Hz): poll off 12.63 ticks/s (388, 356, 393 per 30 s), on 11.90 (362, 355, 354). Difference below the run-to-run spread (about 1 tick/s): not measurable; about 45 register reads per second.
+- `ethtool -S lanN`: `mac_*`, `serdes_*` present; `--groups eth-mac|eth-ctrl` lines present; `ethtool -S eth0` 45+ counters; `/proc/interrupts` `rtldsa-link-state` +6 per bounce.
+- Decision: 300-70 default on (quiet, no cost); 300-69 default off (cost is nil but the shared IRQ question is open).
+- Item 8 files: `sfpwatch once dry-run` on sw2 with a scratch state dir: `alm` baseline silent on first look; `nmod/ndom` absent until a count; metricsd output with the shim `nc` showed `lan2.sfp_resets:3`, `sfp_module_changes:1`, `sfp_dom_flag_events:2` from test files.
 
 ## Decisions for the owner
 

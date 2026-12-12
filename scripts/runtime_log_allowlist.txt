@@ -20,6 +20,7 @@ daemon\.err st1008f-sfpwatch: lan\d phy \d+mC of rated \d+mC \(own-crit\): (WARN
 daemon\.warn st1008f-sfpwatch: lan\d: RX \d+ uW but no carrier for 3 checks: link down/up #\d+ since boot \(dry-run=0\)  # reset loop on a port with light but no carrier; known #200
 
 # ---- kernel ----
+kern\.warn kernel: rtl83xx-switch 1b000000\.switch: switch irq (serdes_link_fault|serdes_rx_sym_err|oam_dying_gasp|thermal_high_low|auto_recover|rout_pbuf|rout_l2_ntfy_buf): status 0x[0-9a-f]+, count \d+  # only with glb_irq on (default off): one line per counted switch fault event; benign #235
 kern\.warn kernel: rtl83xx-switch 1b000000\.switch: routes in table 57 are not offloaded  # st1008f-mgmt-fallback reply table, management traffic via the CPU only (same as the boot allowlist); known #194
 kern\.err kernel: rtl838x_eth 1b000000\.switch:ethernet eth0: Failed to create a device link to DSA switch 1b000000\.switch  # conduit is a child of the switch: link would be a cycle (boot allowlist); benign #28
 kern\.info kernel: Initrd not found or empty - disabling initrd  # no external initrd passed; benign #28

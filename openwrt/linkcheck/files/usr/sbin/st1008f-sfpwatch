@@ -3,6 +3,7 @@
 # TEMP (every 60 s): WARN >= 90 % / ERR >= 100 % of the module's rated temperature, edge-triggered.
 # NIC (every 5 s): hung module / light-but-no-carrier -> ip link down/up, spaced by the detection time;
 # gives up on a port after GIVEUP resets without carrier, resumes when carrier returns (#200). Replaces st1008f-linkwatch. Docs: docs/hardware.md#runtime-sfp-watch
+# Counters (#235): per port files nres (resets), nmod (module changes), ndom (DOM flag rising edges) in $ST, read by st1008f-metricsd.
 # Module change (#200): per port the EEPROM identity (ethtool -m vendor/PN/SN, "none" if unreadable) is re-read when the
 # hwmon fingerprint changes (every 5 s) and every 60 s; a change logs one line and clears that port's state. Test hooks: ST1008F_SYSFS_ROOT (mock tree), ST1008F_STATE, ST1008F_NOW (clock, s), ST1008F_LOGFILE.
 R=${ST1008F_SYSFS_ROOT:-}
@@ -59,7 +60,23 @@ modcheck() {
 	sput "$mp" mid "$nid"
 	[ "$oid" = "-" ] || [ "$oid" = "$nid" ] && return
 	say info "$mp module changed: $oid -> $nid"
-	for k in cres gaveup c_opt c_phy mg lastreset lv_case lv_phy rm_case rm_phy physeen; do rm -f "$ST/$mp.$k"; done
+	sget "$mp" nmod 0; sput "$mp" nmod $((V + 1))
+	for k in cres gaveup c_opt c_phy mg lastreset lv_case lv_phy rm_case rm_phy physeen alm; do rm -f "$ST/$mp.$k"; done
+}
+
+# alarms <port> <sfp hwmon dir>: DOM alarm/warning flags (*_alarm) rising 0->1 since the last cycle, counted in <port>.ndom (#235)
+alarms() {
+	ap=$1 cur=
+	for f in "$2"/*_alarm; do
+		[ -r "$f" ] || continue
+		rd "$f" && [ "$V" = 1 ] && cur="$cur ${f##*/}"
+	done
+	sget "$ap" alm -; old=$V
+	sput "$ap" alm "=$cur"
+	[ "$old" = - ] && return	# first look after boot / module change: flags already set are the baseline
+	for b in $cur; do
+		case " $old " in *" $b "*) ;; *) sget "$ap" ndom 0; sput "$ap" ndom $((V + 1)); say notice "$ap DOM flag $b set" ;; esac
+	done
 }
 
 # rated <hwmon dir> <limit file> <label>: RATED (mC) and SRC. Own limit only if plausible (EEPROM DDM can be garbage).
@@ -103,6 +120,7 @@ temp_cycle() {	# per cage: DDM case temp, PHY temp (copper)
 		modcheck "$p"
 		if hw "sfp_p$n" && rd "$HWD/temp1_input" && isnum "$V"; then
 			ct=$V; rated "$HWD" temp1_crit; level "$p" case "$ct" "$RATED" "$SRC"
+			alarms "$p" "$HWD"
 		fi
 		if hw "smbussfpp${n}11" && rd "$HWD/temp1_input" && isnum "$V"; then
 			pt=$V; rated "$HWD" temp1_crit; level "$p" phy "$pt" "$RATED" "$SRC"
@@ -151,7 +169,7 @@ nic_check() {
 	for d in "$R"/sys/class/net/lan*; do
 		[ -d "$d" ] || continue
 		p=${d##*/}; n=${p#lan}
-		eval "fp=\${HW_sfp_p$n:-}|\${HW_smbussfpp${n}11:-}"
+		eval "fp=\"\${HW_sfp_p$n:-}|\${HW_smbussfpp${n}11:-}\""
 		sget "$p" fp -; [ "$V" = "$fp" ] || { sput "$p" fp "$fp"; modcheck "$p"; }
 		rd "$d/flags" || continue
 		case $V in 0x*[!0-9a-fA-Fx]*|"") continue ;; esac

@@ -1,23 +1,24 @@
 From: awto-tl-st1008f
-Subject: [PATCH] net: dsa: rtl_otto: poll RTL930x MAC error flags read-only, default off (#235)
+Subject: [PATCH] net: dsa: rtl_otto: poll RTL930x MAC error flags read-only (#235)
 
-- Default off: boot arg `rtl_otto_dsa.mac_err_poll=1`.
-- Once a second, read-only (never written: write-1-to-clear unknown): per-port bit registers RX/TX FIFO overflow STS/ERR, RX/TX FIFO read-empty ERR, RXPORT_DSC_ERR, LD_TX_DSC_ERR, PINGPONG_PLUS_ERR, TOKEN_ERR; per-port TXERR_CNT; global AUTO_RECOVER_EVENT_FLAG_ERR ingress/egress/MAC and STAT_BRIDGE_DOT1DTPLEARNEDENTRYDISCARDS (0x660).
-- Per-port flags counted as 0->1 edges (a flag set at boot counts once); `ethtool -S lanN` gets `mac_*` per flag plus `mac_tx_err_cnt`.
+- 1 s read-only poll (never written): per-port bit registers RX/TX FIFO overflow STS/ERR, RX/TX FIFO read-empty ERR, RXPORT_DSC_ERR, LD_TX_DSC_ERR, PINGPONG_PLUS_ERR, TOKEN_ERR; per-port TXERR_CNT; global AUTO_RECOVER_EVENT_FLAG_ERR ingress/egress/MAC and STAT_BRIDGE_DOT1DTPLEARNEDENTRYDISCARDS (0x660).
+- Switch at runtime: debugfs `realtek_otto_stats/mac_err_poll` (0/1); initial state from boot arg `rtl_otto_dsa.mac_err_poll` (default per patch). The counters are always listed in `ethtool -S lanN` (0 while off).
+- Per-port flags counted as 0->1 edges (a flag set at enable counts once); `mac_*` per flag plus `mac_tx_err_cnt`.
 - stats64 rx_fifo_errors / tx_fifo_errors = FIFO overflow ERR edges (events, not frames).
-- debugfs `realtek_otto_stats/mac_errors`: raw words per poll, global flag change counts, TXERR raw and total; tells whether the flags are sticky and whether TXERR clears on read.
+- debugfs `realtek_otto_stats/mac_errors`: raw words per poll, global flag change counts, TXERR raw and total.
 - Drop-safe: touches `otto_stats.c` only.
 ---
---- a/drivers/net/dsa/rtl_otto/otto_stats.c
-+++ b/drivers/net/dsa/rtl_otto/otto_stats.c
-@@ -521,6 +521,170 @@
+--- b/drivers/net/dsa/rtl_otto/otto_stats.c
++++ c/drivers/net/dsa/rtl_otto/otto_stats.c
+@@ -521,6 +521,201 @@
  	}
  }
  
 +/* RTL930x MAC/ingress error flags nothing else reads (#235 item 5): polled read-only,
-+ * never cleared (W1C unknown). Counts 0->1 edges per port; debugfs mac_errors has raw words.
++ * never cleared. Counts 0->1 edges per port; debugfs mac_errors has raw words.
++ * Boot arg rtl_otto_dsa.mac_err_poll sets the initial state, debugfs mac_err_poll switches it.
 + */
-+static bool mac_err_poll;
++static bool mac_err_poll = true;
 +module_param(mac_err_poll, bool, 0444);
 +MODULE_PARM_DESC(mac_err_poll, "RTL930x: poll MAC FIFO/descriptor error flags once a second, read-only (#235)");
 +
@@ -53,6 +54,7 @@ Subject: [PATCH] net: dsa: rtl_otto: poll RTL930x MAC error flags read-only, def
 +	struct otto_dsa_priv *priv;
 +	struct delayed_work work;
 +	struct mutex lock;	/* everything below */
++	bool run;
 +	unsigned long polls;
 +	u32 last[OTTO_MAC_ERR_FLAGS];
 +	unsigned long rises[OTTO_MAC_ERR_FLAGS][32];
@@ -64,7 +66,7 @@ Subject: [PATCH] net: dsa: rtl_otto: poll RTL930x MAC error flags read-only, def
 +
 +static bool otto_mac_err_on(struct otto_dsa_priv *priv)
 +{
-+	return mac_err_poll && priv->family_id == RTL9300_FAMILY_ID;
++	return priv->family_id == RTL9300_FAMILY_ID;
 +}
 +
 +static int otto_mac_err_count(struct otto_dsa_priv *priv)
@@ -79,6 +81,10 @@ Subject: [PATCH] net: dsa: rtl_otto: poll RTL930x MAC error flags read-only, def
 +	u32 v;
 +
 +	mutex_lock(&otto_mac_err.lock);
++	if (!otto_mac_err.run) {
++		mutex_unlock(&otto_mac_err.lock);
++		return;
++	}
 +
 +	for (int i = 0; i < OTTO_MAC_ERR_FLAGS; i++) {
 +		if (regmap_read(priv->map, otto_mac_err_930x_port[i].reg, &v))
@@ -109,12 +115,24 @@ Subject: [PATCH] net: dsa: rtl_otto: poll RTL930x MAC error flags read-only, def
 +	otto_mac_err.polls++;
 +	mutex_unlock(&otto_mac_err.lock);
 +
-+	queue_delayed_work(system_wq, &otto_mac_err.work, OTTO_MAC_ERR_POLL_INTERVAL);
++	if (READ_ONCE(otto_mac_err.run))
++		queue_delayed_work(system_dfl_wq, &otto_mac_err.work, OTTO_MAC_ERR_POLL_INTERVAL);
 +}
 +
 +static void otto_mac_err_stop(void *unused)
 +{
 +	cancel_delayed_work_sync(&otto_mac_err.work);
++}
++
++static void otto_mac_err_set(bool on)
++{
++	mutex_lock(&otto_mac_err.lock);
++	otto_mac_err.run = on;
++	mutex_unlock(&otto_mac_err.lock);
++	if (on)
++		mod_delayed_work(system_dfl_wq, &otto_mac_err.work, 0);
++	else
++		cancel_delayed_work_sync(&otto_mac_err.work);
 +}
 +
 +static void otto_mac_err_start(struct otto_dsa_priv *priv)
@@ -123,7 +141,7 @@ Subject: [PATCH] net: dsa: rtl_otto: poll RTL930x MAC error flags read-only, def
 +	INIT_DELAYED_WORK(&otto_mac_err.work, otto_mac_err_poll_work);
 +	if (devm_add_action_or_reset(priv->dev, otto_mac_err_stop, NULL))
 +		return;
-+	queue_delayed_work(system_wq, &otto_mac_err.work, 0);
++	otto_mac_err_set(mac_err_poll);
 +}
 +
 +/* FIFO overflow edges as the nominal rtnl fifo errors; events, not frames */
@@ -178,10 +196,23 @@ Subject: [PATCH] net: dsa: rtl_otto: poll RTL930x MAC error flags read-only, def
 +}
 +DEFINE_SHOW_ATTRIBUTE(otto_mac_err);
 +
++static int otto_mac_err_run_get(void *data, u64 *val)
++{
++	*val = READ_ONCE(otto_mac_err.run);
++	return 0;
++}
++
++static int otto_mac_err_run_set(void *data, u64 val)
++{
++	otto_mac_err_set(!!val);
++	return 0;
++}
++DEFINE_DEBUGFS_ATTRIBUTE(otto_mac_err_run_fops, otto_mac_err_run_get, otto_mac_err_run_set, "%llu\n");
++
  static void otto_stats_update_link(struct rtnl_link_stats64 *s,
  				   const struct otto_stats_counter_state *counters)
  {
-@@ -668,6 +832,7 @@
+@@ -668,6 +863,7 @@
  	/* prepare get_stats64 reply without requiring caller waiting for mutex */
  	spin_lock(&counters->link_stat_lock);
  	otto_stats_update_link(&counters->link_stat, counters);
@@ -189,23 +220,23 @@ Subject: [PATCH] net: dsa: rtl_otto: poll RTL930x MAC error flags read-only, def
  	spin_unlock(&counters->link_stat_lock);
  }
  
-@@ -788,6 +953,7 @@
- 
- 	ethtool_puts(&data, "link_irq_up");
+@@ -790,6 +986,7 @@
  	ethtool_puts(&data, "link_irq_down");
+ 	ethtool_puts(&data, "serdes_link_fault");
+ 	ethtool_puts(&data, "serdes_rx_sym_err");
 +	otto_mac_err_strings(priv, &data);
  	for (int q = 0; q < otto_stats_queue_drop_count(priv); q++)
  		ethtool_sprintf(&data, "tx_queue%d_drops", q);
  }
-@@ -822,6 +988,7 @@
- 
- 	*data++ = READ_ONCE(pp->link_irq_up);
+@@ -826,6 +1023,7 @@
  	*data++ = READ_ONCE(pp->link_irq_down);
+ 	*data++ = READ_ONCE(pp->serdes_link_fault);
+ 	*data++ = READ_ONCE(pp->serdes_rx_sym_err);
 +	data = otto_mac_err_values(priv, port, data);
  
  	if (!otto_stats_queue_drop_count(priv))
  		return;
-@@ -846,7 +1013,7 @@
+@@ -850,7 +1048,7 @@
  		return 0;
  
  	return priv->r->mib_desc->list_count + OTTO_STATS_LINK_IRQ_COUNT +
@@ -214,7 +245,7 @@ Subject: [PATCH] net: dsa: rtl_otto: poll RTL930x MAC error flags read-only, def
  }
  
  void otto_stats_get_eth_phy(struct dsa_switch *ds, int port,
-@@ -1610,6 +1777,9 @@
+@@ -1615,6 +1813,9 @@
  	struct device *dev = priv->dev;
  	struct dentry *root, *file;
  
@@ -224,11 +255,14 @@ Subject: [PATCH] net: dsa: rtl_otto: poll RTL930x MAC error flags read-only, def
  	if (!priv->r->drop_desc)
  		return;
  
-@@ -1640,4 +1810,7 @@
+@@ -1645,4 +1846,10 @@
  	if (IS_ERR(file))
  		dev_warn(dev, "could not create port counter debugfs file: %ld\n",
  			 PTR_ERR(file));
 +
 +	if (otto_mac_err_on(priv))
++	{
 +		debugfs_create_file("mac_errors", 0400, root, priv, &otto_mac_err_fops);
++		debugfs_create_file_unsafe("mac_err_poll", 0600, root, priv, &otto_mac_err_run_fops);
++	}
  }

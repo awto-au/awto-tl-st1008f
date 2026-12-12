@@ -5,6 +5,7 @@
 HOST= PORT=8125 PERIOD=2
 [ -f /etc/st1008f-metrics.conf ] && . /etc/st1008f-metrics.conf
 SNAP=${ST1008F_OPTICS_DIR:-/var/run/st1008f-optics}/snap
+CNT=${ST1008F_STATE:-/tmp/st1008f-sfpwatch}
 STALE=6		# 3 x st1008f-optics PERIOD (2 s)
 read -r NODE < /proc/sys/kernel/hostname
 NODE=$(echo "$NODE" | tr -c 'a-zA-Z0-9_\n' '_')	# once: statsd names allow [a-zA-Z0-9_.]
@@ -27,6 +28,14 @@ while :; do
 		was=stale
 		logger -t st1008f-metricsd "optics snapshot ${ts:+${now}-$ts s old, }missing or older than ${STALE} s: sensor gauges withheld"
 	fi
+	for f in "$CNT"/lan*.nres "$CNT"/lan*.nmod "$CNT"/lan*.ndom; do	# sfpwatch counters (#235), builtins only
+		[ -r "$f" ] || continue
+		read -r x < "$f" || continue
+		b=${f##*/}
+		case ${b#*.} in nres) m=sfp_resets;; nmod) m=sfp_module_changes;; *) m=sfp_dom_flag_events;; esac
+		out="$out$NODE.${b%%.*}.$m:$x|g
+"
+	done
 	read -r l1 rest < /proc/loadavg
 	out="$out$NODE.load1:$l1|g
 "

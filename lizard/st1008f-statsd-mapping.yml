@@ -6,3 +6,6 @@ mappings:
   - {match: "*.*.tx_uW",    match_metric_type: gauge, name: st1008f_hwmon_tx_microwatts,      labels: {node: "$1", sensor: "$2"}, ttl: 15s}
   - {match: "*.*.rx_uW",    match_metric_type: gauge, name: st1008f_hwmon_rx_microwatts,      labels: {node: "$1", sensor: "$2"}, ttl: 15s}
   - {match: "*.load1",      match_metric_type: gauge, name: st1008f_load1,                    labels: {node: "$1"}, ttl: 15s}
+  - {match: "*.*.sfp_resets",          match_metric_type: gauge, name: st1008f_sfp_resets,          labels: {node: "$1", port: "$2"}, ttl: 15s}
+  - {match: "*.*.sfp_module_changes",  match_metric_type: gauge, name: st1008f_sfp_module_changes,  labels: {node: "$1", port: "$2"}, ttl: 15s}
+  - {match: "*.*.sfp_dom_flag_events", match_metric_type: gauge, name: st1008f_sfp_dom_flag_events, labels: {node: "$1", port: "$2"}, ttl: 15s}
