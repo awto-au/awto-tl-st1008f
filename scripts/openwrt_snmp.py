@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""openwrt_snmp — SNMP v2c read-only on a running OpenWrt switch, same community as the Omada site.
+"""openwrt_snmp — SNMP v2c on a running OpenWrt switch, house communities (same read string as the Omada site).
 
-- `apk update`, `apk add snmpd luci-app-snmpd`; uci: v2c read-only community = secrets `omada.snmp_community`
-  source limited to 192.168.25.0/24, IPv6 com2sec off.
+- `apk update`, `apk add snmpd luci-app-snmpd`; uci: read community = secrets `omada.snmp_community`,
+  write (`private`) = `omada.snmp_write_community`; both limited to 192.168.25.0/24, IPv6 com2sec off.
 - `--pass-helper dry-run|on`: st1008f-snmp-pass-config (docs/SNMP-MIB-COMPARE.md); default off.
 - Verifies from the host with `snmpget` (sysName, ifNumber). Log: tmp/logs/openwrt_snmp.log
 """
@@ -24,8 +24,11 @@ SSH_S = 5      # LAN dropbear connect ~1 s; x5
 APK_S = 240    # index fetch ~8 s + snmpd/libnetsnmp ~1.5 MB + luci app; ~1-3 min worst on this MIPS; x1.25
 LAN = "192.168.25.0/24"
 CONFIG = r"""uci -q delete snmpd.public6
+uci -q delete snmpd.private6
 uci set snmpd.public.community="%(comm)s"
 uci set snmpd.public.source='%(lan)s'
+uci set snmpd.private.community="%(wcomm)s"
+uci set snmpd.private.source='%(lan)s'
 uci set snmpd.@system[0].sysName="$(uci -q get system.@system[0].hostname)"
 uci set snmpd.@system[0].sysLocation='office bench'
 uci commit snmpd
@@ -42,10 +45,10 @@ def log(msg: str) -> None:
         fh.write(line + "\n")
 
 
-def community() -> str:
-    m = re.search(r'^\s+snmp_community:\s*"?([^"\n]+)"?\s*$', SECRETS.read_text(), re.M)
+def community(key: str = "snmp_community") -> str:
+    m = re.search(rf'^\s+{key}:\s*"?([^"\n]+)"?\s*$', SECRETS.read_text(), re.M)
     if not m:
-        raise SystemExit("FAIL: omada.snmp_community missing in secrets (run awto-terminal scripts/omada.py snmp --enable)")
+        raise SystemExit(f"FAIL: omada.{key} missing in secrets")
     return m.group(1)
 
 
@@ -68,7 +71,7 @@ def main() -> int:
         log(f"{name}: rc {r.returncode}: {(r.stdout + r.stderr).strip()}")
         if r.returncode:
             return 1
-    r = ssh(a.ip, "sh -s", 30, stdin=CONFIG % {"comm": comm, "lan": LAN})  # snmpd restart ~1 s; 30 s names a hang
+    r = ssh(a.ip, "sh -s", 30, stdin=CONFIG % {"comm": comm, "wcomm": community("snmp_write_community"), "lan": LAN})  # snmpd restart ~1 s; 30 s names a hang
     log(f"configure: rc {r.returncode} {r.stderr.strip()}")
     if r.returncode:
         return 1
