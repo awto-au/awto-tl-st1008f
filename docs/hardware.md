@@ -164,7 +164,7 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
   - Module ready time is unknown (FS datasheets `/vendors/fs/` give no boot time). Bind overshoots module-ready by up to one attempt (~3 s).
 - I2C SCL: byte transfers cost ~0.2-0.5 ms (174 -> 87 kHz at rc6x, ~66 x 8 transfers x ~0.2 ms = +0.1 s per failed attempt); the `msleep(20)` dominates. rc6x SCL cut does not materially change detection.
 - Proposed (not applied; firmware):
-  - Apply `openwrt/patches-parked/713-net-mdio-smbus-rollball-poll-bound.patch` (poll 1-2 ms, limit 90 ms = 1.25 x documented 70 ms): failed probe ~66 x ~3 ms = ~0.2 s.
+  - Applied (`openwrt/patches/713-net-mdio-smbus-rollball-poll-bound.patch`, rc6z): poll 1-2 ms, limit 150 ms = 1.25 x the 119 ms worst case measured on sw2 rc6z 2026-12-13 (the documented 70 ms gave 90 ms and fired at 91-119 ms): failed probe ~66 x ~3 ms = ~0.2 s.
   - `sfp_fixup_rollball`: `phy_t_retry` 1000 -> 250 ms, with a per-module retry count 100 (25 s budget unchanged; `R_PHY_RETRY` is a global `u8`, make it a field set by the fixup). With 713, attempt period 0.45 s -> bind <= 0.5 s after module-ready.
   - Keep `module_t_wait` 4 s (first probe after module boot is not the limiter; the garbage-ID reason stands). Test: reinsert with `sfp.c` dyndbg to log the first non-0xffff read; if module-ready < 4 s, lower the wait.
   - Expected: bind 10.5-13.6 s -> ~10 s (ready + <= 0.5 s), saving ~0.5-3.5 s; link up 7-8 s is the PHY and stays.

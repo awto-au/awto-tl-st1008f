@@ -1,10 +1,10 @@
 From: Dan <dan@awto.au>
-Subject: [PATCH] net: mdio: smbus: bound the RollBall poll at 90 ms
+Subject: [PATCH] net: mdio: smbus: bound the RollBall poll at 150 ms
 
 The RollBall command poll slept 20 ms before every check, 11 checks:
 every MDIO access cost >= 20 ms (HZ=100: 20-30 ms) and the limit was
 220-330 ms against a documented 70 ms worst case. Poll every 1-2 ms,
-give up at 1.25 x 70 ms, and log the elapsed time on expiry.
+give up at 150 ms (1.25 x the 119 ms measured worst case; the documented 70 ms was too tight), and log the elapsed time on expiry.
 
 Applies after realtek/patches-6.18/712. OpenWrt path:
 target/linux/realtek/patches-6.18/713-net-mdio-smbus-rollball-poll-bound.patch
