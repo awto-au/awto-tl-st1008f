@@ -487,6 +487,13 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 - Kept configs had `forward_delay 2` and no `stp_proto`: `90-st1008f-defaults` is only in `--default-boot` images. New `openwrt/linkcheck/files/etc/uci-defaults/95_st1008f_rstp` (every image, every new overlay) sets `stp_proto rstp`, 4 / 6.
 - Tests: [BOOT-TIME.md](BOOT-TIME.md#results-rc6u-sw2-2026-12-12), [COUNTERS-AND-IRQS.md](COUNTERS-AND-IRQS.md#test-rc6u-sw2-2026-12-12).
 
+## Build rc6w, sw2 and sw1 flashed (2026-12-12T22:00+11:00, #240)
+
+- rc6v + `300-26` loop detect fix: 3 s probe holdoff after a port re-opens, netdev carrier dropped while shut ([STORM-PROTECTION.md](STORM-PROTECTION.md#loop-detect-vs-rstp-240)). Recipe: `build-openwrt --kernel mainline --flash --tag=-a16b-rc6w-flash` (964 s).
+- Image `tmp/openwrt-7.4-a16b-rc6w-flash-sysupgrade.bin` 11,797,168 B, md5 `ffc382f9d62287cbea73d5daaf39aca3`.
+- Flashed: sw2 slot b then a (slot a needed one rerun: `sysupgrade -b` transient), sw1 slot a then b; `good` = booted slot.
+- sw2 gates: slot b runtime gate ERROR x3 `collectd: Configuration file /tmp/collectd.conf is empty` (boot race, symlink to `/etc/collectd.conf` present afterwards; not allowlisted); slot a UNKNOWN x2 `storm: lan5/lan7 broadcast over the limit` (1 s at 39 s uptime, not allowlisted). sw1 both CLEAN.
+
 ## Build rc6v, sw2 and sw1 flashed (2026-12-12T21:08+11:00, #237)
 
 - rc6u + stall reboots ([hardware.md](hardware.md#watchdog)): `CONFIG_DETECT_HUNG_TASK=y`, `/etc/sysctl.d/11-st1008f-panic.conf` (RCU-stall + hung-task panic), K00 `st1008f-shutdown-wdt` (reboot deadline), DT bootargs `watchdog.stop_on_reboot=0`. Recipe: `build-openwrt --kernel mainline --flash --tag=-a16b-rc6v-flash` (598 s).

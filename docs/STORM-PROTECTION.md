@@ -66,9 +66,9 @@
   - Otherwise counted `ignored` (STP blocks one side, or different bridges: the ASIC cannot loop it).
   - Probes from another switch (other nonce) are ignored.
 - Action: MAC TX/RX of the higher port number off; `dev_warn` `loop: probe sent on lanA came back on lanB: lanB shut down for 60 s (#111)`.
-- Recovery: after `loop_recover_s` (60 s) TX/RX back on (if carrier) and probing resumes; a loop still cabled is shut again within 1 s.
+- Recovery: after `loop_recover_s` (60 s) TX/RX back on (if the MAC link is up), carrier restored, 3 s probe holdoff on that port, then probing resumes; a loop still cabled is shut again within 4 s (1 s probe period + holdoff, #240).
 - While shut, the period re-clears TX/RX each second (phylink `link_up` sets them on a link flap).
-- Netdev carrier stays up while shut; the state shows in debugfs.
+- Netdev carrier is dropped while shut (STP sees a link down and restarts the port discarding, #240); restored on recovery if the MAC link is up, else phylink raises it on link up. State shows in debugfs.
 - Detection time ≤ 1 s + one frame round trip. The meters cap the storm meanwhile.
 - The probe reaches the CPU either way: trapped (RLDP rule) or, if the chip does not classify proto 0x03 as RLDP, flooded as a broadcast. The trap only stops it circulating. Which one happens is still unverified (test plan).
 
@@ -137,8 +137,11 @@ Conditions: OpenWrt 6.18.55 local image with 300-26 (build after 99f92b9; UC def
   - Round A (sw1-lan8 down 3 s) and B (sw2-lan7 down 3 s): both ends disabled 0.22 s after the command; up: blocking 4.4 s after (link-up incl. SFP), sw1-lan8 learning then forwarding 0.6-1.2 s after blocking; sw2-lan7 stays blocking; never both forwarding; no `loop:`/`storm:` line.
   - Baseline lan1/lan5 link loss (module pulled by hand): sw2-lan7 blocking to forwarding within 0.1 s of the link-down event.
   - Round C (edge-port topology change): skipped, sw1-lan3 has no carrier.
-- Fix (not built, needs a kernel patch to 300-26 `storm_work()` / `probe_rcv()`):
-  1. After a re-enable, probe holdoff of 3 s for that port (field `hold_until[p]`, skip `probe_send` and ignore its probes in `probe_rcv` while `time_before(jiffies, hold_until[p])`); ustpd corrects the state on the first BPDU.
-  2. Preferred in addition: while shut, `netif_carrier_off(dp->user)` and restore on recover when phylink reports link, so STP sees a link-down and restarts the port discarding.
-  3. Alternative: skip shutting when the bridge runs userspace STP (`stp_state` 2) and the probe returned on a port STP still lists forwarding for less than 3 s.
-- Test after the build: with both links cabled, `echo loop off > /sys/kernel/debug/rtl838x/storm` on sw2 and repeat the 10:14 trigger (bring up a loop outside the pair) to confirm RSTP alone holds lan7 blocking; then loop on: lan7 must not oscillate.
+- Fix (rc6w, `openwrt/patches/300-26`, `storm_work()` / `probe_rcv()` / `port_shut()`):
+  1. Probe holdoff `LOOP_HOLDOFF_MS` 3000 after a port re-opens (`hold_until[p]`): no probe sent on it, probes returned on or from it ignored. Waits for: the peer's first BPDU (hello 1 s) so ustpd restarts the port. 3 s = 3 hello periods (RSTP's own loss limit, max_age 6 s / 2); on expiry probing resumes, a real loop is shut again within one probe period.
+  2. Shut drops the netdev carrier (`carrier_off[p]`); recovery restores it when the MAC link status (`RTL930X_MAC_LINK_STS`, latched, read twice) is up, otherwise phylink does on link up.
+  3. `shut = max(tx, rx)` unchanged: roles are not visible in-kernel (both ends read forwarding when a probe returns), and 1+2 remove the oscillation without it.
+- Tests sw2 rc6w, sw1 still rc6v, 2026-12-12 22:06-22:09 +11:00 (`scripts/rstp_pair_test.py`, log `tmp/logs/rstp_pair_test.log`):
+  - A (sw1-lan8 down 3 s), B (sw2-lan7 down 3 s), C (sw1-lan1 primary link down 3 s, 75 s observed): never both forwarding; sw2-lan7 forwarding 0.1 s after the lan5 loss, back to blocking 1 s after lan5 returned; no `loop:` line on either unit, no 60 s cycle.
+  - The shut path (carrier drop/restore, holdoff) is not exercised on hardware: no non-looping way to trigger it; the 10:14 trigger did not recur. Real-loop proof is `./dev.py storm-test` L3/L4/L6 (physical loop on a looped cage pair, bench only), not run here.
+  - Boot of sw2: `storm: lan5/lan7 broadcast over the limit` for 1 s at 39 s uptime (both inter-switch ports, sw1 booting), no shut.

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""RSTP inter-switch pair flap test (#240): sw1-lan5<->sw2-lan5, sw1-lan8<->sw2-lan7.
+"""RSTP inter-switch pair flap test (#240): sw1-lan1<->sw2-lan5, sw1-lan8<->sw2-lan7.
 
 One round = flap one inter-switch port, log bridge port states of both ends,
 BPDUs and counters. sw2 runs a hard guard: lan7 admin DOWN if lan5 and lan7
 both forward > 1.5 s or lan5 rx > 5000 pps; lan7 restored up at the end.
 Only the pair is touched. Log: tmp/logs/rstp_pair_test.log
-Usage: rstp_pair_test.py {baseline|A|B} [--secs N]
-  baseline: observe only (30 s); A: sw1 lan8 down 3 s; B: sw2 lan7 down 3 s.
+Usage: rstp_pair_test.py {baseline|A|B|C} [--secs N]
+  baseline: observe only (30 s); A: sw1 lan8 down 3 s; B: sw2 lan7 down 3 s;
+  C: sw1 lan1 (primary link) down 3 s, then up (topology change, #240; use --secs 75 to see a 60 s cycle).
 """
 import argparse, os, subprocess, sys, threading, time
 
@@ -57,7 +58,7 @@ def pump(tag, p, t0, out):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("round", choices=["baseline", "A", "B"])
+    ap.add_argument("round", choices=["baseline", "A", "B", "C"])
     ap.add_argument("--secs", type=int, default=None)
     a = ap.parse_args()
     secs = a.secs or (30 if a.round == "baseline" else 20)
@@ -82,6 +83,9 @@ def main():
     elif a.round == "B":
         out.write(f"{time.monotonic()-t0:8.3f} ACTION sw2 lan7 down 3 s\n")
         ssh(SW2, "(ip link set lan7 down; sleep 3; [ -e /tmp/guard_trip ] || ip link set lan7 up) >/dev/null 2>&1 &")
+    elif a.round == "C":
+        out.write(f"{time.monotonic()-t0:8.3f} ACTION sw1 lan1 down 3 s\n")
+        ssh(SW1, "(ip link set lan1 down; sleep 3; ip link set lan1 up) >/dev/null 2>&1 &")
     for t in th: t.join()
     for h, n in ((SW1, "sw1"), (SW2, "sw2")):
         p = ssh(h, "cat /tmp/bpdu_all.txt; rm -f /tmp/bpdu_all.txt")

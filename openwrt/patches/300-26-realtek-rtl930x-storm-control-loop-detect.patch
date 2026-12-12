@@ -7,7 +7,8 @@ Subject: [PATCH] net: dsa: rtl83xx: RTL930x storm control defaults + loop detect
   copied by the build from awto-tl-st1008f shared/rtl930x-storm (never edit the copy).
 - Loop detection: RLDP trap to CPU; every 1 s a probe (ethertype 0x8899, RLDP proto, boot nonce)
   out of each forwarding bridge port. One back on a forwarding port of the same bridge = loop:
-  MAC TX/RX of the higher port off for loop_recover_s (60), dev_warn. Params loop_detect, loop_recover_s.
+  MAC TX/RX of the higher port off for loop_recover_s (60), carrier dropped, dev_warn;
+  3 s probe holdoff after the port re-opens (#240, RSTP gets its first BPDU). Params loop_detect, loop_recover_s.
 - Storm EXCEED flags polled each period: dev_warn on start, dev_info on end, seconds per port/type.
 - debugfs rtl838x/storm: state + counters; write "<bc> <mc> <uc>", "loop on|off", "unshut".
 ---
@@ -66,7 +67,7 @@ new file mode 100644
 index 000000000000..0103a099f5d2
 --- /dev/null
 +++ b/drivers/net/dsa/rtl_otto/otto_storm.c
-@@ -0,0 +1,390 @@
+@@ -0,0 +1,424 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * RTL930x storm control defaults + software loop detection (awto-tl-st1008f #111).
@@ -120,6 +121,10 @@ index 000000000000..0103a099f5d2
 +#define LOOP_PERIOD_MS	1000	/* probe + storm-flag poll period; storm meters cap a loop meanwhile */
 +#define PROBE_LEN	60	/* minimum frame without FCS */
 +#define NPORTS		29
++/* After a port re-opens: no probes on it, returned probes ignored, so RSTP gets its first BPDU
++ * (peer hello 1 s) and restarts the port discarding. 3 s = 3 hello periods, RSTP's own loss limit;
++ * on expiry probing resumes and a real loop is shut again within one period. */
++#define LOOP_HOLDOFF_MS	3000
 +
 +struct rtldsa_storm {
 +	struct otto_dsa_priv *priv;
@@ -137,6 +142,8 @@ index 000000000000..0103a099f5d2
 +	u32 loops[NPORTS], ignored;
 +	int last_from[NPORTS];
 +	unsigned long shut_until[NPORTS];	/* 0 = not shut */
++	unsigned long hold_until[NPORTS];	/* 0 = no holdoff after re-open */
++	bool carrier_off[NPORTS];		/* netdev carrier dropped by the shut, to restore */
 +	struct dentry *dbg;
 +};
 +
@@ -160,12 +167,36 @@ index 000000000000..0103a099f5d2
 +	return dsa_port_bridge_dev_get(dp);
 +}
 +
++static bool holding(struct rtldsa_storm *s, int port)
++{
++	return s->hold_until[port] && time_before(jiffies, s->hold_until[port]);
++}
++
++static bool link_up(int port)
++{
++	sw_r32(RTL930X_MAC_LINK_STS);	/* latched low: second read = now */
++	return sw_r32(RTL930X_MAC_LINK_STS) & BIT(port);
++}
++
++/* Shut drops the netdev carrier too, so STP sees link down and restarts the port discarding. */
 +static void port_shut(struct rtldsa_storm *s, int port, bool off)
 +{
-+	if (off)
++	struct dsa_port *dp = storm_dp(s, port);
++	struct net_device *nd = dp ? dp->user : NULL;
++
++	if (off) {
 +		sw_w32_mask(RTL930X_MAC_TXRX_EN, 0, RTL930X_MAC_L2_PORT_CTRL(port));
-+	else
-+		sw_w32_mask(0, RTL930X_MAC_TXRX_EN, RTL930X_MAC_L2_PORT_CTRL(port));
++		if (nd && netif_carrier_ok(nd)) {
++			netif_carrier_off(nd);
++			s->carrier_off[port] = true;
++		}
++		return;
++	}
++	sw_w32_mask(0, RTL930X_MAC_TXRX_EN, RTL930X_MAC_L2_PORT_CTRL(port));
++	s->hold_until[port] = jiffies + msecs_to_jiffies(LOOP_HOLDOFF_MS) ?: 1;
++	if (s->carrier_off[port] && nd && !netif_carrier_ok(nd))
++		netif_carrier_on(nd);
++	s->carrier_off[port] = false;
 +}
 +
 +static int probe_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt,
@@ -184,8 +215,8 @@ index 000000000000..0103a099f5d2
 +	tx = d[5];
 +	br = fwd_bridge(storm_dp(s, tx));
 +	spin_lock(&s->lock);
-+	if (!s->on || !br || br != fwd_bridge(storm_dp(s, rx))) {
-+		s->ignored++;	/* STP blocks one side, or not one bridge: no hardware loop */
++	if (!s->on || !br || br != fwd_bridge(storm_dp(s, rx)) || holding(s, tx) || holding(s, rx)) {
++		s->ignored++;	/* STP blocks one side, not one bridge, or a port just re-opened */
 +		spin_unlock(&s->lock);
 +		goto out;
 +	}
@@ -271,14 +302,16 @@ index 000000000000..0103a099f5d2
 +			s->shut_until[p] = 0;
 +		if (s->shut_until[p])
 +			port_shut(s, p, true);	/* phylink link_up sets TX/RX again after a flap */
-+		else if (retry && netif_carrier_ok(dp->user))
++		else if (retry && link_up(p))
 +			port_shut(s, p, false);
++		else if (retry)
++			s->carrier_off[p] = false;	/* link gone: phylink raises carrier on link up */
 +		spin_unlock_bh(&s->lock);
 +		if (retry)
 +			dev_info(s->priv->dev, "loop: %s back up after %u s, probing again\n", pname(s, p),
 +				 loop_recover_s);
-+		if (s->on && !s->shut_until[p] && fwd_bridge(dp) && netif_running(dp->user) &&
-+		    netif_carrier_ok(dp->user))
++		if (s->on && !s->shut_until[p] && !holding(s, p) && fwd_bridge(dp) &&
++		    netif_running(dp->user) && netif_carrier_ok(dp->user))
 +			probe_send(s, p, dp->user);
 +	}
 +	schedule_delayed_work(&s->work, msecs_to_jiffies(LOOP_PERIOD_MS));
@@ -300,8 +333,10 @@ index 000000000000..0103a099f5d2
 +			continue;
 +		s->shut_until[p] = 0;
 +		dp = storm_dp(s, p);
-+		if (dp && dp->user && netif_carrier_ok(dp->user))
++		if (dp && dp->user && link_up(p))
 +			port_shut(s, p, false);
++		else
++			s->carrier_off[p] = false;
 +	}
 +	spin_unlock_bh(&s->lock);
 +}
