@@ -487,6 +487,15 @@ Host, 2026-12-07, pin `35f268a4d4`, Linux v7.4-rc4, feeds unchanged (`3cc304a78e
 - Kept configs had `forward_delay 2` and no `stp_proto`: `90-st1008f-defaults` is only in `--default-boot` images. New `openwrt/linkcheck/files/etc/uci-defaults/95_st1008f_rstp` (every image, every new overlay) sets `stp_proto rstp`, 4 / 6.
 - Tests: [BOOT-TIME.md](BOOT-TIME.md#results-rc6u-sw2-2026-12-12), [COUNTERS-AND-IRQS.md](COUNTERS-AND-IRQS.md#test-rc6u-sw2-2026-12-12).
 
+## Build rc6x, sw2 and sw1 flashed (2026-12-12T22:25+11:00, #241)
+
+- rc6w + (1) SFP I2C clock 50 kHz code on all eight cage channels ([hardware.md](hardware.md#sfp-eepromdom-read-errors-2026-12-12-sw2--sw1-openwrt-74-rc6), #241); (2) atomic `/var/etc/collectd.conf` write and `/tmp/collectd.conf` symlink swap (`openwrt/linkcheck/files/etc/init.d/{luci_statistics,collectd}`, #231). Recipe: `build-openwrt --kernel mainline --flash --tag=-a16b-rc6x-flash` (6 min, incremental).
+- Image `tmp/openwrt-7.4-a16b-rc6x-flash-sysupgrade.bin` 11,797,168 B, md5 `03fda34b9105b720e5822d892d9cfecc`.
+- Flashed: sw2 slot b (`--settle-reboot`) then a; sw1 slot a (`--settle-reboot`) then b. Every `openwrt-sysupgrade-ssh` PASS, runtime gate CLEAN (ERROR 0, UNKNOWN 0) on all 7 boots, `good` = booted slot. sw2 booted slot a, sw1 slot b at the end.
+- `--settle-reboot` ([scripts/README.md](../scripts/README.md)): slot `good` 6 s (sw2) / 23 s (sw1) after the flash boot, second boot answers ssh after 42 s / 38 s.
+- collectd cause (#231): `/etc/init.d/boot` ends with `reload_config`; the first boot of a fresh slot overlay changes `luci_statistics`, so procd restarts `luci_statistics` (stat-genconfig truncates `/var/etc/collectd.conf`, several seconds) while S79/S80 start collectd; collectd read an empty file, then `/tmp/collectd.conf` was missing between stock `rm -f` and `ln -s`. Matches rc6w sw2 slot-b flash boot only (3 errors); the second boot and slot a were clean. Fix = both writes atomic (write aside + `mv`); fresh-slot boots on rc6x show none (3 of 3 sw2/sw1 flash boots). The `rrd_update_r ... No such file` lines are a different race (one on the sw2 settle boot after the gate): #231 allowlist entries stay.
+- U-Boot twin (`sfp_i2c0..7` 50000) edited, not built or flashed.
+
 ## Build rc6w, sw2 and sw1 flashed (2026-12-12T22:00+11:00, #240)
 
 - rc6v + `300-26` loop detect fix: 3 s probe holdoff after a port re-opens, netdev carrier dropped while shut ([STORM-PROTECTION.md](STORM-PROTECTION.md#loop-detect-vs-rstp-240)). Recipe: `build-openwrt --kernel mainline --flash --tag=-a16b-rc6w-flash` (964 s).

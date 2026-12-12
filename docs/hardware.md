@@ -136,15 +136,17 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
 - Kernel path: `i2c-rtl9300` is SMBus-only with `I2C_FUNC_SMBUS_I2C_BLOCK`; `sfp_smbus_read()` (sfp.c) issues 16-byte `I2C_SMBUS_I2C_BLOCK_DATA` reads (`SFP_EEPROM_BLOCK_SIZE`); controller max 16 (`RTL9300_I2C_MAX_DATA_LEN`). No byte swap, wrong page or wrong address found; code decode (ethtool, `sfp_hwmon`) matches the raw bytes it was given.
 - Other modules: SFP-10GSR-85 (sw1 lan1/6/7/8, sw2 lan5-8), 850 nm, DDM internally calibrated (A0[92] = 0x68), thresholds sane (temp 80/-10/70/0 C, rx 1.26/0.065 mW). GLC-T (sw2 lan1, lan4): A0[92] = 0x00, no DDM, no A2 (ethtool prints A0 only).
 - Consequence: `sfp_p3` hwmon values and alarms are wrong for this module (rx power alarm, temp warning, bias). `st1008f-sfpwatch` case temperature error is <= +0.5 C (bit 7 of the temp LSB); its rated limit for sfp_p3 = `temp1_crit` 80.5 C (true 80.0).
-- Fix options (not applied, needs build + sw2 flash):
-  - DTS `clock-frequency = <50000>` on `i2c0_2` (slow channel, ~87 kHz at LX 304 MHz); verify with `scripts/sfp_dom_compare.py`; U-Boot twin: `i2c speed` knob exists (`uboot-port/drivers/i2c/i2c-rtl9300.c`, per-channel `clock-frequency`).
-  - If 50 kHz is not enough: sfp module quirk forcing byte reads (`i2c_block_size = 1`) would also disable hwmon (needs >= 2 bytes), so no.
+- Fix (rc6x, applied): `clock-frequency = <50000>` (slowest SCL code, ~87 kHz at LX 304 MHz) on all eight SFP channels `i2c0_0..7` (`mainline/tplink-tl-st1008f-v2.dts`) and `sfp_i2c0..7` in the U-Boot DTS (`uboot-port/arch/mips/dts/tplink_tl-st1008f.dts`, same effective rate at turbo LX 306; U-Boot only reads A2 in `rtk_linkcheck.c`/`rtk` commands, no DDM decode).
+  - SCL assumption: the controller holds only a 2-bit code (`SCL_FREQ` = CTRL2[1:0]; read-only `devmem 0x1b000370` after an A2 read: 0x5104, code 0 = "100 kHz"); there is no divider or frequency register, so the LX scaling cannot be read back. Proven by outcome: code 3 (50 kHz) removes the corruption on sw2-lan3 (below).
+  - Result sw2 rc6x (`scripts/sfp_dom_compare.py`, 2026-12-12 22:3x +11:00): A2 byte diffs per cage 0 on lan2/3/5/6/7/8 (lan3 was 205, bit 7 only); lan1/lan4 GLC-T have no A2. sw1 (lan1/6/7/8) 0 before and after.
+  - `ethtool -m lan3` after: temp high warning 75.00 C / alarm 80.00 C, bias alarms 15.000 / 1.000 mA, tx/rx alarm thresholds sane, vcc 3.3035 V, bias 6.000 mA, temp 38.5 C. `rx power low alarm/warning On` is the module's own flag byte (A2[0x71] = 0x40) on a copper module with no optical rx.
+  - Kernel path unchanged (16-byte block reads); no byte-read quirk needed.
 - sfpwatch "phy 65 C of rated 70 C" source: AQR113C PHY temperature (`smbussfpp<N>11` `temp1_input`, `temp1_crit` = 70 C), not DOM. Case temperature comes from `sfp_pN`.
 
 ### Runtime SFP watch
 
 - `st1008f-sfpwatch` (procd, START 19, every local image): per cage `lanN`, temperature limits + reset of a hung link. Replaced `st1008f-linkwatch` (boot window only, #116).
-- Sensors: DDM case `sfp_pN` (`temp1_input`, `power2_input`), copper PHY `smbussfpp<N>11` (`temp1_input`, `temp1_crit`); rated = the sensor's own critical limit (owner 2026-12-07). EEPROM DDM limits can be garbage (cage 3 high warning -52.5 °C): an own limit counts only inside 40-110 °C.
+- Sensors: DDM case `sfp_pN` (`temp1_input`, `power2_input`), copper PHY `smbussfpp<N>11` (`temp1_input`, `temp1_crit`); rated = the sensor's own critical limit (owner 2026-12-07). EEPROM DDM limits read wrong before rc6x (#241, cage 3 high warning -52.5 °C): an own limit still counts only inside 40-110 °C.
 
 | Sensor | Rated used | Source | WARN | ERR |
 |---|---|---|---|---|

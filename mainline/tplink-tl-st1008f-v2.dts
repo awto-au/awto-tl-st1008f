@@ -437,7 +437,8 @@
 	status = "okay";
 };
 
-/* SCL0 = GPIO8, SDA0-7 = GPIO9-16, one SDA per cage. */
+/* SCL0 = GPIO8, SDA0-7 = GPIO9-16, one SDA per cage.
+ * clock-frequency 50000 = slowest code: ~87 kHz at LX 304 MHz (100 kHz code runs ~174 kHz, over the SFF-8472 limit; docs/hardware.md#sfp-eepromdom-read-errors, #241). */
 &i2c0 {
 	compatible = "realtek,rtl9303-i2c", "realtek,rtl9301-i2c";
 	realtek,scl = <0>;
@@ -445,27 +446,35 @@
 
 	i2c0_0: i2c@0 {
 		reg = <0>;
+		clock-frequency = <50000>;
 	};
 	i2c0_1: i2c@1 {
 		reg = <1>;
+		clock-frequency = <50000>;
 	};
 	i2c0_2: i2c@2 {
 		reg = <2>;
+		clock-frequency = <50000>;
 	};
 	i2c0_3: i2c@3 {
 		reg = <3>;
+		clock-frequency = <50000>;
 	};
 	i2c0_4: i2c@4 {
 		reg = <4>;
+		clock-frequency = <50000>;
 	};
 	i2c0_5: i2c@5 {
 		reg = <5>;
+		clock-frequency = <50000>;
 	};
 	i2c0_6: i2c@6 {
 		reg = <6>;
+		clock-frequency = <50000>;
 	};
 	i2c0_7: i2c@7 {
 		reg = <7>;
+		clock-frequency = <50000>;
 	};
 };
 

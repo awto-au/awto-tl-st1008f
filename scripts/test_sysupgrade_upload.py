@@ -68,6 +68,18 @@ def main() -> int:
           [e[0] for e in ev] == ["clean", "clean", "md5", "clean"], f"{r} {ev}")
     r, ev = run([pull], [MD5])
     check("first try ok -> one clean only", r.endswith("-1.bin") and [e[0] for e in ev] == ["clean", "md5"], f"{r} {ev}")
+    # --settle-reboot (slot_state + settle_reboot, fake clock, no hardware)
+    check("slot_state good", u.slot_state("booted: b\nbootstate: good b, trial -\n") == ("b", True))
+    check("slot_state trial", u.slot_state("booted: b\nbootstate: good a, trial b\n") == ("b", False))
+    check("slot_state garbage", u.slot_state("") == ("?", False))
+    now = [0.0]
+    clock, pause = (lambda: now[0]), (lambda s: now.__setitem__(0, now[0] + s))
+    calls = []
+    def never_good(ip, cmd, *a, **k):
+        calls.append(cmd)
+        return "booted: b\nbootstate: good a, trial b\n"
+    r = u.settle_reboot("x", run=never_good, clock=clock, pause=pause)
+    check("never good -> rc 1, no reboot", r == 1 and not any("reboot" in c for c in calls) and now[0] > u.GOOD_S, f"{r} {calls}")
     print("test_sysupgrade_upload:", "FAIL" if bad else "PASS")
     return 1 if bad else 0
 

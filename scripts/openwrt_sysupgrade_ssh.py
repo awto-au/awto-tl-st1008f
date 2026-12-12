@@ -14,6 +14,8 @@
 - After the upload: md5 both ends, `sysupgrade -T`, then
   `sysupgrade` (config kept) detached; waits for the unit to drop off and come back, checks the new
   revision and STP, then runs switch_check.py.
+- `--settle-reboot` (opt-in, default off): once the flash boot passes switch-check and `st1008f-slot` shows the
+  booted slot as `good`, ONE more software reboot, wait for ssh, switch-check + runtime log gate on that boot.
 - Writes only `firmware` / the inactive A/B slot (flash_guard). Log: tmp/logs/openwrt_sysupgrade_ssh.log
 """
 
@@ -53,6 +55,52 @@ SLOT_SIZE = SLOT_MAX     # 14848 KiB per A/B slot
 ERASE_S_PER_BLOCK = 0.21  # tail erase via mtd write of 0xff: 59 blocks in 12.4 s on sw2 (2026-11-20)
 # back: flash write worst 264 s (datasheet, as openwrt_install) + reboot to network ~50 s (sw2); x1.25
 UP_S = 390
+# settle reboot (--settle-reboot)
+GOOD_S = 120   # trial slot -> good: confirmed after switch-check/selftest, ~30 s on sw2; x4 (a loaded first boot)
+SETTLE_DOWN_S = 30  # `reboot` -> off the network: shutdown ~10 s (rc6v hung-reboot guard K00 caps it); x3
+SETTLE_UP_S = 90    # reboot -> ssh answers: sw2 ~45 s measured (dropbear S21 after network), x2 (slot b boots slower)
+
+
+def slot_state(text: str) -> tuple[str, bool]:
+    """(booted slot, booted slot is the `good` one) from `st1008f-slot` output."""
+    b = re.search(r"booted: (\w)", text)
+    g = re.search(r"bootstate: good (\w)", text)
+    return (b.group(1) if b else "?", bool(b and g and b.group(1) == g.group(1)))
+
+
+def settle_reboot(ip: str, run=None, clock=time.monotonic, pause=time.sleep) -> int:
+    """One extra software reboot after a good flash boot; returns the gate rc of the second boot (0 = clean)."""
+    run = run or ssh
+    t0 = clock()
+    while True:
+        slot, good = slot_state(run(ip, "st1008f-slot"))
+        if good:
+            break
+        if clock() - t0 > GOOD_S:
+            log(f"FAIL: settle: slot {slot} not `good` after {GOOD_S} s (no reboot done)")
+            return 1
+        pause(5)  # poll period: bootstate is written by one init script, not time critical
+    log(f"  settle: slot {slot} good after {clock() - t0:.0f} s, one more software reboot")
+    boot0 = run(ip, "cat /proc/sys/kernel/random/boot_id").strip()
+    run(ip, "(sleep 1; reboot) >/dev/null 2>&1 &")
+    t = wait(ip, False, SETTLE_DOWN_S, "the unit to drop off (settle reboot)")
+    log(f"  settle: off the network after {t:.0f} s")
+    t0 = clock()
+    while True:
+        if clock() - t0 > SETTLE_UP_S:
+            log(f"FAIL: settle: no new boot on {ip} after {SETTLE_UP_S} s")
+            return 1
+        if ping(ip):
+            try:
+                if run(ip, "cat /proc/sys/kernel/random/boot_id", 10).strip() != boot0:
+                    break
+            except (SystemExit, subprocess.TimeoutExpired):
+                pass
+        pause(1)  # ping poll, one ICMP round trip per second
+    log(f"  settle: second boot answers ssh after {clock() - t0:.0f} s")
+    rc = subprocess.call([sys.executable, str(ROOT / "scripts/switch_check.py"), "--ip", ip, "--wait", "50"])
+    from runtime_log_check import report
+    return rc or report(ip)
 
 
 def log(msg: str) -> None:
@@ -217,6 +265,8 @@ def main() -> int:
                          "no ssh crypto load during the transfer (sw1, 2026-11-06: two SSH pushes stalled it)")
     ap.add_argument("--force", action="store_true",
                     help="sysupgrade -F: image compat change (1.0 single firmware -> 2.0 A/B, #117), config kept")
+    ap.add_argument("--settle-reboot", action="store_true",
+                    help="after the flash boot passes: one more software reboot once the slot is `good`, gates on that boot")
     a = ap.parse_args()
     flash_guard.check_range(*FIRMWARE, "openwrt-sysupgrade-ssh firmware")  # #81: never the stock area
     flash_guard.check_mtd("firmware", "openwrt-sysupgrade-ssh")
@@ -352,6 +402,10 @@ def main() -> int:
     rc = rc or rt
     log(f"{'PASS' if rc == 0 else 'FAIL'}: {a.ip} {before} -> {after}, config kept, switch-check rc {rc}"
         f"{f' (runtime_log_check {rt})' if rt else ''}")
+    if a.settle_reboot and rc == 0:
+        src_rc = settle_reboot(a.ip)
+        log(f"{'PASS' if src_rc == 0 else 'FAIL'}: {a.ip} settle reboot, gates rc {src_rc}")
+        rc = src_rc
     return rc
 
 
