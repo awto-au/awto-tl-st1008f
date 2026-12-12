@@ -171,6 +171,14 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
 - Advertised modes already only 1000/2500/5000/10000baseT full (300-64); fewer modes would not shorten 10GBASE-T training. `phy_state_machine` polls at 1 s (module has no IRQ): <= 1 s of the 8.4 s.
 - PHY temperature at 10G (fact, 2026-12-12, hwmon after ~11.5 min uptime, ~3.4 min after link-up): sw2-lan1 `smbussfpp111` 73.48 C (`temp1_crit` 70 C, sfpwatch ERR logged 11:42:15); sw2-lan2 (same module model F2220688305, 1G) 70.24 C now, 68.07 C at 11:35 (WARN); DDM case lan1 `sfp_p1` 50.5 C. #232 closed (owner: ignore for now).
 
+### Module swap leaves stale link settings (#243, 2026-12-13, sw2 rc6y, 7.4-rc6)
+
+- Symptom: FS SFP-10G-T (AQR113C) in sw2-lan4 never reached carrier (cc stayed 2), AQR `MMD7 0xc800` alternating 0x0000 <-> 0x0005 every 2-4 s; same module/cable/partner in sw1-lan1 stable at 1G.
+- Baselines on the same module + replacement-switch cable: hot insert into an empty sw2-lan4 = 1G up 5 s, stable (cc 1); soft reboot with it present = up, stable. Failing history = GLC-T in the cage before.
+- Cause (syslog on lizard, 2026-12-12): 300-06 `st_apply()` ran with the old GLC-T decision after `sfp: module removed` and before its own `outsert` (`ST_REMOVE_MISSES` polls): `lan4 1000base-x, autoneg on (0)` 0.1 s after the removal (10:30:00Z), `lan1 ...` 0.5 s after (11:41:26Z). On the empty cage that ethtool set reaches `phylink_ethtool_ksettings_set` (no PHY): `link_config.interface` = 1000base-x, major_config, speed/duplex/autoneg kept for the next module.
+- Fix (rc6z): 300-06 drops the override at the first missed presence poll; 300-72: media removal powers the SerDes off and caches mode OFF (next insert runs the full config / PLL select / rx-cal), phylink resets `link_config` speed/duplex/autoneg on `module_remove`. U-Boot twin: none.
+- sw2-lan1 capped to 1G (`ethtool -s lan1 advertise 0x20`) with the AQR: stable 24 s, restored. SerDes dump: `scripts/sfp_cage_state.py`.
+
 ### Runtime SFP watch
 
 - `st1008f-sfpwatch` (procd, START 19, every local image): per cage `lanN`, temperature limits + reset of a hung link. Replaced `st1008f-linkwatch` (boot window only, #116).

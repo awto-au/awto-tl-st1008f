@@ -1,0 +1,47 @@
+From: awto-tl-st1008f
+Subject: [PATCH] net: pcs-rtl-otto, phylink: reset SerDes and user link settings on SFP module removal (#243)
+
+- Media removal (phylink_sfp_clear_media -> pcs_config with PHYLINK_MEDIA_NONE) left the SerDes powered in the old module's mode and the cached hw_mode set: the next module found a half-state (1000base-x lane, ring PLL) to patch over.
+- pcs_config(media NONE) now powers the lane off (ops->power_off, releases the pair's CMU when both lanes are off), caches mode OFF and idles the RX work: the next insert always runs the full deactivate / config_hw_mode / pll select / activate / rx-cal path.
+- phylink_sfp_module_remove() resets link_config speed/duplex to unknown and autoneg on: an ethtool set made for the old module (300-06 'set 1000base-x') no longer reaches the next one.
+- U-Boot twin: none (U-Boot never hot-swaps a module).
+---
+--- a/drivers/net/pcs/pcs-rtl-otto.c	2026-12-13 00:54:54.190700914 +1100
++++ b/drivers/net/pcs/pcs-rtl-otto.c	2026-12-13 00:54:54.209047750 +1100
+@@ -5132,8 +5132,19 @@
+ 			sds->attachment = attachment;
+ 	}
+ 
+-	/* Media removal only stops attachment work; do not reactivate the lane. */
++	/* Media removal: power the lane off and forget its mode, so the next module reprograms it from scratch (#243). */
+ 	if (attachment == RTPCS_SDS_ATTACH_NONE) {
++		scoped_guard(mutex, &ctrl->lock) {
++			if (sds->ops->power_off && sds->hw_mode != RTPCS_SDS_MODE_OFF) {
++				ret = sds->ops->power_off(sds);
++				rtpcs_sds_set_cached_mode(sds, RTPCS_SDS_MODE_OFF, RTPCS_SDS_USXGMII_SM_NONE);
++				if (ret < 0)
++					dev_err(ctrl->dev, "SerDes %u: power off on media removal failed: %d\n",
++						sds->id, ret);
++			}
++			WRITE_ONCE(sds->rx_phase, RTPCS_RX_PHASE_IDLE);
++			sds->rxmon_down = 0;
++		}
+ 		link->media_generation = media->generation;
+ 		return 0;
+ 	}
+--- a/drivers/net/phy/phylink.c	2026-12-13 00:54:54.199363322 +1100
++++ b/drivers/net/phy/phylink.c	2026-12-13 00:54:54.216089112 +1100
+@@ -4430,6 +4430,13 @@
+ 
+ 	phylink_sfp_clear_media(pl);
+ 	phy_interface_zero(pl->sfp_interfaces);
++
++	/* #243: user speed/duplex/autoneg set for the old module do not apply to the next one */
++	mutex_lock(&pl->state_mutex);
++	pl->link_config.speed = SPEED_UNKNOWN;
++	pl->link_config.duplex = DUPLEX_UNKNOWN;
++	linkmode_set_bit(ETHTOOL_LINK_MODE_Autoneg_BIT, pl->link_config.advertising);
++	mutex_unlock(&pl->state_mutex);
+ }
+ 
+ static int phylink_add_sfp_mod_port(struct phylink *pl)

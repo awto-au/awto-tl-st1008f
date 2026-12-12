@@ -117,7 +117,7 @@ new file mode 100644
 index 000000000..131e3e101
 --- /dev/null
 +++ b/drivers/platform/mips/tplink-st1008f-mode.c
-@@ -0,0 +1,1039 @@
+@@ -0,0 +1,1044 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * TP-Link TL-ST1008F v2: 3-position mode switch, ported from the stock rtk.ko
@@ -684,6 +684,11 @@ index 000000000..131e3e101
 +			seen[i] = !st_i2c_probe(p);
 +		if (!seen[i]) {
 +			p->unread = false;
++			/* #243: module gone = drop the override now; st_apply() between the first miss and the
++			 * outsert re-ran 'set 1000base-x' on the empty cage (phylink major_config, stale link_config)
++			 */
++			if (p->present)
++				p->act = ST_ACT_NONE;
 +			if (p->present && ++p->misses >= ST_REMOVE_MISSES) {
 +				dev_info(ms->dev, "port %d outsert\n", i);
 +				p->present = false;
