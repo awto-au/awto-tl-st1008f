@@ -1,0 +1,55 @@
+From: Dan <dan@awto.au>
+Subject: [PATCH] net: sfp: RollBall PHY probe retry 250 ms x 100
+
+RollBall copper modules (FS SFP-10G-T) got one PHY probe per 1 s retry
+gap plus the probe cost, so a bind landed up to one long attempt after
+the module was ready. Retry every 250 ms, 100 times: the retry gaps still
+sum to 25 s. The count becomes a per-module field (R_PHY_RETRY stays
+the default for every other module). Needs 713 (bounded RollBall poll).
+
+---
+diff --git a/drivers/net/phy/sfp.c b/drivers/net/phy/sfp.c
+index 76a5f70..cbc39b5 100644
+--- a/drivers/net/phy/sfp.c
++++ b/drivers/net/phy/sfp.c
+@@ -302,6 +302,7 @@ struct sfp {
+ 	unsigned int module_t_start_up;
+ 	unsigned int module_t_wait;
+ 	unsigned int phy_t_retry;
++	unsigned char phy_r_retry;
+ 
+ 	unsigned int rate_kbd;
+ 	unsigned int rs_threshold_kbd;
+@@ -425,10 +426,12 @@ static void sfp_fixup_rollball(struct sfp *sfp)
+ 
+ 	/* RollBall modules may disallow access to PHY registers for up to 25
+ 	 * seconds, and the reads return 0xffff before that. Increase the time
+-	 * between PHY probe retries from 50ms to 1s so that we will wait for
+-	 * the PHY for a sufficient amount of time.
++	 * between PHY probe retries from 50ms to 250ms; 100 tries keep the 25 s
++	 * of retry gaps (was 25 x 1 s). A late-ready module is then found one
++	 * short attempt after it is ready (needs the bounded poll, 713).
+ 	 */
+-	sfp->phy_t_retry = msecs_to_jiffies(1000);
++	sfp->phy_t_retry = msecs_to_jiffies(250);
++	sfp->phy_r_retry = 100;
+ }
+ 
+ static void sfp_fixup_rollball_wait4s(struct sfp *sfp)
+@@ -2745,6 +2748,7 @@ static int sfp_sm_mod_probe(struct sfp *sfp, bool report)
+ 	sfp->module_t_start_up = T_START_UP;
+ 	sfp->module_t_wait = T_WAIT;
+ 	sfp->phy_t_retry = T_PHY_RETRY;
++	sfp->phy_r_retry = R_PHY_RETRY;
+ 
+ 	sfp->state_ignore_mask = 0;
+ 
+@@ -3026,7 +3030,7 @@ static void sfp_sm_main(struct sfp *sfp, unsigned int event)
+ 				sfp_sm_next(sfp, SFP_S_FAIL, 0);
+ 				break;
+ 			}
+-			sfp->sm_phy_retries = R_PHY_RETRY;
++			sfp->sm_phy_retries = sfp->phy_r_retry;
+ 			goto phy_probe;
+ 		}
+ 		break;
