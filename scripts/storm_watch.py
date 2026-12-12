@@ -42,7 +42,8 @@ class NicStats:
     broadcast on mlx4_en, so it can't see a broadcast storm."""
 
     GSSET_INFO, GSTRINGS, GSTATS, SS_STATS, SIOCETHTOOL = 0x37, 0x1B, 0x1D, 1, 0x8946
-    WANT = ("rx_multicast_packets", "rx_broadcast_packets")
+    # rx mcast + bcast names per driver: mlx4_en, then r8169 (its unicast/broadcast/multicast are rx)
+    WANT_ALTS = (("rx_multicast_packets", "rx_broadcast_packets"), ("multicast", "broadcast"))
 
     def __init__(self, nic: str):
         self.nic, self.sock = nic.encode(), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -52,7 +53,13 @@ class NicStats:
         names = bytearray(struct.pack("III", self.GSTRINGS, self.SS_STATS, self.n) + bytes(32 * self.n))
         self._ioctl(names)
         keys = [names[12 + 32 * i:44 + 32 * i].split(b"\0")[0].decode() for i in range(self.n)]
-        self.idx = [keys.index(k) for k in self.WANT]
+        for want in self.WANT_ALTS:
+            if all(k in keys for k in want):
+                self.idx = [keys.index(k) for k in want]
+                break
+        else:
+            raise SystemExit(f"storm_watch: {nic} has no rx mcast/bcast counters in ethtool -S "
+                             f"(tried {self.WANT_ALTS}); guard NOT armed")
 
     def _ioctl(self, buf: bytearray) -> None:
         ptr = array.array("B", buf)
