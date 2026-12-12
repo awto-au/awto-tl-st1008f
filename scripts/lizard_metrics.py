@@ -75,7 +75,7 @@ def render_snmp(template: str, comm: str) -> str:
 
 def community() -> str:
     import yaml
-    return yaml.safe_load(Path("~/.config/awto/secrets.yaml").expanduser().read_text())["omada"]["snmp_community"]
+    return yaml.safe_load(Path("~/.config/awto/secrets.yaml").expanduser().read_text())["snmp"]["read_community"]
 
 
 def statsd_binary() -> bytes:

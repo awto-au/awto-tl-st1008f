@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """openwrt_snmp — SNMP v2c on a running OpenWrt switch, house communities (same read string as the Omada site).
 
-- `apk update`, `apk add snmpd luci-app-snmpd`; uci: read community = secrets `omada.snmp_community`,
-  write (`private`) = `omada.snmp_write_community`; both limited to 192.168.25.0/24, IPv6 com2sec off.
+- `apk update`, `apk add snmpd luci-app-snmpd`; uci: read community = secrets `snmp.read_community`,
+  write (`private`) = `snmp.write_community`; both limited to 192.168.25.0/24, IPv6 com2sec off.
 - `--pass-helper dry-run|on`: st1008f-snmp-pass-config (docs/SNMP-MIB-COMPARE.md); default off.
 - Verifies from the host with `snmpget` (sysName, ifNumber). Log: tmp/logs/openwrt_snmp.log
 """
@@ -45,10 +45,10 @@ def log(msg: str) -> None:
         fh.write(line + "\n")
 
 
-def community(key: str = "snmp_community") -> str:
+def community(key: str = "read_community") -> str:
     m = re.search(rf'^\s+{key}:\s*"?([^"\n]+)"?\s*$', SECRETS.read_text(), re.M)
     if not m:
-        raise SystemExit(f"FAIL: omada.{key} missing in secrets")
+        raise SystemExit(f"FAIL: snmp.{key} missing in secrets")
     return m.group(1)
 
 
@@ -71,7 +71,7 @@ def main() -> int:
         log(f"{name}: rc {r.returncode}: {(r.stdout + r.stderr).strip()}")
         if r.returncode:
             return 1
-    r = ssh(a.ip, "sh -s", 30, stdin=CONFIG % {"comm": comm, "wcomm": community("snmp_write_community"), "lan": LAN})  # snmpd restart ~1 s; 30 s names a hang
+    r = ssh(a.ip, "sh -s", 30, stdin=CONFIG % {"comm": comm, "wcomm": community("write_community"), "lan": LAN})  # snmpd restart ~1 s; 30 s names a hang
     log(f"configure: rc {r.returncode} {r.stderr.strip()}")
     if r.returncode:
         return 1

@@ -109,7 +109,7 @@ Path column: ASIC = routed in the switch, bypasses nftables (ROUTING-OFFLOAD.md)
 - No IPTV/mDNS/multicast routing configured. Not needed on the first cut. ASIC IGMP snooping on the switch is separate (switch features).
 
 ### SNMP, syslog, NTP
-- SNMP: snmpd present (`luci-app-snmpd`); config only. Community stays out of the repo; the profile takes it from the device option `st1008f.router.snmp_community` (set from secrets `omada.snmp_community`, e.g. by `openwrt_snmp.py`; never in the repo).
+- SNMP: snmpd present (`luci-app-snmpd`); config only. Community stays out of the repo; the profile takes it from the device option `st1008f.router.snmp_community` (set from secrets `snmp.read_community`, e.g. by `openwrt_snmp.py`; never in the repo).
 - Syslog: `system.@system[0].log_ip=192.168.25.11 log_port=514 log_proto=udp`. Size 0.
 - NTP: ER605 dump has only `ntpEnable=false` (no NTP service for the LAN, no server list). Profile: `system.ntp.enabled=1`, `enable_server=0`; image server list kept, else the OpenWrt pool.
 

@@ -16,7 +16,7 @@
 - **View:** `http://<lizard>:3000/d/st1008f` (IP from the registry; LAN only, `IPAddressAllow=192.168.25.0/24`).
 - Ports, traffic: SNMP v2c every 1 s, ifXTable columns only (ifName, ifHC{In,Out}Octets, ifHC{In,Out}UcastPkts, ifHighSpeed); exporter timeout 800 ms, no retries. Same walk for sw1 and sw2.
 - Sensors: `st1008f-metricsd` pushes statsd gauges over TCP every 2 s (from the optics snapshot, below): SoC (`cpu_thermal`), per SFP `temp_mC`/`vcc_mV`/`bias_mA`/`tx_uW`/`rx_uW`, copper PHY temperature (`smbussfpp*`), `load1`. Mapped to `st1008f_hwmon_*{node,sensor}` and `st1008f_load1{node}` ([mapping](../lizard/st1008f-statsd-mapping.yml)); gauges expire 15 s after the last push.
-- Community: `omada.snmp_community` in `~/.config/awto/secrets.yaml`; rendered into `/etc/awto-st1008f/snmp.yml` (root, mode 600, read by the exporter via `LoadCredential`). Never in the repo.
+- Community: `snmp.read_community` in `~/.config/awto/secrets.yaml`; rendered into `/etc/awto-st1008f/snmp.yml` (root, mode 600, read by the exporter via `LoadCredential`). Never in the repo.
 - Logs: remote syslog to lizard ([SYSLOG.md](SYSLOG.md)).
 
 ## Retention and disk

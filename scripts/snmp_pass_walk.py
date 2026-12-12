@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """snmp_pass_walk — walk every st1008f-snmp-pass subtree on a switch, time it, save output (#79).
 
-- Community = secrets `omada.snmp_community`, never printed or logged.
+- Community = secrets `snmp.read_community`, never printed or logged.
 - Output: tmp/logs/snmpwalk/<ip>/<root>.txt (community-free), summary in tmp/logs/snmp_pass_walk.log.
 - Limit per walk: WALK_S (stated below); expiry = FAIL line naming the root and the limit.
 """
