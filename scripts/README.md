@@ -191,6 +191,10 @@ End-to-end workflow: [../README.md#workflow](../README.md#workflow).
 - Purpose: which unit is on the serial console, and does each unit's eth0 MAC match `boards.py`. Writes `<0>bench-id-probe` to each unit's `/dev/kmsg` and looks for it in the console log; no reboot, no console input.
 - Run: `scripts/bench_identity.py`. Exit 0 = console unit is `boards.BENCH_UNIT` and MACs match, 1 = mismatch, 2 = no marker seen. Log: `tmp/logs/bench_identity.log`.
 
+### rstp_pair_test.py
+
+- Run: `scripts/rstp_pair_test.py {baseline|A|B}` flaps one inter-switch port, logs port states of both units + BPDUs; sw2 guard takes lan7 down on double forwarding. Log: `tmp/logs/rstp_pair_test.log` (#240).
+
 ### storm_watch.py
 - Purpose: watch a host NIC's rx broadcast+multicast rate (`ethtool -S`) and cut the switch relay (`switch_power.py off`) on a storm. Unicast/iperf ignored.
 - Run: `scripts/storm_watch.py [--nic enp7s0] [--abs-pps 2000] [--duration 900] [--observe --hold 3]`.

@@ -95,6 +95,7 @@ Conditions: sw2, slider M1, U-Boot `20261212-100625`, rc6u slots a+b, CPU 1325 /
 - RSTP: `stp_state` 2, ustpd running, 0 ustpd timer/`get_port_file` errors, `uci` 4 / 6 after `95_st1008f_rstp`. sw2-lan7 (second link to sw1) blocking in steady state; root swaps sw2-lan7/sw2-lan5 at boot with at most one forwarding at a time.
   - Port link-up to forwarding (kernel log, legacy-STP or unknown peers): sw2-lan5 (sw1, kernel STP) 3.1-3.2 s (0.35 s once); sw2-lan1 (US-48) 4.1-8.6 s; sw2-lan6 / sw2-lan8 3.3-8.6 s; sw2-lan2 2.2-2.9 s.
   - RSTP-to-RSTP (sw1 <-> sw2, < 1 s expected): not measured, sw1 not on rc6u.
+  - RSTP-to-RSTP link flap (rc6v, 2026-12-12): blocking 4.4 s after link-up, forwarding 0.6-1.2 s later; the 10:14 double forwarding (#240) was the loop detector shutting lan5/lan7 in a 60 s cycle, [STORM-PROTECTION.md](STORM-PROTECTION.md#loop-detect-vs-rstp-240).
 
 ## Cut candidates (each needs a hardware test after the build)
 1. netwin scan (oneshot / M2 only; oneshot adds 16.3 s before the kernel vs plain, 9.7-11.4 s of it scan when early cages have no partner):

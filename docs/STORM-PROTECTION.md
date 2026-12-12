@@ -119,3 +119,26 @@ Conditions: OpenWrt 6.18.55 local image with 300-26 (build after 99f92b9; UC def
 - Result: pass. `loop: probe sent on lan7 came back on lan8: lan8 shut down for 60 s`, read 7 s after `ip link set up` (links + one probe period); `storm_s` 0 on both ports (the loop was cut before the meters engaged).
 - Defaults read back from debugfs: bc 10000 / mc 20000 pps per port, unknown-unicast off, CPU port same; loop on, period 1000 ms, recover 60 s.
 - First attempt aborted on a long console line (BusyBox echo check) and left the loop up 12 s: loop detect had already shut lan8 (`dmesg`); torn down by hand. L6 now uses short commands and tears down in `finally`.
+
+## Loop detect vs RSTP (#240)
+
+- Facts, sw2 dmesg 2026-12-12 (uptime 778-1444 s, rc6v, ustpd):
+  - 10:14:23 `probe sent on lan5 came back on lan5: lan5 shut down for 60 s` (own probe reflected by sw1 while its US-48 ports came up).
+  - 839 s lan5 back up, probe sent on lan5 came back on lan7: lan7 shut 60 s. Then every 60 s until 1444 s (11 cycles, 22 lines): `lan7 back up after 60 s` and `probe sent on lan7 came back on lan5` in the same millisecond (0.3-0.6 ms apart).
+  - Ended only at `network restart` on sw2 (10:25:10). debugfs `lan7: loops 1474 last with lan5`. sw1: 0 `loop:` lines.
+- Mechanism (inferred from the log + `ustpd` source; ustpd log level is ERROR, no per-port ubus query exists, so roles were not read live):
+  - Shut = MAC RX/TX off, netdev carrier stays up (design above), so ustpd sees no link event; kernel state stays as ustpd set it.
+  - A shut port gets no BPDUs: info ages out (max_age 6 s), the port becomes designated/root and forwarding.
+  - Re-enable: first probe goes out in the same work tick while the kernel state is still forwarding, long before the first BPDU (about 1 s hello) reaches ustpd, so the detector shuts it again. Self-sustaining; ustpd never gets to block lan7.
+  - `shut = max(tx, rx)`: the higher port number is shut regardless of role (lan5, the root port, was shut first).
+  - Storm meters are not the cause: `bypass bpdu 1`, BPDUs are not metered.
+- Not reproduced: sw1 lan5 module was moved by hand before the test; with the pair rewired (sw1-lan1 <-> sw2-lan5, sw1-lan8 <-> sw2-lan7) a link flap alone does not trigger it (below).
+- Pair flap, 2026-12-12 21:37-21:40 +11:00, rc6v both, 0.2 s-class event log (`scripts/rstp_pair_test.py`, log `tmp/logs/rstp_pair_test.log`):
+  - Round A (sw1-lan8 down 3 s) and B (sw2-lan7 down 3 s): both ends disabled 0.22 s after the command; up: blocking 4.4 s after (link-up incl. SFP), sw1-lan8 learning then forwarding 0.6-1.2 s after blocking; sw2-lan7 stays blocking; never both forwarding; no `loop:`/`storm:` line.
+  - Baseline lan1/lan5 link loss (module pulled by hand): sw2-lan7 blocking to forwarding within 0.1 s of the link-down event.
+  - Round C (edge-port topology change): skipped, sw1-lan3 has no carrier.
+- Fix (not built, needs a kernel patch to 300-26 `storm_work()` / `probe_rcv()`):
+  1. After a re-enable, probe holdoff of 3 s for that port (field `hold_until[p]`, skip `probe_send` and ignore its probes in `probe_rcv` while `time_before(jiffies, hold_until[p])`); ustpd corrects the state on the first BPDU.
+  2. Preferred in addition: while shut, `netif_carrier_off(dp->user)` and restore on recover when phylink reports link, so STP sees a link-down and restarts the port discarding.
+  3. Alternative: skip shutting when the bridge runs userspace STP (`stp_state` 2) and the probe returned on a port STP still lists forwarding for less than 3 s.
+- Test after the build: with both links cabled, `echo loop off > /sys/kernel/debug/rtl838x/storm` on sw2 and repeat the 10:14 trigger (bring up a loop outside the pair) to confirm RSTP alone holds lan7 blocking; then loop on: lan7 must not oscillate.
