@@ -143,6 +143,34 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
   - Kernel path unchanged (16-byte block reads); no byte-read quirk needed.
 - sfpwatch "phy 65 C of rated 70 C" source: AQR113C PHY temperature (`smbussfpp<N>11` `temp1_input`, `temp1_crit` = 70 C), not DOM. Case temperature comes from `sfp_pN`.
 
+### SFP detection timings (2026-12-12, sw2 rc6w, 7.4-rc6, I2C SCL ~174 kHz, hand swap of FS SFP-10G-T sn G2210210056 into lan1 / lan3)
+
+| Phase | Measured | Who waits | Cut? |
+|---|---|---|---|
+| Insert -> `sfp: module` line | <= 0.8 s (not resolvable) | kernel: I2C presence poll `T_PROBE_PRESENT` 500 ms + `T_SERIAL` 300 ms (`sfp.c`, no MOD_DEF0 GPIO) | Poll 500 -> 100 ms saves ~0.4 s; low value |
+| Module log -> PHY bound | 10.5 s (lan3 reinsert 413.6 -> 424.1), 10.6 s (lan1 470.4 -> 481.0), 13.6 s (lan3 2122.5 -> 2136.1) | module MCU/PHY boot (not ready for ~9 s); kernel adds a 4 s floor + retry quantisation | Up to ~1-3 s: see below |
+| Bound -> link up 10G | 8.4 s (lan1), 6.9 s (lan3) | AQR113C 10GBASE-T auto-negotiation + training (peer: Realtek 10G NIC) | No; 1G on same PHY 5.7 s (lan2 boot) |
+| Link up -> forwarding | 2.8 s | RSTP edge/point-to-point, forward_delay | No (fine) |
+| Total insert -> forwarding | ~22 s (lan1), ~23 s (lan3 earlier) | | |
+
+- Fast classes (same unit, boot or insert, module log -> link): fibre SFP-10GSR-85 link up 1.4 s after `configuring` (lan5 22.1 -> 23.5); GLC-T (Marvell 88E1111, no RollBall) PHY bound within 0.5 s of `configuring`, 1G up ~10 s after at boot (lan4 25.8 -> 35.3, AN to a 1G peer + load). Only RollBall copper modules (FS SFP-10G-T, AQR113C) wait for module boot.
+- Phase 1 constants in our 7.4-rc6 tree (`drivers/net/phy/sfp.c`):
+  - `sfp_fixup_fs_10gt` -> `sfp_fixup_rollball_wait4s`: `module_t_wait` = 4000 ms before the first PHY access (FS PHY returns non-0xffff garbage while initialising).
+  - `sfp_fixup_rollball`: `phy_t_retry` = 1000 ms, `R_PHY_RETRY` = 25 -> 25 s budget (upstream comment: RollBall may refuse PHY access up to 25 s).
+- The measured 10.5-13.6 s is not a constant: it is the retry loop plus the cost of each failed probe (inferred from the code, not measured; dyndbg not run):
+  - One failed probe (`get_phy_c45_ids`) walks MMD 1..31, 2 reads each, + MMD 0: ~66 RollBall reads.
+  - `mdio-smbus.c` `__smbus_rollball_mii_poll()` does `msleep(20)` before every check (HZ=100: 20-30 ms), so every read costs >= 20 ms even when the module answers at once.
+  - Failed attempt ~1.3-2 s + 1 s `phy_t_retry` = one attempt every ~2.5-3 s: bind times land on 4.3 s + n x ~3 s (first probe at 4.3 s: 4 s wait + 0.3 s `T_HPOWER_LEVEL`).
+  - Module ready time is unknown (FS datasheets `/vendors/fs/` give no boot time). Bind overshoots module-ready by up to one attempt (~3 s).
+- I2C SCL: byte transfers cost ~0.2-0.5 ms (174 -> 87 kHz at rc6x, ~66 x 8 transfers x ~0.2 ms = +0.1 s per failed attempt); the `msleep(20)` dominates. rc6x SCL cut does not materially change detection.
+- Proposed (not applied; firmware):
+  - Apply `openwrt/patches-parked/713-net-mdio-smbus-rollball-poll-bound.patch` (poll 1-2 ms, limit 90 ms = 1.25 x documented 70 ms): failed probe ~66 x ~3 ms = ~0.2 s.
+  - `sfp_fixup_rollball`: `phy_t_retry` 1000 -> 250 ms, with a per-module retry count 100 (25 s budget unchanged; `R_PHY_RETRY` is a global `u8`, make it a field set by the fixup). With 713, attempt period 0.45 s -> bind <= 0.5 s after module-ready.
+  - Keep `module_t_wait` 4 s (first probe after module boot is not the limiter; the garbage-ID reason stands). Test: reinsert with `sfp.c` dyndbg to log the first non-0xffff read; if module-ready < 4 s, lower the wait.
+  - Expected: bind 10.5-13.6 s -> ~10 s (ready + <= 0.5 s), saving ~0.5-3.5 s; link up 7-8 s is the PHY and stays.
+- Advertised modes already only 1000/2500/5000/10000baseT full (300-64); fewer modes would not shorten 10GBASE-T training. `phy_state_machine` polls at 1 s (module has no IRQ): <= 1 s of the 8.4 s.
+- PHY temperature at 10G (fact, 2026-12-12, hwmon after ~11.5 min uptime, ~3.4 min after link-up): sw2-lan1 `smbussfpp111` 73.48 C (`temp1_crit` 70 C, sfpwatch ERR logged 11:42:15); sw2-lan2 (same module model F2220688305, 1G) 70.24 C now, 68.07 C at 11:35 (WARN); DDM case lan1 `sfp_p1` 50.5 C. #232 closed (owner: ignore for now).
+
 ### Runtime SFP watch
 
 - `st1008f-sfpwatch` (procd, START 19, every local image): per cage `lanN`, temperature limits + reset of a hung link. Replaced `st1008f-linkwatch` (boot window only, #116).
