@@ -155,7 +155,7 @@ static int cage_lit(int cage, char *why, int n)
 	if (sd.rx_power[MCURR] >= RX_LIT)
 		return snprintf(why, n, "RX light %u.%04u mW", sd.rx_power[MCURR] / 10000,
 				sd.rx_power[MCURR] % 10000), 1;
-	if ((id[93] & 0x40) && !(a2[110] & 0x02))
+	if ((id[93] & 0x10) && !(a2[110] & 0x02))
 		return snprintf(why, n, "RX_LOS clear"), 1;
 	return snprintf(why, n, "laser off, rx %u.%04u mW", sd.rx_power[MCURR] / 10000,
 			sd.rx_power[MCURR] % 10000), 0;
