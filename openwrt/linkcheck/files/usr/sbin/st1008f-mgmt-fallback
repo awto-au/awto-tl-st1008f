@@ -22,9 +22,14 @@ apply() {
 		p=${d##*/}
 		if [ -e "$d/master" ]; then
 			ip addr del "$FB" dev "$p" 2>/dev/null
+			sysctl -qw "net.ipv6.conf.$p.disable_ipv6=0"
 			continue
 		fi
 		sysctl -qw "net.ipv4.conf.$p.forwarding=0"
+		# IPv4-only: no RS/DAD/MLD frames carrying the bridge MAC out of a port cabled to the same L2
+		# as a bridge port (they return as "own address as source" on that port, #246); a per-port
+		# MAC is not an option, DSA installs it as a local bridge FDB entry
+		sysctl -qw "net.ipv6.conf.$p.disable_ipv6=1"
 		ip link set "$p" up
 		ip addr replace "$FB" dev "$p" noprefixroute
 		metric=$((metric + 1))

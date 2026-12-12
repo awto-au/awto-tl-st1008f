@@ -401,11 +401,13 @@ def main() -> int:
     log(f"  new boot answers ssh after {time.monotonic() - t0:.0f} s")
     if ab:  # a panic reboot also gives a new boot_id and the same version string: the booted slot must have flipped (2026-11-23, sw1)
         now_slot = re.search(r"booted: (\w)", ssh(a.ip, "st1008f-slot")).group(1)
-        want = hashlib.md5(raw[:trimmed]).hexdigest()
+        # last 64 KiB block of the image = jffs2 end marker pad: mtd leaves its old content, a booted slot formats the overlay there (#246)
+        cmp_len = (trimmed - 1) // 65536 * 65536
+        want = hashlib.md5(raw[:cmp_len]).hexdigest()
         # the box compares its own read-back before the bootstate write (st1008f-ab.sh); this repeats it from the host on the written slot
         wrote = "b" if cur == "a" else "a"
-        ok, got = readback_check(a.ip, wrote, trimmed, want)
-        log(f"  slot {wrote} read-back {trimmed} B: md5 {got} {'ok' if ok else f'!= {want} MISMATCH'}")
+        ok, got = readback_check(a.ip, wrote, cmp_len, want)
+        log(f"  slot {wrote} read-back {cmp_len} B: md5 {got} {'ok' if ok else f'!= {want} MISMATCH'}")
         if not ok:
             raise SystemExit(f"FAIL: slot {wrote} holds a different image than was written (#245): keep it, do not rewrite before a dump")
         if now_slot == cur:

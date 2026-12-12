@@ -1,0 +1,13 @@
+--- a/bridge_track.c
++++ b/bridge_track.c
+@@ -401,7 +401,9 @@
+     /* sanity checks */
+     TSTM(br == prt->bridge,, "Bridge mismatch. This bridge is '%s' but port "
+         "'%s' belongs to bridge '%s'", br->sysdeps.name, prt->bridge->sysdeps.name);
+-    TSTM(prt->sysdeps.up,, "Port '%s' should be up", prt->sysdeps.name);
++    /* BPDU (packet socket) overtakes the link-up netlink event: drop it silently, the peer resends (#246) */
++    if (!prt->sysdeps.up)
++        return;
+ 
+     /* Validate Ethernet and LLC header,
+      * maybe we can skip this check thanks to Berkeley filter in packet socket?

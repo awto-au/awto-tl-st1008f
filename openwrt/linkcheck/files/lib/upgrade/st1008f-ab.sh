@@ -22,7 +22,9 @@ st1008f_readback_ok() {
 	local dev len want got
 	dev=/dev/mtd$(find_mtd_index "$PART_NAME")
 	len=$(st1008f_image | wc -c)
-	want=$(st1008f_image | md5sum | cut -d' ' -f1)
+	# not the last 64 KiB block (jffs2 end-marker pad): mtd leaves its old content, the overlay formats it on boot (#246)
+	len=$(( (len - 1) / 65536 * 65536 ))
+	want=$(st1008f_image | head -c "$len" | md5sum | cut -d' ' -f1)
 	got=$(dd if="$dev" bs=4096 count=$(( (len + 4095) / 4096 )) 2>/dev/null | head -c "$len" | md5sum | cut -d' ' -f1)
 	[ -n "$want" ] && [ "$want" = "$got" ] && return 0
 	v "A/B: read-back of $PART_NAME ($len B) md5 $got != $want"

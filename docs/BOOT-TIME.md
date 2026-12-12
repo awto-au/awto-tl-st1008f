@@ -113,3 +113,12 @@ Conditions: sw2, slider M1, U-Boot `20261212-100625`, rc6u slots a+b, CPU 1325 /
 - sysupgrade first boot: preinit to procd early 5.5 s vs 1.4 s plain (overlay re-created, config restored); one time per flash.
 - LZMA 2.6 s: an uncompressed image would read about 9 MB over the mmio window (checksum of 3.5 MiB already takes 0.5 s); likely no gain.
 - Turbo 0.4 s: DRAM clock step + canary, kept.
+
+## RSTP at boot with the ring cabled (#246, sw2, 2026-12-13, rc7a vs rc7b)
+Conditions: sw2 with sw1-lan8<->sw2-lan7 (fibre), sw2-lan5<->US-48<->sw1-lan6, sw2-lan2 + sw2-lan4 (standalone, fallback .57) to the house; kernel 7.4-rc6; one plain boot per image.
+- Boot order (kernel s): ustpd S15 starts 15.1; netifd bridge created ~21.7; netifd adds ports one by one (each slow `ndo_open`), the bridge itself comes up only after the last port (rc7a 30.8, rc7b 33.3).
+- STP restart: when the bridge opens, all ports go `learning`+`forwarding` in the same ms (rc7b 33.347-33.350: lan8, lan6, lan2, lan3, lan7), `blocking` again 1.1 s later (34.48), then roles settle 34.5-36.7. A second all-ports-forward window exists, not RSTP-driven (no forward_delay wait): consistent with netifd `bridge_stp_init` toggling `stp_state` 0 then 1 (`ustpd` invokes `network.device stp_init`). Not proven (no ubus trace of the caller).
+- `own address as source` lines: rc7a 6 x `lan2` addr `...:d0` at 48.2-51.8 s (coincident with sw2-lan4 link up 48.17 and the fallback address on it); rc7b 6 x `lan7` addr `...:d4` (sw2-lan5's port MAC) at 38.3-41.0 s, i.e. a frame sourced by lan5 returns on lan7. Not the loop-detect probe (SA `02:93:03:LD:..`), not reproduced by lan5 flap or `lldpd restart` at steady state, so boot-only. Cause of the return path not identified.
+- `ustpd ... Port 'lan7' should be up`: BPDU read before the link-up netlink event; ustpd already dropped it. `openwrt/ustp/patches/110-*` drops it without the log line. rc7b boots: 0 occurrences (n=3 boots).
+- `st1008f-mgmt-fallback`: IPv6 off on fallback (standalone) ports so no RS/DAD/MLD frames with the bridge MAC leave them (rc7a lan4 link-up case). A per-port MAC was tried: DSA installs it as a local FDB entry of the bridge, same warning.
+- Slot read-back (#245) fix: the last 64 KiB block of the image (jffs2 end-marker pad) is not rewritten by `mtd` and is formatted by the overlay once booted, so the read-back compares the image minus that block (box `st1008f-ab.sh` and host `openwrt_sysupgrade_ssh.py`).
