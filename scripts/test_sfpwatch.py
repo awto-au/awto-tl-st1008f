@@ -18,6 +18,13 @@ class Rig:
         self.root, self.state, self.bin = self.d / "root", self.d / "state", self.d / "bin"
         self.log, self.ipl = self.d / "log", self.d / "ip.log"
         self.bin.mkdir(parents=True)
+        self.mods = self.d / "mods"  # fake EEPROM per port: file "<port>" = "vendor|pn|sn"; absent = no module
+        self.mods.mkdir()
+        (self.bin / "ethtool").write_text(
+            f'#!/bin/sh\n[ "$1" = -m ] && [ -r {self.mods}/$2 ] || exit 1\n'
+            f'IFS="|" read -r v p s < {self.mods}/$2\n'
+            'printf "\\tIdentifier : 0x03 (SFP)\\n\\tVendor name : %s\\n\\tVendor PN : %s\\n\\tVendor SN : %s\\n" "$v" "$p" "$s"\n')
+        (self.bin / "ethtool").chmod(0o755)
         (self.bin / "ip").write_text(f'#!/bin/sh\necho "$@" >> {self.ipl}\n')
         (self.bin / "ip").chmod(0o755)
         self.now = 1000
@@ -59,6 +66,10 @@ class Rig:
 
     def ips(self):
         return self.ipl.read_text().splitlines() if self.ipl.exists() else []
+
+    def module(self, port, ident=None):
+        f = self.mods / port
+        f.unlink(missing_ok=True) if ident is None else f.write_text(ident + "\n")
 
     def clear(self):
         self.log.unlink(missing_ok=True)
@@ -209,6 +220,42 @@ def main() -> int:
     for _ in range(3):
         r.run(5)
     check("carrier returned: watching resumes (reset #5)", len(r.ips()) == 10 and any("#5 since boot" in x for x in r.lines()), str(r.lines()[-2:]))
+
+    # 9: module change (#200): back-off + PHY-seen state of the old module do not carry over
+    r = mk()
+    r.port(1, carrier=1); r.port(5, carrier=0)
+    r.hwmon("sfp_p5", temp1_input=40000, power2_input=400)
+    r.module("lan5", "FS|SFP-10GSR-85|F1")
+    for _ in range(40):
+        r.run(5)
+    check("module: first read learned silently", not any("module changed" in x for x in r.lines()), str(r.lines()))
+    check("module: gave up before swap", len(r.ips()) == 8 and (r.state / "lan5.gaveup").read_text().strip() == "1")
+    r.module("lan5", "CISCO|GLC-T|F2"); r.run(5)
+    ch = [x for x in r.lines() if "module changed" in x]
+    check("module: one info line old -> new", ch == ["info lan5 module changed: FS SFP-10GSR-85 F1 -> CISCO GLC-T F2"], str(ch))
+    check("module: back-off cleared", not (r.state / "lan5.gaveup").exists() and not (r.state / "lan5.cres").exists())
+    n = len(r.ips())
+    for _ in range(3):
+        r.run(5)
+    check("module: new module gets fresh tries", len(r.ips()) == n + 2, str(r.ips()[n:]))
+    r.run(5)
+    check("module: unchanged id, no second line", sum("module changed" in x for x in r.lines()) == 1)
+    r.module("lan5"); r.run(5)
+    check("module: removal logged as -> none", any(x.endswith("-> none") for x in r.lines()), str(r.lines()[-1:]))
+
+    # 9b: copper -> fibre with carrier up: stale physeen must not read as PHY unreadable
+    r = mk()
+    r.port(3, copper=True, bridged=False)
+    r.module("lan3", "CISCO-EQUIV|GLC-T-TX|Z1")
+    ph = r.hwmon("smbussfpp311", temp1_input=40000, temp1_crit=70000)
+    r.run(60)
+    import shutil as sh
+    sh.rmtree(r.root / ph); (r.root / "sys/class/net/lan3/phydev").rmdir()
+    r.module("lan3", "FS|SFP-10GSR-85|F1")
+    for _ in range(6):
+        r.run(5)
+    check("module: copper->fibre swap, no PHY-unreadable reset", r.ips() == [], str(r.lines()))
+    check("module: swap logged", any("module changed: CISCO-EQUIV GLC-T-TX Z1 -> FS SFP-10GSR-85 F1" in x for x in r.lines()), str(r.lines()))
 
     for rg in rigs:
         shutil.rmtree(rg.d, ignore_errors=True)

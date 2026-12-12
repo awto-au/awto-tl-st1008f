@@ -96,6 +96,7 @@ cat /sys/kernel/debug/sfp-p1/state   # tx_disable: 0 now
 - Read: `logread -e st1008f-sfpwatch`; levels `daemon.warning` (90 %), `daemon.err` (100 %), `daemon.notice` (cleared). Line = port, sensor, T mC, rated mC, rated source (`own-crit`, `default`).
 - Reset lines: `lanN: <reason>: link down/up #k since boot` (k = resets of that port, no cap); `reset skipped` = management path. Triggers: light-no-carrier 15 s, PHY unreadable 15 s, active port with no rx packets 10 s.
 - State: `/tmp/st1008f-sfpwatch/` (cleared at reboot). Facts and thresholds: [hardware.md](hardware.md#runtime-sfp-watch).
+- Module swap: one `info lanN module changed: <old> -> <new>` line, port state cleared ([hardware.md](hardware.md#runtime-sfp-watch)). Check: `logread -e 'module changed'`.
 - Host test: `python3 scripts/test_sfpwatch.py` (mock sysfs, `once` mode, no waiting).
 - On the box without acting: `ST1008F_STATE=/tmp/sw-dry st1008f-sfpwatch once dry-run; logread -e st1008f-sfpwatch | tail`.
 - Check the counter on an idle linked port: `cat /sys/class/net/lanN/statistics/rx_packets` twice, 5 s apart; STP/LLDP should move it.

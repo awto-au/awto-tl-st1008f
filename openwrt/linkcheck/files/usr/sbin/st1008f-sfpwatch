@@ -3,7 +3,8 @@
 # TEMP (every 60 s): WARN >= 90 % / ERR >= 100 % of the module's rated temperature, edge-triggered.
 # NIC (every 5 s): hung module / light-but-no-carrier -> ip link down/up, spaced by the detection time;
 # gives up on a port after GIVEUP resets without carrier, resumes when carrier returns (#200). Replaces st1008f-linkwatch. Docs: docs/hardware.md#runtime-sfp-watch
-# Test hooks: ST1008F_SYSFS_ROOT (mock tree), ST1008F_STATE, ST1008F_NOW (clock, s), ST1008F_LOGFILE.
+# Module change (#200): per port the EEPROM identity (ethtool -m vendor/PN/SN, "none" if unreadable) is re-read when the
+# hwmon fingerprint changes (every 5 s) and every 60 s; a change logs one line and clears that port's state. Test hooks: ST1008F_SYSFS_ROOT (mock tree), ST1008F_STATE, ST1008F_NOW (clock, s), ST1008F_LOGFILE.
 R=${ST1008F_SYSFS_ROOT:-}
 ST=${ST1008F_STATE:-/tmp/st1008f-sfpwatch}
 # Both periods are poll periods, not timeouts: a cycle is ~100 sysfs reads (<50 ms, I2C-backed hwmon reads
@@ -29,15 +30,37 @@ clock() {
 	if [ -n "$ST1008F_NOW" ]; then NOW=$ST1008F_NOW; return; fi
 	read -r NOW _ < "$R/proc/uptime"; NOW=${NOW%.*}
 }
-hwscan() {	# HW_<name>=hwmon dir for every [A-Za-z0-9_] name
+hwscan() {	# HW_<name>=hwmon dir for every [A-Za-z0-9_] name; names of removed modules are dropped (hwmonN indexes get reused)
+	for n in $HWN; do unset "HW_$n"; done; HWN=
 	for h in "$R"/sys/class/hwmon/hwmon*; do
 		[ -d "$h" ] || continue
 		rd "$h/name" || continue
 		case $V in *[!a-zA-Z0-9_]*) continue ;; esac
-		eval "HW_$V=\$h"
+		eval "HW_$V=\$h"; HWN="$HWN $V"
 	done
 }
 hw() { eval "HWD=\${HW_$1:-}"; [ -n "$HWD" ]; }
+
+modid() {	# <port>: MID = "vendor PN SN" from the module EEPROM, "none" when no module / unreadable
+	MID=none vn= pn= sn=
+	ethtool -m "$1" > "$ST/$1.eeprom" 2>/dev/null || return 0
+	while IFS=: read -r k v; do
+		set -- $v
+		case $k in *"Vendor name"*) vn=$* ;; *"Vendor PN"*) pn=$* ;; *"Vendor SN"*) sn=$* ;; esac
+	done < "$ST/$1.eeprom"
+	[ -n "$vn$pn$sn" ] && MID="$vn $pn $sn"
+}
+
+# modcheck <port>: first read is learned silently; a different identity clears the port's counters, back-off and levels
+modcheck() {
+	mp=$1
+	modid "$mp"; nid=$MID
+	sget "$mp" mid "-"; oid=$V
+	sput "$mp" mid "$nid"
+	[ "$oid" = "-" ] || [ "$oid" = "$nid" ] && return
+	say info "$mp module changed: $oid -> $nid"
+	for k in cres gaveup c_opt c_phy mg lastreset lv_case lv_phy rm_case rm_phy physeen; do rm -f "$ST/$mp.$k"; done
+}
 
 # rated <hwmon dir> <limit file> <label>: RATED (mC) and SRC. Own limit only if plausible (EEPROM DDM can be garbage).
 rated() {
@@ -77,6 +100,7 @@ temp_cycle() {	# per cage: DDM case temp, PHY temp (copper)
 	for d in "$R"/sys/class/net/lan*; do
 		[ -d "$d" ] || continue
 		p=${d##*/}; n=${p#lan}
+		modcheck "$p"
 		if hw "sfp_p$n" && rd "$HWD/temp1_input" && isnum "$V"; then
 			ct=$V; rated "$HWD" temp1_crit; level "$p" case "$ct" "$RATED" "$SRC"
 		fi
@@ -127,6 +151,8 @@ nic_check() {
 	for d in "$R"/sys/class/net/lan*; do
 		[ -d "$d" ] || continue
 		p=${d##*/}; n=${p#lan}
+		eval "fp=\${HW_sfp_p$n:-}|\${HW_smbussfpp${n}11:-}"
+		sget "$p" fp -; [ "$V" = "$fp" ] || { sput "$p" fp "$fp"; modcheck "$p"; }
 		rd "$d/flags" || continue
 		case $V in 0x*[!0-9a-fA-Fx]*|"") continue ;; esac
 		[ $((V & 1)) -eq 1 ] || { sput "$p" c_opt 0; sput "$p" c_phy 0; sput "$p" cres 0; sput "$p" gaveup 0; continue; }	# admin down: linkcheck loop guard
