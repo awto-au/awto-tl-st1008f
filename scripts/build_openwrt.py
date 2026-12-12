@@ -84,7 +84,6 @@ TREE_PATCH = Path(os.environ.get("ST1008F_TREE_PATCH", BACKPORT / "openwrt-tree.
 PARKED = ROOT / "openwrt/patches-parked"
 PARKED_DEST = {
     "727-net-phy-aquantia-sfp-pause-rate-adaptation.patch": GEN + "/hack-6.18",  # #90
-    "713-net-mdio-smbus-rollball-poll-bound.patch": RT + "/patches-6.18",  # #90
 }
 
 # --- step 2: mainline testing kernel = our port on kernel_base.py, same inputs as scripts/mainline_build_check.py
