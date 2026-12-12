@@ -115,6 +115,32 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
   - TX power -40 dBm (off); status byte 110 = `0x80` (TX_DISABLE asserted); alarm byte 112 = `0x05` (bias low + TX power low).
   - SR modules: FS `SFP-10GSR-85`, 850 nm, 10.3 GBd, date code 211223, internal calibration.
 
+### SFP EEPROM/DOM read errors (2026-12-12, sw2 + sw1, OpenWrt 7.4-rc6)
+
+- Issue #241. Check: `scripts/sfp_dom_compare.py <ip>...` (read-only; kernel `ethtool -m hex on` vs single-byte `i2cdump -y N 0x5x b`, bus N = lanN+1). Both units, all cages, one pass.
+- Result: A0 identical on every cage. A2 identical on every module except sw2-lan3 (FS SFP-10G-T sn G2210210056, A2 vendor string `COUIA8NCAA10-241`): 205 of 240 compared bytes differ, all by bit 7 only.
+- Pattern: in each 16-byte kernel block read the first byte is right, bytes 1..15 have bit 7 forced to 1. Byte-mode reads of the same A2 are sane and stable (3 reads) and give:
+
+| Field | Raw A2 (byte reads) | ethtool/hwmon |
+|---|---|---|
+| temp high warn | 0x4b00 = 75.0 C | 0xcb80 = -52.5 C |
+| bias hi/lo alarm | 0x1d4c / 0x01f4 = 15.0 / 1.0 mA | 15.256 / 66.536 mA |
+| rx power hi/lo alarm | 0x2bd4 / 0x00c7 = 1.122 / 0.0199 mW | 1.122 / 3.297 mW (lo inverted) |
+| bias live | 0x0bb8 = 6.0 mA | 71.5 mA |
+| tx / rx power live | 0x1388 / 0x0fa0 = 0.50 / 0.40 mW | 3.78 / 3.68 mW |
+| vcc live | 0x7f76 = 3.26 V | 0xfff6 = 6.55 V |
+| temp live | 0x2d40 = 45.25 C | 45.75 C (hwmon 46.5) |
+
+- The module EEPROM holds sane values (a copper module reports a fake tx/rx power and bias of its own; 0.5/0.4 mW, 6 mA are the module's numbers). The kernel read corrupts them: our read path, not the module data.
+- Cause (inferred): module A2 is an MCU emulation (not a real EEPROM) that cannot present bit 7 of the next byte in a sequential read at our SCL. `LX frequency from PLL: 304166 kHz` vs 175 MHz stock; i2c-rtl9300 SCL scales with LX (docs/CLOCKS.md), so the "100 kHz" channels run ~174 kHz. Same module model on sw2-lan2 (sn F2220688305) reads clean at the same clock. Single-byte reads give the MCU a restart+address gap per byte.
+- Kernel path: `i2c-rtl9300` is SMBus-only with `I2C_FUNC_SMBUS_I2C_BLOCK`; `sfp_smbus_read()` (sfp.c) issues 16-byte `I2C_SMBUS_I2C_BLOCK_DATA` reads (`SFP_EEPROM_BLOCK_SIZE`); controller max 16 (`RTL9300_I2C_MAX_DATA_LEN`). No byte swap, wrong page or wrong address found; code decode (ethtool, `sfp_hwmon`) matches the raw bytes it was given.
+- Other modules: SFP-10GSR-85 (sw1 lan1/6/7/8, sw2 lan5-8), 850 nm, DDM internally calibrated (A0[92] = 0x68), thresholds sane (temp 80/-10/70/0 C, rx 1.26/0.065 mW). GLC-T (sw2 lan1, lan4): A0[92] = 0x00, no DDM, no A2 (ethtool prints A0 only).
+- Consequence: `sfp_p3` hwmon values and alarms are wrong for this module (rx power alarm, temp warning, bias). `st1008f-sfpwatch` case temperature error is <= +0.5 C (bit 7 of the temp LSB); its rated limit for sfp_p3 = `temp1_crit` 80.5 C (true 80.0).
+- Fix options (not applied, needs build + sw2 flash):
+  - DTS `clock-frequency = <50000>` on `i2c0_2` (slow channel, ~87 kHz at LX 304 MHz); verify with `scripts/sfp_dom_compare.py`; U-Boot twin: `i2c speed` knob exists (`uboot-port/drivers/i2c/i2c-rtl9300.c`, per-channel `clock-frequency`).
+  - If 50 kHz is not enough: sfp module quirk forcing byte reads (`i2c_block_size = 1`) would also disable hwmon (needs >= 2 bytes), so no.
+- sfpwatch "phy 65 C of rated 70 C" source: AQR113C PHY temperature (`smbussfpp<N>11` `temp1_input`, `temp1_crit` = 70 C), not DOM. Case temperature comes from `sfp_pN`.
+
 ### Runtime SFP watch
 
 - `st1008f-sfpwatch` (procd, START 19, every local image): per cage `lanN`, temperature limits + reset of a hung link. Replaced `st1008f-linkwatch` (boot window only, #116).
