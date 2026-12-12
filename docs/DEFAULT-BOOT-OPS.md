@@ -112,6 +112,11 @@ Sources: [DEFAULT-BOOT.md](DEFAULT-BOOT.md) (power-up chain, A/B slots, config s
 - Never at the stock prompt: `saveenv` outside `uboot-chain-env`, `savesys`, `setsys`, `upgrade*`, `*force`, `flerase`. Stock U-Boot area 0x0-0xDFFFF is never written.
 - Full flash backup of a RAM-booted OpenWrt: `./dev.py backup` -> `private/mtd-backup-<ts>/`.
 
+### Slot write verification (#245)
+- On the box (`st1008f-ab.sh`, sysupgrade stage2): after the slot write, `/dev/mtdN` is read back for the image length and md5-compared with the image stream; mismatch = one rewrite, then still bad = no bootstate write (next boot stays on the running slot).
+- Host (`openwrt_sysupgrade_ssh.py`, after the new boot): `readback_check` repeats it on the written slot; mismatch aborts with the slot kept for a dump. Not possible before the reboot: stage2 kills dropbear. Cap = 0.34 s/MiB + 3 s (10 MiB read+md5 2.4-2.7 s on sw2, 2026-12-13).
+- Slot tail holds the overlay: only the image length is compared.
+
 ### A/B slot fallback
 - Layout: `bootstate` 0x2f0000 (record `S1AB g=<good> t=<trial|->`), `firmware_a` 0x300000, `firmware_b` 0x1180000, 14.5 MiB each.
 - Automatic: trial slot gets 2 unconfirmed boots, then the good slot; bad header on trial slot = good slot; no valid record = slot a. Table: [DEFAULT-BOOT.md](DEFAULT-BOOT.md) (boot decision rows 3-8).

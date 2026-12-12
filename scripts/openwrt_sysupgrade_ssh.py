@@ -55,6 +55,8 @@ SLOT_SIZE = SLOT_MAX     # 14848 KiB per A/B slot
 ERASE_S_PER_BLOCK = 0.21  # tail erase via mtd write of 0xff: 59 blocks in 12.4 s on sw2 (2026-11-20)
 # back: flash write worst 264 s (datasheet, as openwrt_install) + reboot to network ~50 s (sw2); x1.25
 UP_S = 390
+# slot read-back (#245): dd of /dev/mtdN + md5sum over ssh, 10 MiB in 2.4-2.7 s on sw2 (2026-12-13, flash read 114.1 MHz), x1.25
+READ_S_PER_MIB = 0.27 * 1.25
 # settle reboot (--settle-reboot)
 GOOD_S = 120   # trial slot -> good: confirmed after switch-check/selftest, ~30 s on sw2; x4 (a loaded first boot)
 SETTLE_DOWN_S = 30  # `reboot` -> off the network: shutdown ~10 s (rc6v hung-reboot guard K00 caps it); x3
@@ -101,6 +103,19 @@ def settle_reboot(ip: str, run=None, clock=time.monotonic, pause=time.sleep) -> 
     rc = subprocess.call([sys.executable, str(ROOT / "scripts/switch_check.py"), "--ip", ip, "--wait", "50"])
     from runtime_log_check import report
     return rc or report(ip)
+
+
+def readback_cap(length: int) -> float:
+    """ssh cap for reading `length` bytes of a slot back: measured read+md5 time x1.25 + one ssh round trip (~0.3 s, loaded box 3 s)."""
+    return length / 2**20 * READ_S_PER_MIB + 3
+
+
+def readback_check(ip: str, slot: str, length: int, md5: str, run=None) -> tuple[bool, str]:
+    """(ok, got md5) of the first `length` bytes of firmware_<slot> against `md5`; the slot tail holds the overlay, so only the image length."""
+    run = run or ssh
+    dev = run(ip, f"echo /dev/mtd$(grep '\"firmware_{slot}\"' /proc/mtd | cut -c4- | cut -d: -f1)").strip()
+    got = run(ip, f"dd if={dev} bs=4096 count={-(-length // 4096)} 2>/dev/null | head -c {length} | md5sum", readback_cap(length)).split()[0]
+    return got == md5, got
 
 
 def log(msg: str) -> None:
@@ -216,10 +231,10 @@ def upload(ip: str, md5: str, methods: list) -> str:
     raise SystemExit(f"FAIL: no upload with md5 {md5} in {len(methods)} tries (all temp files removed)")
 
 
-def launch(a, img: str, F: str, ab: bool, raw: bytes) -> str | None:
-    """sysupgrade -T, idle-slot overlay blanking (A/B), detached sysupgrade; returns the booted slot (A/B)."""
+def launch(a, img: str, F: str, ab: bool, raw: bytes) -> tuple[str | None, int]:
+    """sysupgrade -T, idle-slot overlay blanking (A/B), detached sysupgrade; returns (booted slot, bytes written to the slot) (A/B)."""
     ssh(a.ip, f"sysupgrade {F}-T {img}")
-    cur = None
+    cur, trimmed = None, 0
     if ab:
         # The idle slot's tail (past the new image) is the new overlay. JFFS2 would erase it at the first boot
         # (flash reads stall ~25 s, selftest steps time out): blank it now, while the unit is still online.
@@ -250,7 +265,7 @@ def launch(a, img: str, F: str, ab: bool, raw: bytes) -> str | None:
                 st = "RUNNING"  # unit already going down
             if "upgrade:" in st or "RUNNING" in st:
                 log(f"  sysupgrade launch try {attempt}: started")
-                return cur
+                return cur, trimmed
         log(f"  sysupgrade launch try {attempt}: NOT started")
     raise SystemExit(f"FAIL: sysupgrade did not start on {a.ip} in 3 tries; /tmp/su.log: {ssh(a.ip, 'cat /tmp/su.log 2>&1', 5)[:300]}")
 
@@ -344,7 +359,7 @@ def main() -> int:
     img = upload(a.ip, md5, [pull] if a.pull else [push, pull])
     log(f"  image on the unit: {img}, md5 ok")
     try:
-        cur = launch(a, img, F, ab, raw)
+        cur, trimmed = launch(a, img, F, ab, raw)
     except (SystemExit, subprocess.TimeoutExpired):
         clean_uploads(a.ip, "flow failed before sysupgrade started")
         raise
@@ -386,6 +401,13 @@ def main() -> int:
     log(f"  new boot answers ssh after {time.monotonic() - t0:.0f} s")
     if ab:  # a panic reboot also gives a new boot_id and the same version string: the booted slot must have flipped (2026-11-23, sw1)
         now_slot = re.search(r"booted: (\w)", ssh(a.ip, "st1008f-slot")).group(1)
+        want = hashlib.md5(raw[:trimmed]).hexdigest()
+        # the box compares its own read-back before the bootstate write (st1008f-ab.sh); this repeats it from the host on the written slot
+        wrote = "b" if cur == "a" else "a"
+        ok, got = readback_check(a.ip, wrote, trimmed, want)
+        log(f"  slot {wrote} read-back {trimmed} B: md5 {got} {'ok' if ok else f'!= {want} MISMATCH'}")
+        if not ok:
+            raise SystemExit(f"FAIL: slot {wrote} holds a different image than was written (#245): keep it, do not rewrite before a dump")
         if now_slot == cur:
             raise SystemExit(f"FAIL: still booted from slot {cur}: the upgrade did not take (crash during the flash? "
                              f"black box: {ssh(a.ip, 'cat /sys/kernel/debug/st1008f-blackbox/last').strip()})")

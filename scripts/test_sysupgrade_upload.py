@@ -80,6 +80,21 @@ def main() -> int:
         return "booted: b\nbootstate: good a, trial b\n"
     r = u.settle_reboot("x", run=never_good, clock=clock, pause=pause)
     check("never good -> rc 1, no reboot", r == 1 and not any("reboot" in c for c in calls) and now[0] > u.GOOD_S, f"{r} {calls}")
+    # slot read-back (#245): mock ssh returns the device path, then the md5 of what dd would read
+    import hashlib
+    img = b"x" * 10000
+    good = hashlib.md5(img).hexdigest()
+    seen = []
+    def fake(md5):
+        def run(ip, cmd, cap=30, **k):
+            seen.append((cmd, cap))
+            return "/dev/mtd7\n" if cmd.startswith("echo") else f"{md5}  -\n"
+        return run
+    ok, got = u.readback_check("x", "b", len(img), good, run=fake(good))
+    check("readback match", ok and got == good and "count=3 " in seen[1][0] and "head -c 10000" in seen[1][0] and "mtd" in seen[0][0], str(seen))
+    ok, got = u.readback_check("x", "b", len(img), good, run=fake("0" * 32))
+    check("readback mismatch -> not ok", not ok and got == "0" * 32)
+    check("readback cap: 11.8 MB ~ 6 s, >= measured 3 s", 3 < u.readback_cap(11_797_168) < 9, str(u.readback_cap(11_797_168)))
     print("test_sysupgrade_upload:", "FAIL" if bad else "PASS")
     return 1 if bad else 0
 
