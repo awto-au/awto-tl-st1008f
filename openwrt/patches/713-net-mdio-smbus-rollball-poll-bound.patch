@@ -35,11 +35,11 @@ index ac44d16..efc8f79 100644
 - * 	By experiment it takes up to 70 ms to access a register for these
 - * 	SFPs. Sleep 20ms between iterations and try 10 times.
 +/* Wait for ROLLBALL_CMD_ADDR to read ROLLBALL_CMD_DONE.
-+ * - Worst case 70 ms per register (mdio-i2c.c); limit 1.25x = 90 ms.
++ * - Measured worst case 119 ms (FS SFP-10G-T, sw2 rc6z, 2026-12-13, #243); limit 1.25x = 150 ms.
 + * - Poll every 1-2 ms: one byte read is ~0.4 ms of bus at 100 kHz.
   */
 -static int __smbus_rollball_mii_poll(struct i2c_adapter *i2c , int bus_addr)
-+#define ROLLBALL_POLL_LIMIT_MS		90
++#define ROLLBALL_POLL_LIMIT_MS		150
 +
 +static int __smbus_rollball_mii_poll(struct i2c_adapter *i2c, int bus_addr)
  {
