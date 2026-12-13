@@ -81,8 +81,9 @@ Stock driver (OpenWrt `main` up to `e5ec5e199f`, 2026-10-11): both gaps are deli
   - 0.0.0.0/8: not covered by `BAD_DIP_ACT` (check h, 2026-11-08: DIP 0.0.0.1 reached natwan, 2 of 2 runs). `l3_default_v4=1` keeps a trap row for `0.0.0.0/8` (`otto_l3_martian_sync()`, `martian` flag, no FIB entry) above the default row; removed with the parameter; the default row traps until it is in.
   - Hardware drop (2026-12-09, sw2, flash rc6h 7.4-rc6, `lan8` ingress, `nat-bench mode route` + `dflt-setup`, `scripts/l3_offload_h.py`, log `tmp/logs/l3_offload_h.log`): `tc filter add dev lan8 ingress protocol ip flower skip_sw dst_ip 0.0.0.0/8 action drop` offloads (`in_hw`), prefix mask accepted. 0.0.0.1: forwarded on the CPU path, absent at natwan with offload on + rule; rule counter hardware +1, software 0; control 10.99.2.2 forwarded; 127.0.0.2 and ::1 not seen on either path (unchanged). PIE sits before the L3 lookup, so the trap row no longer sees 0/8 traffic from that port; it stays as the fallback for ports without the rule.
   - Why 0/8 only: the kernel drops a 0/8 destination (`ip_route_input_slow()` martian destination) while the default row would forward it; 240.0.0.0/4 is routable in the kernel (no drop to preserve). 255.255.255.255 and 224/4 in a unicast frame: not tested.
-  - Verified on hardware: not yet (build `openwrt-ours-l3fix3`, check k + check h, [ROUTING-OFFLOAD-OPS.md](ROUTING-OFFLOAD-OPS.md)).
-- Two `/0` rows per family: the default row (above) and the catch-all (last, NH 0, `trap`), both `DFLT_ROUTE`. A backup default of a worse metric does not change the row; deleting the primary moves the row to the backup's next hop (`l3_offload_ab.py` check j, written, not run on hardware).
+  - Verified on hardware: checks h and k PASS (sw2 7.4-rc6, 2026-12-13, [Re-run 2026-12-13](#re-run-2026-12-13-195)).
+- Two `/0` rows per family: the default row (above) and the catch-all (last, NH 0, `trap`), both `DFLT_ROUTE`. A backup default of a worse metric does not change the row; deleting the primary moves the row to the backup's next hop (`l3_offload_ab.py` check j PASS on hardware, 2026-12-13).
+  - Default rows after a boot, params all 1 (sw2, 2026-12-13): `0.0.0.0/8` trap idx 4, `0.0.0.0/0` default `fwd` NH 7 `chk,dec` idx 5, catch-all `0.0.0.0/0` `trap` NH 0 idx 6; `::/0` default `fwd` idx 504, catch-all `trap` NH 0 idx 507; `ip route` shows `rt_offload`. With the params 0 both default rows read `trap` with the gateway NH id above the catch-all. A 1 -> 0 -> 1 cycle leaves the row `trap`: [#249](https://github.com/awto-au/awto-tl-st1008f/issues/249).
 
 ### Neighbour refresh poll
 
@@ -92,38 +93,29 @@ Stock driver (OpenWrt `main` up to `e5ec5e199f`, 2026-10-11): both gaps are deli
 
 ## Notifier-driven updates (design)
 
-Not implemented (#195). Today the poll does everything the FIB notifier does not.
+Code read 2026-12-13 (`300-17` on 7.4-rc6, `otto_l3.c`); no driver change. Most of it is already event-driven: the poll is left with the HIT keep-alive and the module parameters.
 
-Poll today (`otto_l3_poll()`, `DELAY_PROBE_TIME`, 5 s, RTNL + `resource_lock`):
-- Per forwarding gateway route: HIT set + neighbour `STALE` -> `neigh_event_send()`, HIT cleared; retries next hops without an L2 entry.
-- Applies parameter changes: `l3_onlink` (neighbour replay / teardown), `l3_default_v4/_v6` (`otto_l3_default_check()`, `otto_l3_martian_sync()`).
-- Cost: a parameter change or a MAC change shows after 1-2 polls (check a needs a 12.5 s settle); RTNL taken every 5 s.
+Registered today (`otto_l3_probe`):
+- `register_fib_notifier`: route add/replace/append/del and rule add/del; GFP_ATOMIC work item on `priv->wq`, allocation failure -> `otto_l3_resync_request()` + `NOTIFY_BAD`. Local-table routes cover box address add/del (check d), so no `inetaddr`/`inet6addr` notifier is needed.
+- `register_netevent_notifier`, `NETEVENT_NEIGH_UPDATE` (arp + nd tables, init_net, device under a switch port): work item -> `otto_l3_nexthop_update()` + `otto_l3_neigh_update()` (gateway MAC, host rows). Valid state and MAC read under `n->lock`.
+- `register_netdevice_notifier` only where `cfg->set_router_mac || cfg->smac_per_route`: `NETDEV_CHANGEUPPER/CHANGEADDR/REGISTER/UNREGISTER` -> router MAC table sync, egress source MAC sync.
 
-Notifiers:
+Still poll-driven (`otto_l3_poll()`, `DELAY_PROBE_TIME` = 5 s, RTNL + `resource_lock`, `otto_l3_poll_delay()`):
+- HIT keep-alive: per forwarding gateway or host route, HIT set + neighbour `STALE` -> `neigh_event_send()`, HIT cleared (`otto_l3_route_refresh()`). No event exists for hardware forwarding; stays a timer (mlxsw does the same).
+- Parameter apply: `l3_onlink` (neighbour replay or teardown of `neigh` routes), `l3_default_v4/_v6` (`otto_l3_default_check()`, `otto_l3_martian_sync()`). `module_param(bool, 0644)` has no callback, so a change is seen at the next poll (check settle limit 12.5 s = 2 polls x 1.25).
+- Retry of next hops that found no L2 entry (`no port ... routing in software`).
+- Gaps the notifiers do not cover: no `NETDEV_UP/DOWN/CHANGE` handler for carrier loss on a gateway port (rows keep forwarding until the neighbour goes `FAILED`); no `NETEVENT_DELAY_PROBE_TIME_UPDATE` (poll delay is re-read each cycle, so a sysctl change applies at the next poll).
 
-| Source | Replaces | Note |
-|---|---|---|
-| `register_fib_notifier` (done) | route add/del/replace | `otto_l3_fib_event_after()` already runs neighbour recheck + `default_check` |
-| `netevent` `NETEVENT_NEIGH_UPDATE` | neighbour add/MAC change/NUD change, host rows and gateway next hops | atomic context: queue to the driver `wq`, take locks there; `n->lock` read for MAC |
-| `inetaddr` / `inet6addr` | box address add/del (host `trap` rows, check d) | v6 notifier is atomic (`inet6addr_notifier`), the v4 one blocking-validator variant is not needed |
-| `netdevice` (`NETDEV_UP/DOWN/CHANGEADDR`) | egress MAC / VLAN device changes, SVI MAC for DMAC/SMAC | carrier loss: rows to trap |
-| module parameter | param apply | `module_param_cb` set callback queues a work item: applies at once, no poll |
+What a notifier path would replace:
+- Parameter apply: `module_param_cb` with a `set` callback that queues one work item running the poll's apply half (`otto_l3_default_check`, neighbour replay/teardown). Result: apply in the time of one work item instead of 0-5 s; settle limits of checks a-f drop from 12.5 s.
+- Retry of L2-less next hops: the netevent already updates next hops by MAC; the retry is for a port not yet known, which a `NETDEV_CHANGEUPPER`/FDB event would trigger (`SWITCHDEV_FDB_*` not handled today).
+- Nothing replaces the HIT keep-alive. Poll then = keep-alive only, interval set by `gc_stale_time` (60 s) and `DELAY_PROBE_TIME`, not 5 s; RTNL taken less often.
+- Carrier loss: add `NETDEV_DOWN`/`CHANGE` handling (rows of that device to `trap`).
 
-- Not a notifier event: HIT bit. The ASIC forwards without kernel traffic, so neighbours still go `STALE`; a slow timer stays for the keep-alive (ASIC HIT bit read per gateway row, interval derived from `gc_stale_time` 60 s and `DELAY_PROBE_TIME`, not 5 s). mlxsw does the same with a periodic neighbour activity work.
-- Ordering and locking:
-  - All handlers only enqueue (`otto_l3_fib_event_work` pattern); the single-threaded `wq` serialises them with the FIB work, so no new races with route teardown/replay.
-  - Work takes RTNL, then `resource_lock` (the order `otto_l3_fib_event_work_do()` and the poll use); notifier callbacks never take either.
-  - Events are coalesced per neighbour/route key; a flush (`otto_l3_fib_flush_work_do()`) drops queued neighbour work and replays `arp_tbl`/`nd_tbl` as today.
-- Migration plan:
-  1. Param set callback -> work item (same code as the poll's param apply); poll keeps running.
-  2. `NETEVENT_NEIGH_UPDATE` -> gateway next-hop refresh and neighbour rows; poll drops the per-route refresh but keeps HIT keep-alive.
-  3. inetaddr/netdevice -> host `trap` rows and SMAC; poll loses everything but the keep-alive timer.
-  4. Check a/b/c/d settle limits drop from 12.5 s to under 2 s; the A/B matrix re-runs on the same image.
-- Risk:
-  - Lost event (queue allocation failure) leaves a stale row forwarding to an old MAC: keep the keep-alive timer as a full resync every 60 s for the migration, then decide.
-  - Event storms (many neighbours: ARP flood) fill the queue: coalescing per key, bounded list.
-  - v6 `inet6addr` atomic context: no sleeping allocation, use `GFP_ATOMIC` or a pre-sized pool.
-  - NUD_STALE -> REACHABLE events fire without a MAC change: filter on MAC/state change to avoid a table write per event.
+Rules for any added handler:
+- Notifier callbacks only enqueue (GFP_ATOMIC); the single-threaded `wq` serialises with the FIB work; work takes RTNL, then `resource_lock`.
+- Coalesce per neighbour/route key; filter on MAC or validity change (`STALE -> REACHABLE` fires without a MAC change).
+- Lost event (allocation failure) leaves a stale row: keep a slow full resync (`otto_l3_resync_request()` already replays the FIB).
 
 ## Firewall on the ASIC path (#66)
 
@@ -219,9 +211,9 @@ What still sees them, or how upstream restores visibility:
 
 Gaps in ours (OpenWrt `l3.c` + `300-17`; how a shared helper would close them: [UPSTREAM-L3.md](UPSTREAM-L3.md#proposal-fib_offload-helper)):
 - IPv4 and IPv6 routes both report offload / trap / offload_failed (`otto_l3_fib4_flags_set` -> `fib_alias_hw_flags_set`, `fib6_info_hw_flags_set`; OpenWrt pin `7e8bfcfe76`). On-link neighbour host rows have no flag path.
-- `300-17` takes RTNL in a 5 s poll (neighbour refresh, parameter apply); upstream expects notifier-driven updates: design in [Notifier-driven updates (design)](#notifier-driven-updates-design).
+- `300-17` takes RTNL in a 5 s poll (HIT keep-alive, parameter apply, L2-less retry; neighbour/FIB/netdev updates are already notifier-driven); remaining design in [Notifier-driven updates (design)](#notifier-driven-updates-design).
 - No check that nftables forward rules exist before offloading: `l3_default_v4`/`l3_onlink` on a box with a forward firewall or NAT silently bypasses it (params default off for this reason). Not planned: no in-tree driver checks this either (owner 2026-10-12); the parameters stay operator opt-in.
-- No sampling to the CPU (`psample`) and no mirror-to-CPU wiring for `tcpdump` of offloaded flows (#195, not started).
+- No sampling to the CPU (`psample`) and no mirror-to-CPU wiring for `tcpdump` of offloaded flows (#195): [feasibility](#sampling-and-mirror-to-cpu-feasibility-195).
 
 ## Verification surfaces
 
@@ -309,6 +301,32 @@ OpenWrt-on-7.3 (linux-next 20261009, SMP, `ramload openwrt-ours`), one 10G SR in
 - ASIC path: host row `10.99.1.2/32` `fwd` NH 516 `chk,dec` (HIT 1); woomera MAC in NH 515. Line rate (~9.39 Gbit/s TCP goodput); CPU idle.
 - Reverse ASIC run has 4617 retransmits at line rate (peer/host side not analysed); goodput unaffected.
 - `l3_onlink` returned to 0 after the run; woomera routes removed.
+
+## Re-run 2026-12-13 (#195)
+
+- Conditions: sw2 flash 7.4-rc6 (OpenWrt r39096-a16b5d82d7, slot a, `ip rule` = local/main/57 `iif lo`), generator selwyn enp6s0 Realtek 10G (PCIe 16 GT/s x1) on sw2-lan1 (`NAT_SW_PORT=lan1`), `mode route`, iperf3 `-P 4 -t 10`, n=3 per cell, `scripts/l3_offload_ab.py -n 3 --secs 10 --with-g` (log `tmp/logs/l3_offload_ab-20261213-203731.txt`), repo head f96d8f2.
+- Median Mbit/s, params 0 vs on (fwd / rev), eth0 pps on-state 34-106:
+
+| Path | Base fwd / rev | Offload fwd / rev |
+|---|---|---|
+| v4 on-link | 173 / 176 | 9377 / 9377 |
+| v4 default | 173 / 193 | 9377 / 9377 |
+| v6 on-link | 169 / 155 | 3329 / 3335 |
+| v6 default | 334 / 3252 | 3334 / 3335 |
+
+- v6 offload 3.33 Gbit/s with CPU0 4 %, eth0 pps ~40: ASIC forwards; the v6 CPU-path reverse run also reaches 3.25 Gbit/s, so the cap is on the generator side (Realtek NIC v6 path), not the switch. Not investigated further.
+- Checks: a FAIL, b c d e f g i j k PASS; h PASS (`scripts/l3_offload_h.py` run separately, rule hw pkts 1, 0.0.0.1 absent at natwan with offload on, present on the CPU path).
+  - a: after the `ip neigh del` the /32 row returns, but `dflt4` stays `trap` (waited 25 s). Cause: the v4 default row stayed demoted after the matrix toggled `l3_default_v4` 1 -> 0 -> 1; reproduced by hand after a reboot (#249). Check a was not re-run on a fresh boot.
+- Two `DFLT_ROUTE` rows: see [Default route](#default-route-l3_default_v4-l3_default_v6) for the row dump; check j PASS (backup default keeps the row; primary delete moves it to the backup next hop; restore returns it).
+- Parameters returned to 0, `nat_bench teardown` run.
+
+## Sampling and mirror-to-CPU feasibility (#195)
+
+Read-only, from docs and the driver source (no hardware, 2026-12-13).
+- sFlow sampler: registers `SFLOW_CTRL` 0xBEA0 and `SFLOW_PORT_RATE_CTRL` 0xBEA4 with per-port ingress/egress rate and a trap reason to the CPU ([DATASHEET-AUDIT.md](DATASHEET-AUDIT.md) row 30, DS section 7.11); no OpenWrt/DSA driver support (no `psample` path). Needs: register programming, an RX trap-reason decode in `otto_dsa` rx, and a `psample`/`hsflowd` consumer. The copy goes to the CPU port, so the cost is 1/N of the sampled packets on the CPU ring.
+- Mirror-to-CPU: `otto_mirror.c` programs 4 mirror sets (`MIR_CTRL` 0xA2A0) whose destination is a DSA user port (tc `matchall mirred`); the SPM/DPM masks are sized to `cpu_port + 1`, but the DSA/tc interface offers no CPU-port destination. A PIE rule with the copy-to-CPU action (DS 7.13.1, [DATASHEET-AUDIT.md](DATASHEET-AUDIT.md) row 44) is the direct route: whether the driver's flower offload accepts a copy-to-CPU action was not checked. `RX_TRUNCATE_EN` (row in DATASHEET-AUDIT) would let sampled copies be header-only.
+- [HIDDEN-FEATURES.md](HIDDEN-FEATURES.md) lists sFlow under "trap/drop only" for the NAT question (no packet rewrite); that is about payload rewrite, not sampling.
+- Verdict: feasible, effort M; the lowest-risk first step is a PIE copy-to-CPU rule on the ingress port for `tcpdump` of one flow, sFlow later. Not scheduled.
 
 ## Pending
 
