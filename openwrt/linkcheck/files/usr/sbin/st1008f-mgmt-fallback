@@ -2,6 +2,7 @@
 # st1008f-mgmt-fallback: management address on every lanN outside the bridge (#194).
 # - Same address on each such port, port set up (netifd leaves non-members down); no forwarding.
 # - Replies from it leave by policy table 57, one route per port; dead ports skipped (linkdown).
+# - Rule is `iif lo` (local traffic only): the L3 driver traps every row for any other rule (#247).
 # - --watch: re-apply when membership changes (bridge release fires no hotplug). U-Boot twin: rtk_net.c.
 # Address: uci st1008f.mgmt.fallback (default 192.168.25.57/24, registry st1008f-2-fallback); "" = off.
 
@@ -36,7 +37,7 @@ apply() {
 		ip route replace "$net" dev "$p" src "${FB%/*}" metric $metric table $TBL
 		on="$on $p"
 	done
-	[ -n "$on" ] && ip rule add pref 57 from "${FB%/*}" lookup $TBL
+	[ -n "$on" ] && ip rule add pref 57 from "${FB%/*}" iif lo lookup $TBL
 	logger -t st1008f-mgmt-fallback "$FB on:${on:- none}"
 	echo "mgmt-fallback $FB on:${on:- none}"
 }
