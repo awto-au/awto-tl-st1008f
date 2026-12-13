@@ -459,7 +459,7 @@ index f1c4b7076492..3d7f0e0615ae 100644
  
  	return -ENOSPC;
  }
-@@ -4098,12 +4285,345 @@ static void otto_l3_local_prefix_check(struct otto_l3_ctrl *ctrl, struct fib_not
+@@ -4098,12 +4285,346 @@ static void otto_l3_local_prefix_check(struct otto_l3_ctrl *ctrl, struct fib_not
  	}
  }
  
@@ -562,6 +562,7 @@ index f1c4b7076492..3d7f0e0615ae 100644
 +			r->attr.action = ROUTE_ACT_TRAP2CPU;
 +			r->attr.ttl_dec = false;
 +			r->attr.ttl_check = false;
++			r->hw_forward = false;	/* else the refresh below skips the unchanged MAC */
 +			otto_l3_route_rewrite(ctrl, r);
 +			if (IS_REACHABLE(CONFIG_IPV6) && r->f6i && r->row >= FIRST_PREFIX_ROW)
 +				fib6_info_hw_flags_set(&init_net, r->f6i, false, true, false);
