@@ -141,121 +141,45 @@ def main() -> int:
     r.w(fb + "/temp1_input", 80000); r.run()
     check("fibre 80 C: ERR", len(prio(r, "err")) == 1, str(r.lines()))
 
-    # 4: admin-down port never touched, even with the PHY unreadable
+    # 4: the script never resets a port any more (hung-link resets moved to phylink 300-73, #200)
     r = mk()
-    r.port(3, up=False, copper=True, bridged=False)
+    r.port(3, copper=True, bridged=False); r.port(5, carrier=0)
     ph = r.hwmon("smbussfpp311", temp1_input=40000, temp1_crit=70000)
+    r.hwmon("sfp_p5", temp1_input=40000, power2_input=400)
     r.run(60)
     (r.root / ph / "temp1_input").unlink()
-    for _ in range(4):
-        r.run(5)
-    check("admin-down port skipped", r.ips() == [], str(r.ips()))
-
-    # 4a: no rx-silence trigger: a carrier-up port with a frozen rx counter is never reset (#206)
-    r = mk()
-    r.port(3, bridged=False)
-    r.rx = 100
-    for _ in range(14):
-        r.rx += 10
-        r.w("sys/class/net/lan3/statistics/rx_packets", r.rx); r.run(5)
     for _ in range(12):
         r.run(5)
-    check("busy then silent port: no reset", r.ips() == [], str(r.ips()))
+    check("PHY unreadable / light without carrier: no ip call, no reset line", r.ips() == [] and not any("link down/up" in x for x in r.lines()), str(r.lines()))
 
-    # 4b: PHY seen, then unreadable with carrier up for 3 checks -> reset
+    # 5: nres mirrors the driver counter (debugfs first line "resets N") for st1008f-metricsd
     r = mk()
-    r.port(3, copper=True, bridged=False)
-    ph = r.hwmon("smbussfpp311", temp1_input=40000, temp1_crit=70000)
-    r.run(60)
-    (r.root / ph / "temp1_input").unlink()
-    r.run(5); r.run(5)
-    check("PHY unreadable 2 checks: no reset", r.ips() == [])
+    r.port(5, carrier=1, bridged=False)
+    r.w("sys/kernel/debug/phylink-sfp-watch/lan5", "resets 7\nreset_phy_unreadable 1")
     r.run(5)
-    check("PHY unreadable 3 checks: reset", len(r.ips()) == 2 and any("PHY unreadable" in x for x in r.lines()), str(r.lines()))
+    check("nres mirrors the driver counter", (r.state / "lan5.nres").read_text().strip() == "7")
+    r.w("sys/kernel/debug/phylink-sfp-watch/lan5", "resets 9\nreset_phy_unreadable 1"); r.run(5)
+    check("nres follows the counter", (r.state / "lan5.nres").read_text().strip() == "9")
 
-    # 5: optical light-no-carrier 3 checks -> reset (bridge has another live member)
+    # 9: module change (#200): temperature level and DOM baseline of the old module do not carry over
     r = mk()
-    r.port(1, carrier=1); r.port(5, carrier=0)
-    r.hwmon("sfp_p5", temp1_input=40000, power2_input=400)
-    r.run(5); r.run(5)
-    check("2 checks: no reset", r.ips() == [])
-    r.run(5)
-    check("3rd check: reset", r.ips() == ["link set lan5 down", "link set lan5 up"], str(r.ips()))
-    r.run(5); r.run(5)
-    check("spacing: no second reset after 10 s", len(r.ips()) == 2, str(r.ips()))
-    r.run(5)
-    check("second reset after 15 s, counter #2", len(r.ips()) == 4 and any("#2 since boot" in x for x in r.lines()), str(r.lines()))
-
-    # 6: management path: the only carrier-up bridge member is not reset on a stuck-PHY verdict
-    r = mk()
-    r.port(1, carrier=1, copper=True)
-    ph = r.hwmon("smbussfpp111", temp1_input=40000, temp1_crit=70000)
-    r.run(60)
-    (r.root / ph / "temp1_input").unlink()
-    for _ in range(6):
-        r.run(5)
-    check("mgmt path (only live bridge member, carrier up): skipped + logged",
-          r.ips() == [] and sum("management path" in x for x in r.lines()) == 1, str(r.lines()[-2:]))
-    check("st1008f-linkwatch removed from the image files",
-          not list((ROOT / "openwrt/linkcheck/files").rglob("*linkwatch*")))
-
-    # 7: dry-run: logs but runs no ip
-    r = mk()
-    r.port(1); r.port(5, carrier=0)
-    r.hwmon("sfp_p5", temp1_input=40000, power2_input=400)
-    for _ in range(3):
-        r.run(5, "dry-run")
-    check("dry-run: logged, ip untouched", r.ips() == [] and any("dry-run=1" in x for x in r.lines()), str(r.lines()))
-
-    # 8: back-off (#200): 4 resets without carrier, then one info line and no more; carrier return resumes
-    r = mk()
-    r.port(1, carrier=1); r.port(5, carrier=0)
-    r.hwmon("sfp_p5", temp1_input=40000, power2_input=400)
-    for _ in range(40):
-        r.run(5)
-    check("back-off: 4 resets then stop", len(r.ips()) == 8, str(len(r.ips())))
-    check("back-off: one info give-up line", len(prio(r, "info")) == 1 and "giving up on lan5 until carrier returns" in r.lines()[-1], str(r.lines()[-2:]))
-    r.w("sys/class/net/lan5/carrier", 1); r.run(5)
-    r.w("sys/class/net/lan5/carrier", 0)
-    for _ in range(3):
-        r.run(5)
-    check("carrier returned: watching resumes (reset #5)", len(r.ips()) == 10 and any("#5 since boot" in x for x in r.lines()), str(r.lines()[-2:]))
-
-    # 9: module change (#200): back-off + PHY-seen state of the old module do not carry over
-    r = mk()
-    r.port(1, carrier=1); r.port(5, carrier=0)
-    r.hwmon("sfp_p5", temp1_input=40000, power2_input=400)
+    r.port(5, carrier=1, bridged=False)
+    hw = r.hwmon("sfp_p5", temp1_input=75000, temp1_crit=80000, power2_input=400)
     r.module("lan5", "FS|SFP-10GSR-85|F1")
-    for _ in range(40):
-        r.run(5)
+    r.run(60)
     check("module: first read learned silently", not any("module changed" in x for x in r.lines()), str(r.lines()))
-    check("module: gave up before swap", len(r.ips()) == 8 and (r.state / "lan5.gaveup").read_text().strip() == "1")
-    r.module("lan5", "CISCO|GLC-T|F2"); r.run(5)
+    check("module: 75 C of 80 warns", len(prio(r, "warning")) == 1, str(r.lines()))
+    r.module("lan5", "CISCO|GLC-T|F2"); r.run(60)
     ch = [x for x in r.lines() if "module changed" in x]
     check("module: one info line old -> new", ch == ["info lan5 module changed: FS SFP-10GSR-85 F1 -> CISCO GLC-T F2"], str(ch))
-    check("module: back-off cleared", not (r.state / "lan5.gaveup").exists() and not (r.state / "lan5.cres").exists())
-    n = len(r.ips())
-    for _ in range(3):
-        r.run(5)
-    check("module: new module gets fresh tries", len(r.ips()) == n + 2, str(r.ips()[n:]))
-    r.run(5)
-    check("module: unchanged id, no second line", sum("module changed" in x for x in r.lines()) == 1)
-    r.module("lan5"); r.run(5)
-    check("module: removal logged as -> none", any(x.endswith("-> none") for x in r.lines()), str(r.lines()[-1:]))
-
-    # 9b: copper -> fibre with carrier up: stale physeen must not read as PHY unreadable
-    r = mk()
-    r.port(3, copper=True, bridged=False)
-    r.module("lan3", "CISCO-EQUIV|GLC-T-TX|Z1")
-    ph = r.hwmon("smbussfpp311", temp1_input=40000, temp1_crit=70000)
+    check("module: levels cleared, the new module warns afresh", len(prio(r, "warning")) == 2, str(r.lines()))
+    check("module: counted in nmod", (r.state / "lan5.nmod").read_text().strip() == "1")
     r.run(60)
-    import shutil as sh
-    sh.rmtree(r.root / ph); (r.root / "sys/class/net/lan3/phydev").rmdir()
-    r.module("lan3", "FS|SFP-10GSR-85|F1")
-    for _ in range(6):
-        r.run(5)
-    check("module: copper->fibre swap, no PHY-unreadable reset", r.ips() == [], str(r.lines()))
-    check("module: swap logged", any("module changed: CISCO-EQUIV GLC-T-TX Z1 -> FS SFP-10GSR-85 F1" in x for x in r.lines()), str(r.lines()))
+    check("module: unchanged id, no second line", sum("module changed" in x for x in r.lines()) == 1)
+    r.module("lan5"); r.run(60)
+    check("module: removal logged as -> none", any(x.endswith("-> none") for x in r.lines()), str(r.lines()[-1:]))
+    check("st1008f-linkwatch removed from the image files",
+          not list((ROOT / "openwrt/linkcheck/files").rglob("*linkwatch*")))
 
     for rg in rigs:
         shutil.rmtree(rg.d, ignore_errors=True)

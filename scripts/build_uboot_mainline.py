@@ -75,6 +75,7 @@ SHARED = {
     "shared/sfp-core/sfp_ddm.c": "board/tplink/tl-st1008f/sfp_ddm.c",
     "shared/sfp-core/sfp_phy.c": "board/tplink/tl-st1008f/sfp_phy.c",
     "shared/sfp-core/sfp_core.h": "board/tplink/tl-st1008f/sfp_core.h",
+    "shared/sfp-watch/sfp_watch.h": "board/tplink/tl-st1008f/sfp_watch.h",  # #200, twin of 300-73
 }
 
 ARCH_BLOCK = """config ARCH_OTTO
@@ -257,6 +258,10 @@ def main() -> int:
     # host test of the shared RX-cal glue on every lane (0449e61 crash class); ~1 s, cap 60 s
     if subprocess.run([sys.executable, str(ROOT / "scripts/sds_rxcal_host_test.py")], timeout=60).returncode:
         log("FAIL: scripts/sds_rxcal_host_test.py (tmp/logs/sds_rxcal_host_test.log)")
+        return 1
+    # host test of the shared SFP watch decisions (#200); ~1 s, cap 60 s
+    if subprocess.run([sys.executable, str(ROOT / "scripts/sfp_watch_host_test.py")], timeout=60).returncode:
+        log("FAIL: scripts/sfp_watch_host_test.py (tmp/logs/sfp_watch_host_test.log)")
         return 1
     if a.clean:
         shutil.rmtree(BUILDDIR, ignore_errors=True)

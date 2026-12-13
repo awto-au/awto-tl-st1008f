@@ -12,10 +12,13 @@
 
 #include <command.h>
 #include <dm.h>
+#include <console.h>
 #include <i2c.h>
+#include <time.h>
 #include <linux/delay.h>
 #include "rtk.h"
 #include "sfp/sfp.h"
+#include "sfp_watch.h"
 
 #define MAC_LINK_STS	RTL9300_MAC_LINK_STS
 #define A0		0x50
@@ -274,4 +277,56 @@ int rtk_linkcheck(int argc, char *const argv[])
 exp_fail:
 	printf("linkcheck: laser expander write failed; lasers unknown\n");
 	return CMD_RET_FAILURE;
+}
+
+/* `rtk sfpwatch <cage> [secs]`: the Linux phylink watch (300-73) on one cage for a bounded time (#200).
+ * Same decisions (shared sfp_watch.h); reset = SerDes off/on with the module's media. (c) needs rx counters: none here.
+ * Operator-run on a cage the operator lit. Bound: 1-600 s (default 20), one step per second as in Linux, ctrl-c aborts. */
+#define SFPWATCH_MAX_S	600
+int rtk_sfpwatch(int argc, char *const argv[])
+{
+	unsigned long cage = argc > 1 ? dectoul(argv[1], NULL) : 0, secs = argc > 2 ? dectoul(argv[2], NULL) : 20;
+	static const char *const why[] = { "", "carrier up but PHY unreadable", "RX light but no carrier", "rx silent" };
+	struct lc a[NCAGES], *c = &a[cage - 1];
+	struct sfpw_state w = { 0 };
+	ulong t0 = get_timer(0), n, k;
+	struct sfpw_in in = { .admin_up = true };
+	u8 id[96];
+	int ev, pl;
+
+	if (cage < 1 || cage > NCAGES || !secs || secs > SFPWATCH_MAX_S) {
+		printf("usage: rtk sfpwatch <cage 1-%d> [secs 1-%d]\n", NCAGES, SFPWATCH_MAX_S);
+		return CMD_RET_USAGE;
+	}
+	scan(a, true);
+	if (!c->pres || rtk_sfp_read_id(cage, id)) {
+		printf("sfpwatch cage %lu: no module\n", cage);
+		return CMD_RET_FAILURE;
+	}
+	for (n = 0; n < secs && !ctrlc(); n++) {
+		in.now_ms = get_timer(t0);
+		in.has_phy = c->copper && (id[6] & 0x08);	/* 88E1111 at 0x56; AQR113C (RollBall) not read */
+		pl = in.has_phy ? phy_link(cage) : -1;
+		in.phy_ok = in.has_phy ? pl >= 0 : -1;
+		in.carrier = mac_up(cage) && pl != 0;
+		in.rx_uw = -1;
+		if (!in.carrier && !in.has_phy && n % (SFPW_B_PERIOD_MS / SFPW_TICK_MS) == 0) {
+			ddm_rx(cage, id, c);
+			in.rx_uw = c->rx < 0 ? -1 : c->rx / 10;
+		}
+		ev = sfpw_step(&w, &in);
+		if (ev == SFPW_GIVEUP_EV) {
+			printf("sfpwatch cage %lu: giving up (no more resets)\n", cage);
+		} else if (ev) {
+			k = w.n_reset_a + w.n_reset_b + w.n_reset_c;
+			printf("sfpwatch cage %lu: %s: link restart #%lu\n", cage, why[ev], k);
+			rtk_cage_down(cage);
+			rtk_cage_up(cage);
+		}
+		while (get_timer(t0) < (n + 1) * SFPW_TICK_MS)	/* pace: 1 s per step; bounded by secs */
+			mdelay(10);
+	}
+	printf("sfpwatch cage %lu: %lu s, resets a %u b %u c %u, giveups %u\n", cage, n, w.n_reset_a,
+	       w.n_reset_b, w.n_reset_c, w.n_giveup);
+	return 0;
 }

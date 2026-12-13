@@ -17,7 +17,7 @@ daemon\.warn st1008f-policy: bad-ip-header: chip default changed, live field is 
 (kern|user)\.warn (kernel: )?urandom-seed: (Seeding with /etc/urandom\.seed|Seed file not found \(/etc/urandom\.seed\))  # first boot after a flash/fresh overlay has no seed yet; benign #231
 daemon\.warn st1008f-sfpwatch: lan\d phy \d+mC of rated \d+mC \(own-crit\): (WARN|ERR|still) .*  # SFP PHY temperature at >= 90 / 100 % of the module's own limit: real thermal finding, not suppressed; known #232
 daemon\.err st1008f-sfpwatch: lan\d phy \d+mC of rated \d+mC \(own-crit\): (WARN|ERR|still) .*  # as above, ERR level; known #232
-daemon\.warn st1008f-sfpwatch: lan\d: RX \d+ uW but no carrier for 3 checks: link down/up #\d+ since boot \(dry-run=0\)  # reset loop on a port with light but no carrier; known #200
+kern\.warn kernel: rtl83xx-switch 1b000000\.switch lan\d: SFP watch: RX light but no carrier for 3 checks: link down/up #\d+ since boot  # driver reset (300-73) on a port with light but no carrier, rate-limited and capped; known #200
 
 # ---- kernel ----
 kern\.warn kernel: rtl83xx-switch 1b000000\.switch: switch irq (serdes_link_fault|serdes_rx_sym_err|oam_dying_gasp|thermal_high_low|auto_recover|rout_pbuf|rout_l2_ntfy_buf): status 0x[0-9a-f]+, count \d+  # only with glb_irq on (default off): one line per counted switch fault event; benign #235

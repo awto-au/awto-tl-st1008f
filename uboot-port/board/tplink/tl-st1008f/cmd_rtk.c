@@ -750,6 +750,8 @@ static int do_rtk(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
 #endif
 	if (is(argv, 1, "linkcheck"))
 		return rtk_linkcheck(argc - 1, argv + 1);
+	if (is(argv, 1, "sfpwatch"))
+		return rtk_sfpwatch(argc - 1, argv + 1);
 	if (is(argv, 1, "help-ours"))
 		return rtk_ours_help();
 	return rtk_usage();

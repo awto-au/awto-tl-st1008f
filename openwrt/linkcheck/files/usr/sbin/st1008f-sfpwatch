@@ -1,21 +1,20 @@
 #!/bin/sh
-# st1008f-sfpwatch: runtime SFP module watch. Usage: st1008f-sfpwatch [once] [dry-run]
+# st1008f-sfpwatch: runtime SFP module watch. Usage: st1008f-sfpwatch [once]
 # TEMP (every 60 s): WARN >= 90 % / ERR >= 100 % of the module's rated temperature, edge-triggered.
-# NIC (every 5 s): hung module / light-but-no-carrier -> ip link down/up, spaced by the detection time;
-# gives up on a port after GIVEUP resets without carrier, resumes when carrier returns (#200). Replaces st1008f-linkwatch. Docs: docs/hardware.md#runtime-sfp-watch
-# Counters (#235): per port files nres (resets), nmod (module changes), ndom (DOM flag rising edges) in $ST, read by st1008f-metricsd.
+# Hung-link resets moved into the kernel (phylink, 300-73, #200); this script logs, it does not reset.
+# Docs: docs/hardware.md#runtime-sfp-watch, #sfp-watch-in-the-driver
+# Counters (#235): per port files nres (driver resets, mirrored from debugfs), nmod (module changes), ndom (DOM flag rising edges) in $ST, read by st1008f-metricsd.
 # Module change (#200): per port the EEPROM identity (ethtool -m vendor/PN/SN, "none" if unreadable) is re-read when the
 # hwmon fingerprint changes (every 5 s) and every 60 s; a change logs one line and clears that port's state. Test hooks: ST1008F_SYSFS_ROOT (mock tree), ST1008F_STATE, ST1008F_NOW (clock, s), ST1008F_LOGFILE.
 R=${ST1008F_SYSFS_ROOT:-}
 ST=${ST1008F_STATE:-/tmp/st1008f-sfpwatch}
 # Both periods are poll periods, not timeouts: a cycle is ~100 sysfs reads (<50 ms, I2C-backed hwmon reads
-# up to ~9 ms each per SW1-PANICS 2026-11-28); 60 s = owner request; 5 s x3 checks = 15 s to a hung-link verdict.
-# GIVEUP = resets of one port without a carrier return before it stops (4 x 15 s detection = 60 s of tries).
-TEMP_S=60 NIC_S=5 STUCK=3 RX_LIVE=5 REMIND_N=10 GIVEUP=4
+# up to ~9 ms each per SW1-PANICS 2026-11-28); 60 s = owner request; 5 s = module-change latency (fingerprint check).
+TEMP_S=60 NIC_S=5 REMIND_N=10
 DEF_RATED=70 LIM_LO=40 LIM_HI=110
-ONCE=0 DRY=${ST1008F_DRYRUN:-0}
+ONCE=0
 for a in "$@"; do
-	case $a in once) ONCE=1 ;; dry-run) DRY=1 ;; *) echo "usage: $0 [once] [dry-run]" >&2; exit 2 ;; esac
+	case $a in once) ONCE=1 ;; *) echo "usage: $0 [once]" >&2; exit 2 ;; esac
 done
 mkdir -p "$ST"
 
@@ -52,7 +51,7 @@ modid() {	# <port>: MID = "vendor PN SN" from the module EEPROM, "none" when no 
 	[ -n "$vn$pn$sn" ] && MID="$vn $pn $sn"
 }
 
-# modcheck <port>: first read is learned silently; a different identity clears the port's counters, back-off and levels
+# modcheck <port>: first read is learned silently; a different identity clears the port's temperature levels and DOM baseline
 modcheck() {
 	mp=$1
 	modid "$mp"; nid=$MID
@@ -61,7 +60,7 @@ modcheck() {
 	[ "$oid" = "-" ] || [ "$oid" = "$nid" ] && return
 	say info "$mp module changed: $oid -> $nid"
 	sget "$mp" nmod 0; sput "$mp" nmod $((V + 1))
-	for k in cres gaveup c_opt c_phy mg lastreset lv_case lv_phy rm_case rm_phy physeen alm; do rm -f "$ST/$mp.$k"; done
+	for k in lv_case lv_phy rm_case rm_phy alm; do rm -f "$ST/$mp.$k"; done
 }
 
 # alarms <port> <sfp hwmon dir>: DOM alarm/warning flags (*_alarm) rising 0->1 since the last cycle, counted in <port>.ndom (#235)
@@ -124,73 +123,19 @@ temp_cycle() {	# per cage: DDM case temp, PHY temp (copper)
 		fi
 		if hw "smbussfpp${n}11" && rd "$HWD/temp1_input" && isnum "$V"; then
 			pt=$V; rated "$HWD" temp1_crit; level "$p" phy "$pt" "$RATED" "$SRC"
-			sput "$p" physeen 1
 		fi
 	done
 }
 
-is_mgmt() {	# $1 = port: it is the default-route device, or the last carrier-up member of the bridge that is
-	di=
-	while read -r i dst _; do [ "$dst" = 00000000 ] && { di=$i; break; }; done < "$R/proc/net/route" 2>/dev/null
-	[ -n "$di" ] || return 1
-	[ "$di" = "$1" ] && return 0
-	[ -e "$R/sys/class/net/$di/brif/$1" ] || return 1
-	for m in "$R/sys/class/net/$di/brif"/*; do
-		m=${m##*/}; [ "$m" = "$1" ] && continue
-		rd "$R/sys/class/net/$m/carrier" && [ "$V" = 1 ] && return 1
-	done
-	return 0
-}
-
-reset_ok() {	# <port> <reason> <gap s>: spacing = detection time of the reason, mgmt guard, then down/up
-	p=$1 why=$2 gap=$3
-	sget "$p" lastreset -1000000
-	[ $((NOW - V)) -ge "$gap" ] || return
-	sget "$p" cres 0
-	if [ "$V" -ge $GIVEUP ]; then
-		sget "$p" gaveup 0; [ "$V" = 1 ] || say info "$p: giving up on $p until carrier returns or manual reset"
-		sput "$p" gaveup 1; return
-	fi
-	rd "$R/sys/class/net/$p/carrier" || V=0
-	if [ "$V" = 1 ] && is_mgmt "$p"; then
-		sget "$p" mg 0; [ "$V" = 1 ] || say warning "$p: $why: reset skipped, carrier up on the management path"
-		sput "$p" mg 1; return
-	fi
-	sput "$p" mg 0
-	sget "$p" nres 0; k=$((V + 1))
-	say warning "$p: $why: link down/up #$k since boot (dry-run=$DRY)"
-	[ "$DRY" = 1 ] || { ip link set "$p" down; ip link set "$p" up; }
-	sput "$p" nres $k; sput "$p" lastreset "$NOW"
-	sget "$p" cres 0; sput "$p" cres $((V + 1))
-	sput "$p" c_opt 0; sput "$p" c_phy 0
-}
-
-nic_check() {
+nic_check() {	# per port: module-change detection on a hwmon fingerprint change; mirror the driver's reset counter (nres)
 	for d in "$R"/sys/class/net/lan*; do
 		[ -d "$d" ] || continue
 		p=${d##*/}; n=${p#lan}
 		eval "fp=\"\${HW_sfp_p$n:-}|\${HW_smbussfpp${n}11:-}\""
 		sget "$p" fp -; [ "$V" = "$fp" ] || { sput "$p" fp "$fp"; modcheck "$p"; }
-		rd "$d/flags" || continue
-		case $V in 0x*[!0-9a-fA-Fx]*|"") continue ;; esac
-		[ $((V & 1)) -eq 1 ] || { sput "$p" c_opt 0; sput "$p" c_phy 0; sput "$p" cres 0; sput "$p" gaveup 0; continue; }	# admin down: linkcheck loop guard
-		rd "$d/carrier" || V=0; car=$V
-		why= gap=$((STUCK * NIC_S))
-		sget "$p" physeen 0
-		if [ "$V" = 1 ] && [ "$car" = 1 ] && ! { hw "smbussfpp${n}11" && rd "$HWD/temp1_input"; }; then
-			sget "$p" c_phy 0; c=$((V + 1)); sput "$p" c_phy $c
-			[ $c -ge $STUCK ] && why="carrier up but PHY unreadable for $c checks"
-		else sput "$p" c_phy 0; fi
-		rx=0; hw "sfp_p$n" && rd "$HWD/power2_input" && rx=$V
-		if [ "$car" = 0 ] && isnum "$rx" && [ "$rx" -ge $RX_LIVE ] && [ ! -e "$d/phydev" ]; then
-			sget "$p" c_opt 0; c=$((V + 1)); sput "$p" c_opt $c
-			[ $c -ge $STUCK ] && why="RX ${rx} uW but no carrier for $c checks"
-		else sput "$p" c_opt 0; fi
-		sget "$p" c_phy 0; [ "$car" = 1 ] && [ "$V" = 0 ] && { sput "$p" cres 0; sput "$p" gaveup 0; }
-		[ -n "$why" ] || continue
-		sget "$p" lv_case 0; l1=$V; sget "$p" lv_phy 0
-		[ "$l1" = 2 ] || [ "$V" = 2 ] && why="$why, temp at ERR level"
-		reset_ok "$p" "$why" "$gap"
+		if rd "$R/sys/kernel/debug/phylink-sfp-watch/$p"; then	# first line: "resets N"
+			set -- $V; isnum "$2" && sput "$p" nres "$2"
+		fi
 	done
 }
 

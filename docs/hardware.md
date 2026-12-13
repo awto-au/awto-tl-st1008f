@@ -183,7 +183,7 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
 
 ### Runtime SFP watch
 
-- `st1008f-sfpwatch` (procd, START 19, every local image): per cage `lanN`, temperature limits + reset of a hung link. Replaced `st1008f-linkwatch` (boot window only, #116).
+- `st1008f-sfpwatch` (procd, START 19, every local image): per cage `lanN`, temperature limits, module-change line, DOM-flag and reset counters. Replaced `st1008f-linkwatch` (boot window only, #116).
 - Sensors: DDM case `sfp_pN` (`temp1_input`, `power2_input`), copper PHY `smbussfpp<N>11` (`temp1_input`, `temp1_crit`); rated = the sensor's own critical limit (owner 2026-12-07). EEPROM DDM limits read wrong before rc6x (#241, cage 3 high warning -52.5 °C): an own limit still counts only inside 40-110 °C.
 
 | Sensor | Rated used | Source | WARN | ERR |
@@ -193,20 +193,10 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
 | DDM case (fibre, e.g. crit 80: 72 / 80) | `temp1_crit`, else 70 | own, else default | 90 % | 100 % |
 
 - Edge-triggered, clears 5 % of rated below the level; reminder every 10 cycles (10 min) while above.
-- Reset triggers (SW1-PANICS 2026-11-28; owner 2026-12-07), checked every 5 s on admin-up `lanN`; reset = `ip link set down; up` (link restart only, no module power cycle):
-
-| Trigger | Condition | Detection |
-|---|---|---|
-| Light, no carrier | DDM RX >= 5 uW, carrier 0, no PHY attached | 3 checks (15 s), any uptime |
-| PHY unreadable | carrier 1, copper PHY seen before, temp unreadable | 3 checks (15 s) |
-
-- No rx-silence trigger (owner 2026-12-07, #206): link state is the only reset signal; an idle but healthy port (US-48 ge1 partner) was reset every ~25 s. Hung module = link state + PHY readable + DDM.
-- Spacing per port = the detection time of the trigger (15 s): counters restart at zero after a reset. Each reset logs `link down/up #k since boot` (k = resets of that port; state `/tmp/st1008f-sfpwatch/<port>.nres`).
-- Back-off (#200): after 4 resets of one port with no carrier return in between (`GIVEUP`, 4 x 15 s = 60 s of tries) the port is not reset again; one `info` line `giving up on lanN until carrier returns or manual reset`. Carrier 1 (PHY trigger: carrier 1 and PHY readable) or admin down/up clears the count and watching resumes. State `<port>.cres`, `<port>.gaveup`; tests `scripts/test_sfpwatch.py` (35 checks).
-- Module change (#200, 2026-12-12): per port the EEPROM identity (`ethtool -m`: vendor, PN, SN; `none` when unreadable) is re-read when the hwmon fingerprint (`sfp_pN`, `smbussfpp<N>11` dirs) changes (5 s) and every 60 s. First read is silent; a different identity logs `info lanN module changed: <old> -> <new>` and clears that port's `cres`, `gaveup`, `c_opt`, `c_phy`, `mg`, `lastreset`, `lv_*`, `rm_*`, `physeen` (`nres` stays: since boot). Rated temperature is re-read every cycle already.
-  - Before: nothing keyed on the module. A hand swap (sw2-lan3 GLC-T-TX -> FS SFP-10G-T, 2026-12-12) logged nothing; stale `physeen` made a copper -> fibre swap with carrier up read as `PHY unreadable` (reset); `gaveup` on sw1-lan2 outlived its module.
+- Reset triggers moved into phylink on 2026-12-13 (300-73, [below](#sfp-watch-in-the-driver)); the script no longer resets a port. History: script triggers (a) PHY unreadable and (b) light without carrier, 5 s x 3 checks, back-off after 4 resets (#200); no rx-silence trigger in the script (owner 2026-12-07, #206: an idle but healthy port, US-48 ge1 partner, was reset every ~25 s).
+- Module change (#200, 2026-12-12): per port the EEPROM identity (`ethtool -m`: vendor, PN, SN; `none` when unreadable) is re-read when the hwmon fingerprint (`sfp_pN`, `smbussfpp<N>11` dirs) changes (5 s) and every 60 s. First read is silent; a different identity logs `info lanN module changed: <old> -> <new>` and clears that port's `lv_*`, `rm_*`, `alm` (`nres` stays: since boot). Rated temperature is re-read every cycle already.
+  - Before: nothing keyed on the module. A hand swap (sw2-lan3 GLC-T-TX -> FS SFP-10G-T, 2026-12-12) logged nothing; stale script state made a copper -> fibre swap with carrier up read as `PHY unreadable` (reset); the back-off on sw1-lan2 outlived its module. The driver clears its state on module insert/remove.
   - Also fixed: hwmon name -> dir map was never cleared, so with hwmonN index reuse a removed module's name aliased another port's sensors (sw1-lan2 counted lan1's RX: `lan2.c_opt` 204 while lan2 had no module).
-- Skipped: admin-down ports; the management path (default-route port, or last carrier-up member of its bridge) while its carrier is up (logged once). ERR temperature does not block a reset.
 - Cannot: tell a dead partner from a failed module; power-cycle a module.
 - Light-but-no-carrier loop on a partner-down port (#208): sw2-lan6 (SR, partner woomera enp0s2 10G, MAC in FDB when up) while the partner cycled (awto-unvr ddr-boot-sweep), captures 2026-12-08 15:11-15:44 +11:00, rc6g:
   - 56 SerDes 7 reconfigures in 1190 s (baseline), gaps 15.5-16.6 s (median 16.2); 55 of 56 follow `port 3(lan6) entered disabled` by 0.15-0.29 s (= `ip link down/up`); the other is boot. Cadence = 15 s detection + 5 s poll phase. sfpwatch log lines of the capture are lost (logread RAM, reboot 15:52); the timing match is the evidence.
@@ -216,6 +206,43 @@ Narrative & dead ends: see [HISTORY.md](HISTORY.md). Evidence paths under `priva
   - Repeat 2026-12-11 (sw2 rc6, 30 resets in 5 h 41 up): every lan6 down matches a woomera shutdown within ~2 s (03:50Z-06:16Z, woomera ~40 reboots since 03:28Z); link back 1-2 s after woomera boots; DDM both ends healthy, no CRC errors, no sw2 reboot, no lan1/lan2 correlation. #208 comment 7612110133.
   - Options (owner pick, none applied): (a) keep; (b) reset only if the port was carrier-up since boot (no reset for a never-linked port; risk: a module that never links after insert is not recovered); (c) back-off spacing 15 s doubling to 300 s, restart on carrier-up (risk: a hung link recovers up to 5 min late); (d) both b and c.
 - GLC-T `0xffff` / `0x9088` config loss stays with 300-53 (#188). Ops: [MAINLINE-NET-OPS.md](MAINLINE-NET-OPS.md#sfp-watch-st1008f-sfpwatch).
+
+### SFP watch in the driver
+
+Owner decision 2026-12-13: build the driver version of the script's reset triggers (#200). Patch 300-73, U-Boot twin `rtk sfpwatch`.
+
+- Owner of the state: `phylink` (`drivers/net/phy/phylink.c`).
+  - It holds carrier, the module PHY (`pl->phydev`), the netdev and the SFP bus (module insert/remove, EEPROM/DDM via `sfp_get_module_eeprom_by_page`).
+  - Not `sfp.c`: no carrier, no netdev. Not the otto PCS: SerDes only; a down/up restarts it through the normal path.
+- Decisions live in `shared/sfp-watch/sfp_watch.h` (no I/O, host test `scripts/sfp_watch_host_test.py`); Linux and U-Boot include the same file.
+  - `shared/sfp-core` is vendored from `awto-sfp-core` (`sync_sfp_core.py` gate), so the core is a new directory instead.
+- One delayed work per phylink with an SFP bus, one step per second; the step reads carrier, admin state, PHY probe, rx packets (`dev_get_stats`) or DDM RX power (A2h 104, internal calibration only).
+- Reset = `dev_close()` + `dev_open()` under rtnl (link restart; no module power cycle, same limit as the script, #189).
+
+| Trigger | Condition | Verdict |
+|---|---|---|
+| (a) PHY unreadable | carrier up, module PHY seen readable since insert, ID register read fails or reads 0xffff 3 probes in a row | 3rd probe (2 s span) |
+| (b) light, no carrier | DDM RX >= 5 uW, carrier 0, no module PHY, 3 samples 5 s apart | 3rd sample (10 s span) |
+| (c) rx silent | previous 60 s window had >= 60 rx packets (>= 1 pkt/s) and no 10 s silence, carrier up, then no rx packet for 10 s | 10 s silence |
+
+- Timing sources (each: waits for / number from / multiple / expiry):
+  - Step 1 s = phylib `PHY_STATE_TIME` (the PHY is polled at that rate anyway). A failed (a) probe is one MDIO-over-I2C transaction, bounded 150 ms (713) with a 250 ms retry (300-71); 3 probes span 2 s = 13x the bound. Expiry: reset (script: 15 s).
+  - (b) sample period 5 s and 3 samples = the script's NIC_S x STUCK, kept. The partner link-up windows seen on sw2-lan6 were ~7 s (#208), 15 s = 2.1x. No time-to-carrier after light is measured for fibre, so (b) is not made faster than the script; measure first. Expiry: reset, rate-limited below. A DDM read is 2 bytes of I2C at 50 kHz (#241), ~1 ms.
+  - (c) silence 10 s = owner value (2026-12-13). `dev_get_stats()` on rtl930x reads the MAC counters live (`stat_update_counters_atomically`), so 10 s = 10 steps of 1 s. Active = 60 packets per 60 s window (owner: >= 1 pkt/s) with no 10 s gap inside it. The first window after carrier up is settle time and never active: sw2-lan5 (US-48 link) reset at 72 s uptime-after-link in rc7c and rc7d, 60+ packets of link-up churn (RSTP/ARP/LLDP) then ~0.2 pkt/s (2026-12-13, rx_packets 121 frozen at the reset in rc7c). A partner that is steady for a full window and then goes quiet still resets: owner rule, #206 class.
+  - Hold = 15 s = (b) detection time: carrier must stay up that long, with no trigger pending, before the reset count clears.
+- Back-off: after 4 resets of one port without a hold, one `info` line `SFP watch: giving up ...` and no more resets until the carrier holds, admin down/up, or a module change. 4 = the script's GIVEUP.
+  - (b) is rate-limited harder: the k-th reset waits 2^(k-1) detection times (15, 15, 30, 60 s). Reason: (b) with the far end down (sw2-lan5 vs US-48, 2026-12-13: 8 resets, no effect) is not fixed by this side. The reset only helps when our end hung.
+- (a) is skipped while rx packets arrive (last 3 s): the link works and only the register read fails; a reset would cut traffic. This replaces the script's management-path guard (the kernel has no default-route view).
+- Module change: `module_insert`/`module_remove` of the SFP bus clears the port's PHY-seen flag, counts and back-off (the script compared vendor/PN/SN). Counters since boot stay.
+- Logging: `warn` per reset with the running count (`link down/up #k since boot`), `info` for give-up (the runtime gate stays strict, `scripts/runtime_log_allowlist.txt`).
+- Counters: `/sys/kernel/debug/phylink-sfp-watch/<ifname>`: `resets`, `reset_phy_unreadable`, `reset_rx_light_no_carrier`, `reset_rx_silent`, `giveups`, `gaveup`.
+- U-Boot twin `rtk sfpwatch <cage> [secs]` (`rtk_linkcheck.c`): (a) and (b) on one operator-named cage for 1-600 s, reset = SerDes off/on. (c) is absent: U-Boot has no rx counters. No U-Boot code runs the watch unattended: U-Boot never idles on a cage.
+- Results (sw2, 2026-12-13, 7.4-rc6 images rc7c/rc7d/rc7e, bench: healthy 8-port ring, short runs):
+  - rc7c, rc7d: (c) reset sw2-lan5 once per boot (72-95 s after link-up): link-up churn counted as an active window, then ~0.2 pkt/s. Fixed by the gap rule (rc7d) and the settle window (rc7e).
+  - rc7e: 7 min uptime, 8 ports linked, 0 resets on every port (`phylink-sfp-watch/*`); `check-runtime-log --ip` CLEAN (UNKNOWN 0, ERROR 0), `check-log` CLEAN; no new allowlist entry besides the (b) line.
+  - Not exercised on hardware: (a), (b), (c) firing and give-up (no fault injection; logic covered by `sfp_watch_host_test.py`). W=1 on phylink.c: 0 warnings. `rtk sfpwatch` builds (`build-uboot`), not flashed or run.
+  - Flash note: one sysupgrade attempt was refused by procd (`Firmware image is invalid`, `-T` ok) and one stayed on slot a after the box-side read-back; both retried clean (#245 area).
+- Script after the move: (a)/(b) reset code, the management guard and the back-off are gone; temperature log, module-change line, DOM counters stay. `nres` mirrors the driver counter (metricsd).
 
 ## Network identity
 

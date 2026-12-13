@@ -1,0 +1,218 @@
+From: awto-tl-st1008f
+Subject: [PATCH] net: phylink: reset a hung SFP link from the driver (PHY unreadable, light without carrier, rx silent) (#200)
+
+- phylink owns carrier, module PHY, netdev and the SFP bus, so it carries the hung-link watch the st1008f-sfpwatch script did (15 s to a verdict, link bounce from userspace). One delayed work per phylink with an SFP bus, one step per second (phylib PHY_STATE_TIME).
+- Decisions are in drivers/net/phy/sfp_watch.h (shared/sfp-watch, no kernel calls, host-tested; the build copies it): (a) carrier up, module PHY seen before and unreadable 3 probes in a row; (b) RX light >= 5 uW (DDM A2h 104, sampled every 5 s, 3 samples) with no carrier and no module PHY; (c) port with >= 1 rx packet/s over the previous 60 s, carrier up, no rx packet for 10 s.
+- Reset = dev_close() + dev_open() (link restart, no module power cycle). (a) is skipped while rx packets still arrive (the link works, only the register read fails).
+- Back-off: 4 resets without the carrier holding 15 s in between, then one info line and no more resets; (b) waits 2^(k-1) detection times before the k-th reset (a dead far end is not fixed from here). Module insert/remove clears the port state.
+- debugfs phylink-sfp-watch/<ifname>: resets total and per trigger, giveups. Warnings per reset, info for give-up.
+- U-Boot twin: shared/sfp-watch/sfp_watch.h via cmd_rtk.c `rtk sfpwatch`.
+---
+--- a/drivers/net/phy/phylink.c
++++ b/drivers/net/phy/phylink.c
+@@ -6,6 +6,7 @@
+  * Copyright (C) 2015 Russell King
+  */
+ #include <linux/acpi.h>
++#include <linux/debugfs.h>
+ #include <linux/ethtool.h>
+ #include <linux/export.h>
+ #include <linux/gpio/consumer.h>
+@@ -19,12 +20,15 @@
+ #include <linux/phy_port.h>
+ #include <linux/phylink.h>
+ #include <linux/rtnetlink.h>
++#include <linux/seq_file.h>
+ #include <linux/spinlock.h>
+ #include <linux/timer.h>
++#include <linux/unaligned.h>
+ #include <linux/workqueue.h>
+ 
+ #include "phy-caps.h"
+ #include "sfp.h"
++#include "sfp_watch.h"
+ #include "swphy.h"
+ 
+ enum {
+@@ -111,6 +115,15 @@
+ 	struct phy_port *sfp_cage_port;
+ 	struct phy_port *mod_port;
+ 
++	/* hung SFP link watch (#200): state machine in sfp_watch.h, shared with U-Boot */
++	struct delayed_work sfpw_work;
++	struct sfpw_state sfpw;
++	struct dentry *sfpw_dentry;
++	spinlock_t sfpw_lock;		/* sfpw: work vs module insert/remove */
++	bool sfpw_module;		/* module present */
++	bool sfpw_ddm;			/* internally calibrated DDM: RX power readable */
++	u32 sfpw_tick;
++
+ 	struct eee_config eee_cfg;
+ 
+ 	u32 wolopts_mac;
+@@ -2307,6 +2320,115 @@
+ }
+ EXPORT_SYMBOL_GPL(phylink_update_mac_pause_capabilities);
+ 
++/* Hung SFP link watch (#200). Decisions: sfp_watch.h (shared with U-Boot `rtk sfpwatch`), one step per second
++ * (phylib PHY_STATE_TIME). Reset = link down/up; no module power cycle. Spec: docs/hardware.md#sfp-watch-in-the-driver.
++ */
++static struct dentry *sfpw_debugfs_root;
++static DEFINE_MUTEX(sfpw_debugfs_lock);
++
++static int sfpw_debugfs_show(struct seq_file *m, void *unused)
++{
++	struct phylink *pl = m->private;
++	struct sfpw_state *w = &pl->sfpw;
++
++	seq_printf(m, "resets %u\nreset_phy_unreadable %u\nreset_rx_light_no_carrier %u\nreset_rx_silent %u\n"
++		   "giveups %u\ngaveup %u\nport_resets_since_hold %u\n",
++		   w->n_reset_a + w->n_reset_b + w->n_reset_c, w->n_reset_a, w->n_reset_b, w->n_reset_c,
++		   w->n_giveup, w->gaveup, w->cres);
++	return 0;
++}
++DEFINE_SHOW_ATTRIBUTE(sfpw_debugfs);
++
++/* RX power in uW from A2h bytes 104-105 (0.1 uW units, internal calibration); -1 if unreadable */
++static int sfpw_rx_uw(struct phylink *pl)
++{
++	u8 raw[2];
++	struct ethtool_module_eeprom page = {
++		.length = sizeof(raw), .i2c_address = 0x51, .offset = SFP_RX_POWER, .data = raw,
++	};
++
++	if (!pl->sfpw_ddm || sfp_get_module_eeprom_by_page(pl->sfp_bus, &page, NULL))
++		return -1;
++	return get_unaligned_be16(raw) / 10;
++}
++
++/* 1 = module PHY answers (ID register), 0 = it does not (error or all ones), -1 = no PHY */
++static int sfpw_phy_probe(struct phylink *pl)
++{
++	int id, ret = -1;
++
++	mutex_lock(&pl->phydev_mutex);
++	if (pl->phydev) {
++		id = pl->phydev->is_c45 ? phy_read_mmd(pl->phydev, MDIO_MMD_PMAPMD, MII_PHYSID1) :
++					  phy_read(pl->phydev, MII_PHYSID1);
++		ret = id >= 0 && id != 0xffff;
++	}
++	mutex_unlock(&pl->phydev_mutex);
++	return ret;
++}
++
++static void phylink_sfpw_work(struct work_struct *work)
++{
++	struct phylink *pl = container_of(work, struct phylink, sfpw_work.work);
++	struct net_device *ndev = pl->netdev;
++	struct rtnl_link_stats64 st = {};
++	struct sfpw_in in = {};
++	enum sfpw_ev ev;
++	unsigned int k;
++
++	queue_delayed_work(system_percpu_wq, &pl->sfpw_work, msecs_to_jiffies(SFPW_TICK_MS));
++	if (!pl->sfpw_module || ndev->reg_state != NETREG_REGISTERED)
++		return;
++
++	if (!pl->sfpw_dentry) {
++		mutex_lock(&sfpw_debugfs_lock);
++		if (!sfpw_debugfs_root)
++			sfpw_debugfs_root = debugfs_create_dir("phylink-sfp-watch", NULL);
++		pl->sfpw_dentry = debugfs_create_file(netdev_name(ndev), 0444, sfpw_debugfs_root, pl,
++						      &sfpw_debugfs_fops);
++		mutex_unlock(&sfpw_debugfs_lock);
++	}
++
++	in.now_ms = jiffies_to_msecs(jiffies);
++	in.admin_up = ndev->flags & IFF_UP;
++	in.carrier = netif_carrier_ok(ndev);
++	in.rx_uw = -1;
++	in.phy_ok = sfpw_phy_probe(pl);
++	in.has_phy = in.phy_ok >= 0;
++	if (in.carrier) {
++		dev_get_stats(ndev, &st);
++		in.rx_packets = st.rx_packets;
++	} else if (!in.has_phy && pl->sfpw_tick++ % (SFPW_B_PERIOD_MS / SFPW_TICK_MS) == 0) {
++		in.rx_uw = sfpw_rx_uw(pl);
++	}
++
++	spin_lock(&pl->sfpw_lock);
++	ev = sfpw_step(&pl->sfpw, &in);
++	k = pl->sfpw.n_reset_a + pl->sfpw.n_reset_b + pl->sfpw.n_reset_c;
++	spin_unlock(&pl->sfpw_lock);
++	if (ev == SFPW_NONE)
++		return;
++	if (ev == SFPW_GIVEUP_EV) {
++		netdev_info(ndev, "SFP watch: giving up until the carrier holds, admin down/up or a module change\n");
++		return;
++	}
++	if (ev == SFPW_RESET_A)
++		netdev_warn(ndev, "SFP watch: carrier up but PHY unreadable for %d checks: link down/up #%u since boot\n",
++			    SFPW_A_CHECKS, k);
++	else if (ev == SFPW_RESET_B)
++		netdev_warn(ndev, "SFP watch: RX light but no carrier for %d checks: link down/up #%u since boot\n",
++			    SFPW_B_CHECKS, k);
++	else
++		netdev_warn(ndev, "SFP watch: active port, no rx packets for %d s: link down/up #%u since boot\n",
++			    SFPW_C_SILENT_MS / 1000, k);
++
++	/* destroy cancels this work with rtnl not held (phylink_destroy contract) */
++	rtnl_lock();
++	dev_close(ndev);
++	dev_open(ndev, NULL);
++	rtnl_unlock();
++}
++
+ /**
+  * phylink_create() - create a phylink instance
+  * @config: a pointer to the target &struct phylink_config
+@@ -2439,6 +2561,12 @@
+ 	if (ret < 0)
+ 		goto release_link_gpio;
+ 
++	spin_lock_init(&pl->sfpw_lock);
++	if (pl->sfp_bus && pl->netdev) {
++		INIT_DELAYED_WORK(&pl->sfpw_work, phylink_sfpw_work);
++		queue_delayed_work(system_percpu_wq, &pl->sfpw_work, msecs_to_jiffies(SFPW_TICK_MS));
++	}
++
+ 	return pl;
+ 
+ release_link_gpio:
+@@ -2475,6 +2603,10 @@
+ {
+ 	struct phylink_pcs *pcs, *tmp;
+ 
++	if (pl->sfp_bus && pl->netdev) {
++		cancel_delayed_work_sync(&pl->sfpw_work);
++		debugfs_remove(pl->sfpw_dentry);
++	}
+ 	sfp_bus_del_upstream(pl->sfp_bus);
+ 	phylink_destroy_sfp_cage_port(pl);
+ 	if (pl->link_gpio)
+@@ -4393,6 +4525,14 @@
+ 	ASSERT_RTNL();
+ 
+ 	caps = sfp_get_module_caps(pl->sfp_bus);
++	if (pl->sfp_bus && pl->netdev) {
++		spin_lock(&pl->sfpw_lock);
++		sfpw_module_changed(&pl->sfpw, jiffies_to_msecs(jiffies));
++		pl->sfpw_ddm = (id->ext.diagmon & (SFP_DIAGMON_DDM | SFP_DIAGMON_INT_CAL | SFP_DIAGMON_EXT_CAL |
++						   SFP_DIAGMON_ADDRMODE)) == (SFP_DIAGMON_DDM | SFP_DIAGMON_INT_CAL);
++		pl->sfpw_module = true;
++		spin_unlock(&pl->sfpw_lock);
++	}
+ 	mutex_lock(&pl->state_mutex);
+ 	pl->media.type = PHYLINK_MEDIA_OPTICAL;
+ 	pl->media.cable_len_m = 0;
+@@ -4428,6 +4568,10 @@
+ {
+ 	struct phylink *pl = upstream;
+ 
++	spin_lock(&pl->sfpw_lock);
++	pl->sfpw_module = false;
++	sfpw_module_changed(&pl->sfpw, jiffies_to_msecs(jiffies));
++	spin_unlock(&pl->sfpw_lock);
+ 	phylink_sfp_clear_media(pl);
+ 	phy_interface_zero(pl->sfp_interfaces);
+ 

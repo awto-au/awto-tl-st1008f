@@ -94,11 +94,11 @@ cat /sys/kernel/debug/sfp-p1/state   # tx_disable: 0 now
 ## SFP watch (`st1008f-sfpwatch`)
 
 - Read: `logread -e st1008f-sfpwatch`; levels `daemon.warning` (90 %), `daemon.err` (100 %), `daemon.notice` (cleared). Line = port, sensor, T mC, rated mC, rated source (`own-crit`, `default`).
-- Reset lines: `lanN: <reason>: link down/up #k since boot` (k = resets of that port, no cap); `reset skipped` = management path. Triggers: light-no-carrier 15 s, PHY unreadable 15 s, active port with no rx packets 10 s.
+- Resets are done by the kernel (phylink 300-73, [hardware.md](hardware.md#sfp-watch-in-the-driver)): `dmesg | grep 'SFP watch'` (warn per reset `link down/up #k since boot`, info `giving up`). Counters: `cat /sys/kernel/debug/phylink-sfp-watch/lanN` (`resets`, per trigger, `giveups`). U-Boot: `rtk sfpwatch <cage> [secs]`.
 - State: `/tmp/st1008f-sfpwatch/` (cleared at reboot). Facts and thresholds: [hardware.md](hardware.md#runtime-sfp-watch).
 - Module swap: one `info lanN module changed: <old> -> <new>` line, port state cleared ([hardware.md](hardware.md#runtime-sfp-watch)). Check: `logread -e 'module changed'`.
-- Host test: `python3 scripts/test_sfpwatch.py` (mock sysfs, `once` mode, no waiting).
-- On the box without acting: `ST1008F_STATE=/tmp/sw-dry st1008f-sfpwatch once dry-run; logread -e st1008f-sfpwatch | tail`.
+- Host tests: `python3 scripts/test_sfpwatch.py` (script, mock sysfs, `once` mode, no waiting); `python3 scripts/sfp_watch_host_test.py` (driver decision core, scripted ticks).
+- On the box without side effects: `ST1008F_STATE=/tmp/sw-dry st1008f-sfpwatch once; logread -e st1008f-sfpwatch | tail`.
 - Check the counter on an idle linked port: `cat /sys/class/net/lanN/statistics/rx_packets` twice, 5 s apart; STP/LLDP should move it.
 - Does not: power-cycle a module (board has no per-cage power switch; pull it), fix GLC-T config loss, touch admin-down ports.
 - Shipping: `openwrt/linkcheck/files` is copied whole by `build_openwrt.py` (`default_boot_files`); init scripts get rc.d links at image build. Next image build carries it; no script change.

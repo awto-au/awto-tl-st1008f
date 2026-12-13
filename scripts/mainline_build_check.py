@@ -54,6 +54,7 @@ OWRT_FILES = [
 SHARED_FILES = {
     "drivers/net/ethernet/realtek/rtl930x_nic.h": ROOT / "shared/rtl930x-nic/rtl930x_nic.h",
     f"{DSA_DIR}/rtl930x_storm.h": ROOT / "shared/rtl930x-storm/rtl930x_storm.h",  # 300-26
+    "drivers/net/phy/sfp_watch.h": ROOT / "shared/sfp-watch/sfp_watch.h",  # 300-73, #200
 }
 OWRT_GENERIC_PENDING = ["344", "644"]  # 644: DSA port_vlan_protocol hook (not in v7.4-rc1) used by rtl83xx dsa.c; 344: csum_partial maddu: realtek 309 moved to generic pending-6.18 (OpenWrt 818516b)
 PATCHES = [*(next((OWRT / "patches-6.18").glob(f"{n}-*.patch")) for n in OWRT_VERBATIM),
