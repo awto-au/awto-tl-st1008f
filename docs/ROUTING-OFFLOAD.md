@@ -317,6 +317,7 @@ OpenWrt-on-7.3 (linux-next 20261009, SMP, `ramload openwrt-ours`), one 10G SR in
 - v6 offload 3.33 Gbit/s with CPU0 4 %, eth0 pps ~40: ASIC forwards; the v6 CPU-path reverse run also reaches 3.25 Gbit/s, so the cap is on the generator side (Realtek NIC v6 path), not the switch. Not investigated further.
 - Checks: a FAIL, b c d e f g i j k PASS; h PASS (`scripts/l3_offload_h.py` run separately, rule hw pkts 1, 0.0.0.1 absent at natwan with offload on, present on the CPU path).
   - a: after the `ip neigh del` the /32 row returns, but `dflt4` stays `trap` (waited 25 s). Cause: the v4 default row stayed demoted after the matrix toggled `l3_default_v4` 1 -> 0 -> 1; reproduced by hand after a reboot (#249). Check a was not re-run on a fresh boot.
+  - #249 fix (300-17: `hw_forward = false` when a default row is demoted) on rc7f, sw2, 2026-12-13T23:19+11:00, `l3_offload_ab.py --only v4-default`, 1 run: checks a b c d e f i j k PASS (g, h not run). The 1 -> 0 -> 1 toggle now re-promotes the default row.
 - Two `DFLT_ROUTE` rows: see [Default route](#default-route-l3_default_v4-l3_default_v6) for the row dump; check j PASS (backup default keeps the row; primary delete moves it to the backup next hop; restore returns it).
 - Parameters returned to 0, `nat_bench teardown` run.
 
