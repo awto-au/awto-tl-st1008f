@@ -1,0 +1,17 @@
+diff --git a/drivers/net/ethernet/realtek/r8169_main.c b/drivers/net/ethernet/realtek/r8169_main.c
+index ee1bc9bd0447..e9bfea571341 100644
+--- a/drivers/net/ethernet/realtek/r8169_main.c
++++ b/drivers/net/ethernet/realtek/r8169_main.c
+@@ -3878,8 +3878,10 @@ static void rtl_hw_start_8125_common(struct rtl8169_private *tp)
+ 	r8168_mac_ocp_modify(tp, 0xd3e4, 0x00ff, 0x0000);
+ 	r8168_mac_ocp_modify(tp, 0xe860, 0x0000, 0x0080);
+ 
+-	/* disable new tx descriptor format */
+-	r8168_mac_ocp_modify(tp, 0xeb58, 0x0001, 0x0000);
++	/* disable new tx descriptor format; bit 1 (V3) is sticky across rmmod
++	 * and FLR on RTL8127 if a V3 driver ran before
++	 */
++	r8168_mac_ocp_modify(tp, 0xeb58, 0x0003, 0x0000);
+ 
+ 	if (tp->mac_version == RTL_GIGA_MAC_VER_70 ||
+ 	    tp->mac_version == RTL_GIGA_MAC_VER_80)

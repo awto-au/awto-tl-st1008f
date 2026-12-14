@@ -387,6 +387,16 @@ Read-only, from docs and the driver source (no hardware, 2026-12-13).
 - Conclusion: the ~3.4 Gbit v6 cap is selwyn's NIC/driver TX path for IPv6 TCP with scatter-gather, not sw2's ASIC routing, tag, size, egress port or neighbour state. Open: which r8169 TX path (v6 TCP + frags) paces it; whether the real woomera run changes with `sg off` (not run, woomera belongs to another session).
 - Flow control: sw2 lan1 and selwyn negotiate pause (rx/tx on). Pause counters stayed 0 in every v6 run (v4: 1 pause frame once). Switching selwyn's pause off (`ethtool -A`) renegotiates the 10G link for several seconds and netifd then drops the VIDs on lan1 (re-add with `bridge vlan add`); not used further.
 
+### #250 driver comparison (2026-12-15, selwyn kernel 7.3.8-300.fc45, `scripts/r8169_v3_test.py`)
+
+- Drivers tried on enp7s0 (07:00.0 only), same nat_bench lan1 route path: stock r8169; patched r8169 (`tools/r8169-rtl8127/`, TX descriptor V3 as the vendor driver); Realtek `r8127` 11.017.02 (`/vendors/realtek/r8127-11.017.02-openwrt/`).
+- Fresh boot, stock r8169: v6 P1 3330 Mbit/s, `tx-tcp6-segmentation off` 3323, `tso off` 3330, `sg off` 5737 (`features` phase). TSO is not the limiter: csum-only and software-GSO v6 skbs with SG are equally capped.
+- Patched r8169 (V3 mode + V3 encoding), first load after stock: v6 P1 3303, v6 P4 3300, v4 P1 8975, v4 P4 9377. The V3 encoding does not lift the v6 cap.
+- Vendor r8127 (sg on, tso on): v6 P1 9245, P4 9245, reverse 9244; v4 P1 9363, P4 9376; `sg off` v6 9224. The vendor driver has no cap, so something else in its init or TX path matters.
+- MAC OCP 0xEB58 (TX descriptor format) survives rmmod and FLR; stock r8169 clears only bit 0. After the V3 or vendor driver, stock r8169 runs V3 mode with legacy descriptors: v4 TCP 5-50 Mbit/s with hundreds of retransmits. Reboot or `0002-*.patch` clears it.
+- After the first driver reloads the 3.33 cap no longer reproduces on stock (v6 P1 6.0-8.7 Gbit, retransmits 25-100, v4 7-9 Gbit). Cause not isolated (link renegotiation with sw2 lan1 or leftover vendor register state); the original cap needs a fresh boot to re-test.
+- Untested vendor-vs-mainline init differences: TDFNR (0x57) = 0x10, MAC OCP 0xD430 (0x45F vs 0x47F; the 0x45F write dropped the link), 0xE052 bit 3, 0xE0C0 (0x4400/0x4000 vs 0x4403), multi-queue TX (0xE63E), TX ring 1024 vs 256, TSO max 256000/256 segs vs 64000/64.
+
 ## Pending
 
 - True all-port routed test (ingress ≠ egress port, #22) needs a clean **second 10G endpoint** — host has one 10G SFP+ (single-port ConnectX), twin is SFP+-only.
