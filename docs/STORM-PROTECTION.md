@@ -121,6 +121,10 @@ Conditions: OpenWrt 6.18.55 local image with 300-26 (build after 99f92b9; UC def
 - First attempt aborted on a long console line (BusyBox echo check) and left the loop up 12 s: loop detect had already shut lan8 (`dmesg`); torn down by hand. L6 now uses short commands and tears down in `finally`.
 
 ## Loop detect vs RSTP (#240)
+## Loop test sw1 <-> sw2 (2026-12-15)
+
+- Real loop over the DAC + fibre pair on two units: RSTP blocks one link within 0.2 s of the join, no loop detect action; with STP off loop detect shuts a port 0.8-1.0 s after the loop forms, storm bounded. Steps, numbers, findings: [STORM-PROTECTION-OPS.md](STORM-PROTECTION-OPS.md#loop-test-sw1---sw2-devpy-loop-test).
+
 
 - Facts, sw2 dmesg 2026-12-12 (uptime 778-1444 s, rc6v, ustpd):
   - 10:14:23 `probe sent on lan5 came back on lan5: lan5 shut down for 60 s` (own probe reflected by sw1 while its US-48 ports came up).

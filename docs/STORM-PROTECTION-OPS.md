@@ -81,3 +81,41 @@ Facts, limits and code: [STORM-PROTECTION.md](STORM-PROTECTION.md).
 
 - Results (pass/fail per step, trapped vs flooded, CPU-port meter yes/no) go in STORM-PROTECTION.md with date + commit.
 - #111 step 4 (owner 2026-11-07): SPG only — `allow-lit` count ≤ 16000000 and ≤ 2 s (HIDDEN-FEATURES.md); storm_watch and the loop guards unchanged; sw2 test `./dev.py spg-test stage5`.
+
+## Loop test (sw1 <-> sw2, `./dev.py loop-test`)
+
+- Closes the two real inter-unit links (sw1 lan2 <-> sw2 lan3 DAC, sw1 lan8 <-> sw2 lan7 fibre) in a test bridge `br-looptest` on each unit and checks what the CPU sees and does. Script: `scripts/loop_test.py`; log `tmp/logs/loop_test.log`, raw per-unit files `tmp/logs/loop_test/<ts>/<unit>/`, one JSON row per run `tmp/logs/loop_test.jsonl`.
+- Run: `./dev.py loop-test [--stp-off] [--cold] [--dry-run]`; about 40 s, SSH only (no console, no power, no flash).
+  - Default (join): fibre pair in `br-looptest` first (one link, no loop), RSTP settles 5 s, then the DAC pair joins = the loop closes. Phase 1 window 7 s.
+  - `--stp-off`: phase 2 after phase 1: STP off on the test bridge only, ports forced forwarding, bounded 3 s, loop detect must shut a port.
+  - `--cold`: both links join the fresh bridges at once.
+  - `--dry-run`: read-only pre-flight, clock calibration and the plan; changes nothing.
+- Pre-flight refuses (nothing changed) when: `cabling_map.py` (read-only) does not show the pair as expected, a loop port is not up 10G, `switch` STP is off or ustpd missing, storm meters broadcast/multicast off on a loop port or the CPU port, loop detect off, a port already shut, a house port (sw2 lan2/lan4/lan5) in the plan, the host's management MAC learned behind a loop port, `/tmp/loop_test` or `br-looptest` left over.
+- Safety:
+  - House ports are never in the loop; sw1 has no other path than the pair, so it is unreachable from the host from the port move until the revert (about 20 s); the host waits for it.
+  - Each unit runs a detached on-box actor (all timing, snapshots, revert) plus a watchdog (own pid file, started first): actor gone after the planned end, or still running 25 s later, = watchdog kills it and runs the same `revert.sh` (bridge down and deleted, `unshut`, ports back into `switch`, `network restart` if `switch.1` lost its address).
+  - Host waits for both units until watchdog deadline + 20 s; expiry = run reported UNREACHABLE, rc 2 (console/relay needed).
+  - The units' clocks differ from the host by 0.2-1.9 s and from each other: the host calibrates each clock from a `date +%s` stream (error about 10 ms) and gives each actor an epoch second plus an extra delay so both start at one host instant.
+- Pass (items in the log; PASS / WARN / FAIL; rc 0 unless FAIL):
+  - a. Exactly one of the four loop ports blocking after the loop closes, time to block (own-clock events, aligned to a few ms); a2. all four forwarding at once for 0 s (WARN up to 1.5 s).
+  - b1. No `loop:` shut during RSTP (`loops` delta 0; `probes` rises 1/s per forwarding port, `ignored` rises). b2 (`--stp-off`): loop detect shuts a port within 3 s of the loop forming (`loop: probe sent on lanA came back on lanB`).
+  - c. Non-root unit: BPDUs on both loop ports (tcpdump `stp or LLDP`, rx counters); root unit: rx on at least the forwarding link.
+  - d. Loop ports: 1 s mean rx < 200 pps in phase 1, <= 37500 in phase 2 (1.25 x the ingress meters bc 10000 + mc 20000); sw2 lan2/lan4/lan5 peak pps <= max(2 x baseline, baseline + 1000); d2: house port STP state stays forwarding (WARN if not).
+  - e. `bridge link` and `bridge vlan` of the loop ports equal to before, no `br-looptest`, no shut port, runtime log gate (`runtime_log_check.py`) shows no new UNKNOWN/ERROR other than the expected `loop:`/`storm:`/own-address lines of phase 2.
+
+### Results (2026-12-15, sw1 + sw2 both 7.4-rc6 flash images, ustpd RSTP, loop detect on with 1 s probe period, meters bc/mc 10000/20000 pps)
+
+- Run `./dev.py loop-test --stp-off` 2026-12-15T10:27-10:28+11:00 (`tmp/logs/loop_test/20261215-102805`), sw1 is the root (lower bridge MAC):
+  - Loop closed 11.02 s (sw1) / 11.07 s (sw2) after the common start; sw2 lan3 blocking 0.11 s later, both units stable 0.5 s after the close; all four forwarding at once 0.00 s.
+  - Phase 1 (7 s): `loops` 0 on both, sw2 probes +108 ignored +25, sw1 probes +24 ignored +8; sw2 (non-root) tcpdump BPDU/LLDP frames lan3 16, lan7 15; sw1 (root) lan2 0 rx, lan8 2 rx in the 3 s steady window (the root side of the blocked link hears nothing). Loop port peak 8 pps, house ports 4-24 pps (baseline 15).
+  - Phase 2 (STP off, ports forced forwarding): loop formed 0.02 s after STP off; `loop: probe sent on lan3 came back on lan7: lan7 shut down` 0.99 s after the loop formed on sw2, `lan2 ... lan8` 0.84 s on sw1 (higher port number shut; both ends of the fibre link); returned probes counted `loops` sw2 lan7 2989, sw1 lan8 154. Port MIB peak (250 ms samples): sw2 lan3/lan7 908 pps, sw1 lan2/lan8 13.9k/14.5k pps, max 1 s mean rx 3481 pps (ceiling 37500); house ports unchanged (24 pps peak).
+  - Revert: ports back in `switch`, states equal to before, no shut port; runtime log: only the expected `loop:` line x1 per unit.
+  - sw2 lan5 (US-48 fibre, house side) not forwarding 7.3 s during the run (other runs 6.0-14.6 s): blocking -> learning -> forwarding when lan3 leaves `switch` and again when it returns; cause not isolated (WARN d2).
+- Run `./dev.py loop-test --cold` 2026-12-15T10:28-10:29+11:00: both blocked/forwarding within 0.15 s of the join, no all-forwarding window, no `loop:` line.
+- Findings made while building it (each handled in the script):
+  - A new bridge needs `ubus call ustp add_bridge '{"name":..,"proto":"rstp",...}'` before `stp_state 1`; without it the kernel logs `failed to start userspace STP (64512)` and falls back to kernel STP (`stp_state` 1, 4 s + 4 s per port).
+  - `stp_state 0` on a converged user-STP bridge leaves a blocking port blocking; the loop only opens after `bridge link set dev X state 3`.
+  - SFP watch resets the root-side port of a blocked link: sw1 lan8 `no rx packets for 10 s: link down/up` 12 s after the loop closed (kernel STP run), because the blocked peer sends nothing. Phase windows are kept under 10 s for that reason. #200.
+  - Early script versions spun `date`/`sleep 0` forks on the boxes; sw2 then killed random userland (`sh`, `date`) with SIGSEGV in 3 of the first 4 runs. None in the last 4 runs after the fork spin was removed (builtin-only spin, sleeps of whole seconds). sw1 never.
+  - sw1's clock moves against the host between runs (offset 0.8-1.9 s over 10 min).
+

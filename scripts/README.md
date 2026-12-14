@@ -191,6 +191,10 @@ End-to-end workflow: [../README.md#workflow](../README.md#workflow).
 - Purpose: which unit is on the serial console, and does each unit's eth0 MAC match `boards.py`. Writes `<0>bench-id-probe` to each unit's `/dev/kmsg` and looks for it in the console log; no reboot, no console input.
 - Run: `scripts/bench_identity.py`. Exit 0 = console unit is `boards.BENCH_UNIT` and MACs match, 1 = mismatch, 2 = no marker seen. Log: `tmp/logs/bench_identity.log`.
 
+### loop_test.py
+
+- `./dev.py loop-test [--stp-off] [--cold] [--dry-run]`: closes the sw1 <-> sw2 DAC + fibre links in a test bridge, checks RSTP block, loop detect (300-26), no storm, revert. On-box actor + watchdog. Doc: [STORM-PROTECTION-OPS.md](../docs/STORM-PROTECTION-OPS.md#loop-test-sw1---sw2-devpy-loop-test). Log `tmp/logs/loop_test.log`.
+
 ### rstp_pair_test.py
 
 - Run: `scripts/rstp_pair_test.py {baseline|A|B}` flaps one inter-switch port, logs port states of both units + BPDUs; sw2 guard takes lan7 down on double forwarding. Log: `tmp/logs/rstp_pair_test.log` (#240).

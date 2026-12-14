@@ -696,6 +696,13 @@ def cmd_spg_test(extra: list[str]) -> int:
     return _script("spg_test.py", extra)
 
 
+@command("loop test sw1 <-> sw2 (#111, docs/STORM-PROTECTION-OPS.md#loop-test): close the 2 inter-unit links in a test bridge, check RSTP blocks, loop detect, no storm, revert; sw1 dark ~1 min",
+         args="[--stp-off (phase 2: STP off 3 s, loop detect must shut a port)] [--dry-run (read-only pre-flight + plan)]",
+         kind="hardware")
+def cmd_loop_test(extra: list[str]) -> int:
+    return _script("loop_test.py", extra)
+
+
 # ---- builds ----------------------------------------------------------------
 @command("build mainline U-Boot stage 0 (uboot-port/ -> tmp/tftp/uboot-mainline.bin)",
          args="[--clean]", kind="build")
@@ -877,7 +884,8 @@ HOST_ONLY = {"storm-watch", "check-log", "check-runtime-log", "stall-check", "fl
              "switch-check", "mode-watch", "switch-logs",
              "canary"}  # orchestrator: every board flow it spawns goes through dev.py/board_guard itself
 # Owner-approved management of a running switch over SSH (any unit, sw1 included): no power, console or flash.
-NET_MANAGE = {"stress-trace",  # SSH/ping only, no console; stress_trace.py gates the lab unit itself (--lab-ok)
+NET_MANAGE = {"loop-test",  # SSH only, both units; loop_test.py pre-flights the cabling and reverts on-box
+              "stress-trace",  # SSH/ping only, no console; stress_trace.py gates the lab unit itself (--lab-ok)
               "openwrt-snmp", "openwrt-luci", "switch-net-clean", "switch-snmp", "switch-vlan",
               "netboot",  # UDP + TFTP into U-Boot's network window; reboot via ssh/relay only, no flash write (#80)
               "uboot-chain-install-ssh",  # jffs2-log write only (flash_guard), owner OK 2026-10-13
