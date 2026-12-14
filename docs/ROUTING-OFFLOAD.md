@@ -329,6 +329,28 @@ Read-only, from docs and the driver source (no hardware, 2026-12-13).
 - [HIDDEN-FEATURES.md](HIDDEN-FEATURES.md) lists sFlow under "trap/drop only" for the NAT question (no packet rewrite); that is about payload rewrite, not sampling.
 - Verdict: feasible, effort M; the lowest-risk first step is a PIE copy-to-CPU rule on the ingress port for `tcpdump` of one flow, sFlow later. Not scheduled.
 
+## SPG routed bounce, ASIC routing at 10G line rate (2026-12-15, #250, #251)
+- Tool: `scripts/spg_bounce.py` (log `tmp/logs/spg_bounce.log`, rows `tmp/logs/spg_bounce.jsonl`). SPG on sw1 only; sw2 stays in normal forwarding; every sw2 change reverted (EXIT path + 150 s on-box watchdog), sw2 reachability verified.
+- Path: sw1 lan8 (fibre) -> sw2 lan7, DA = sw2 router MAC, UDP to a test prefix (`10.98.1.0/24`, `fd98:1::/64`) via a permanent neighbour whose MAC (sw1 lan2) is a static FDB entry on sw2 lan3 (DAC) -> sw1 lan2. Prefix rows `fwd` `chk,dec`, `ip route` flag `rt_offload`; `l3_onlink` unchanged (0).
+- Sink: sw1 lan2 is a standalone port with `conf.lan2.forwarding=0`: the kernel discards what reaches the CPU, nothing re-sent. Counts are port MIBs only: sw1 lan8 egress (sent), sw2 lan7 ingress and lan3 egress (sampled above idle), sw2 CPU-port 28 egress (0 in every case), sw1 lan2 ingress.
+- Rate offered: line rate (IPG 12), 2M frames per case (1500 B: 1.31M, 2 s bound). Nothing is rate-limited by the sender.
+- Untagged (same VLAN 1, in and out `switch.1`): all frames routed in the ASIC, no loss at any point (sent = sw2 in = sw2 out = sw1 lan2 in, +0..7 background):
+
+| Family | Frame B | Sent | sw2 out lan3 | sw2 CPU port out |
+|---|---|---|---|---|
+| v4 | 64 | 2000000 | 2000000 | 0 |
+| v4 | 128 | 2000000 | 2000000 | 0 |
+| v4 | 512 | 2000000 | 2000000 | 0 |
+| v4 | 1500 | 1314789 | 1314789 | 0 |
+| v6 | 66 | 2000000 | 2000000 | 0 |
+| v6 | 128 | 2000000 | 2000000 | 0 |
+| v6 | 512 | 2000000 | 2000000 | 0 |
+| v6 | 1500 | 1314789 | 1314789 | 0 |
+
+- Conclusion: the ASIC routes v4 and v6, 64-1500 B, at 10G line rate (8.4 Mfps at 128 B) with no CPU involvement and no #250 v6 cap on this ingress path (untagged lan7). The ~3.4 Gbit/s v6 cap on the VLAN-tagged lan1 ingress path is not reproduced here; a different ingress port/tag, not the v6 route.
+- VLAN-tagged template (VID 991 on lan7 into `switch.991`, route out `switch.1`): sw2 lan7 counts every frame but **nothing leaves lan3 and nothing reaches the CPU** (v4 all sizes; v6 128/512/1500 B) = dropped in the ASIC. Exception: v6 70 B tagged, the first tagged case after setup, routed 2M of 2M. Cause not isolated (tagged ingress into a second L3 interface on the same bridge); open.
+- Not tested: 9000 B (SPG length max 1518, shared 1536 B egress MTU); sw1 lan2 ingress read after the restart matches sw2 lan3 egress, so the MIB survives a network restart.
+
 ## Pending
 
 - True all-port routed test (ingress ≠ egress port, #22) needs a clean **second 10G endpoint** — host has one 10G SFP+ (single-port ConnectX), twin is SFP+-only.

@@ -198,7 +198,8 @@ def template_words(frame: bytes) -> list[tuple[int, int, int, int]]:
     return out
 
 
-def burst_script(port: int, s: int, length: int, words, count: int, ipg: int | None, limit_us: int) -> str:
+def burst_script(port: int, s: int, length: int, words, count: int, ipg: int | None, limit_us: int,
+                 mode_off_burst: bool = False) -> str:
     """One detached on-box script: SPG_MODE on, template load + verify, burst, stop, SPG_MODE off, network restart.
     SPG_MODE=1 breaks normal forwarding and leaves the unit without RX until `/etc/init.d/network restart`
     (measured on sw2, 2026-12-15); `fin` + `rec` run from the EXIT trap, so any failure path still restores it."""
@@ -209,7 +210,8 @@ def burst_script(port: int, s: int, length: int, words, count: int, ipg: int | N
     c0 = pp + 0x10 + s * 0x14
     mib = 0x664 + (port << 8) + 0x2C
     sh = PRE + f"P={port}\nBAD=\n" + STOP
-    sh += "rec(){ echo RESULT_END; /etc/init.d/network restart >/dev/null 2>&1; echo NETUP; }\n"
+    sh += ('alive(){ ping -c1 -W1 192.168.25.254 >/dev/null 2>&1 && echo yes || echo no; }\n'
+           'rec(){ echo RESULT_END; a=$(alive); echo "ALIVE $a"; [ "$a" = no ] && /etc/init.d/network restart >/dev/null 2>&1; echo NETUP; }\n')
     sh += "FINDONE=\ntrap 'fin; rec' EXIT\ntrap 'exit 1' HUP INT TERM\nrmw 0x7ab0 1 1\n"
     sh += 'pw(){ c=$(( $2 | ($1<<8) | 0x40000000 )); w 0xdcf8 $c; w 0xdcf4 $3; w 0xdcf8 $((c|0x80000000)); }\n'
     sh += ('pc(){ c=$(( $2 | ($1<<8) )); w 0xdcf8 $c; w 0xdcf8 $((c|0x80000000)); t=$(( $(r 0xdcf8) >> 31 )); '
@@ -222,6 +224,8 @@ def burst_script(port: int, s: int, length: int, words, count: int, ipg: int | N
     for cell, byte, v, m in words:
         sh += f"pc {cell} {byte} {v} {m}\n"
     sh += 'echo "VERIFY bad=${BAD:-0}"\n'
+    if mode_off_burst:
+        sh += "rmw 0x7ab0 1 0\n"
     if ipg is not None:
         sh += f"rmw 0x{0x328C + 0x40 * port:x} 0xfffff {ipg}\n"
     sh += (f'if [ -z "$BAD" ]; then\n w 0x{pp:x} 0\n w 0x{pp + 4:x} {count}\n w 0x{c0 + 4:x} {count}\n'
@@ -285,6 +289,7 @@ def rx_from_samples(txt: str) -> tuple[int, float, int]:
 
 
 def cmd_send(a: argparse.Namespace) -> int:
+    mode_off = getattr(a, "mode_off_burst", False)
     name, ip = resolve(a.target)
     lan = a.port
     port = CAGE_PORT[lan - 1]
@@ -339,7 +344,7 @@ def cmd_send(a: argparse.Namespace) -> int:
             detach(pip, sampler_script(rx_port, int((dur_s + NETWORK_RESTART_S) * 100)), "rx sampler")  # stop file ends it
             time.sleep(3)
         t0 = time.monotonic()
-        detach(ip, burst_script(port, 0, a.len, words, a.count, a.ipg, limit_us), "burst")
+        detach(ip, burst_script(port, 0, a.len, words, a.count, a.ipg, limit_us, mode_off), "burst")
         out = wait_file(ip, "/tmp/spg_out", "NETUP", load_cap_s + limit_us / 1e6 + NETWORK_RESTART_S, "burst + network restart")
         log(f"  burst script done in {time.monotonic() - t0:.0f} s (incl. network restart)")
         v = re.search(r"VERIFY bad=(\d+)", out)
@@ -391,6 +396,7 @@ def main() -> int:
     d.add_argument("--ipg", type=int, default=None, help="IPG_LEN byte times (default: register, 12 = line rate)")
     d.add_argument("--da", default=None, help="unicast DA (default: the partner unit's bridge MAC)")
     d.add_argument("--da-ok", action="store_true", help="allow a DA that is not the partner's bridge MAC")
+    d.add_argument("--mode-off-burst", action="store_true", help="experiment (#251): SPG_MODE off before the burst, only the load runs with it on")
     d.add_argument("--partner-ok", action="store_true", help="allow a port whose LLDP partner is not the other unit")
     a = ap.parse_args()
     return {"status": cmd_status, "stop": cmd_stop, "send": cmd_send}[a.cmd](a)
