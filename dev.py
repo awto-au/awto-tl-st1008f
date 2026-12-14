@@ -690,7 +690,7 @@ def cmd_rtk_parity(extra: list[str]) -> int:
 
 
 @command("Smart Packet Generator staged test (#70, docs/SPG.md): stage1 read-only, stage2 dark cage, stage3 cage 1 -> host",
-         args="stage1 | stage2 [--count N] [--ipg-probe N] | stage3 [--count <=1000] [--ipg N] [--nic NIC (default: by MAC)] | stage4 [--tx 7 --rx 8] [--count <=1000] | stage5 [--count N] [--ipg N] [--dry-run] (lit loop burst, sw2 only)",
+         args="[--target sw1|sw2] [--transport auto|uboot|linux (auto: linux on sw1, uboot on sw2)] stage1 | send --port N [--count N] [--len B] [--ipg N] (Linux: SPG out of lanN via /dev/mem, counted at the LLDP partner) | stage2 [--count N] [--ipg-probe N] | stage3 [--count <=1000] [--ipg N] [--nic NIC (default: by MAC)] | stage4 [--tx 7 --rx 8] [--count <=1000] | stage5 [--count N] [--ipg N] [--dry-run] (lit loop burst; stage1/4/5 + send also run on the Linux transport)",
          kind="hardware")
 def cmd_spg_test(extra: list[str]) -> int:
     return _script("spg_test.py", extra)

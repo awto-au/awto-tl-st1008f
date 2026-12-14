@@ -17,7 +17,10 @@
 - stage5 (#111, lit-cage cap relaxed): longer allow-lit burst through the sw2 7<->8 fibre loop (default
   4M x 128 B at IPG 12 = 0.47 s, under the board's 2 s lit bound); pass = result DONE, MIB out == count, partner in == count;
   CPU-port MIB and drop reasons logged (the CPU queue overflowing is expected). `--dry-run` prints every command.
-- sw2 only: the console daemon owns the sw2 UART (sw1 has no serial); `--target sw1` / sw1's IP is refused.
+- Transports (`--transport auto|uboot|linux`; auto = linux on sw1, uboot on sw2): uboot drives `rtk spg` through the
+  console daemon (needs the serial console: sw2 only, sw1 has none); linux = scripts/spg_linux.py (ssh + /dev/mem, any unit,
+  OpenWrt running). Linux serves stage1 (read-only status), stage4/stage5 (burst out lanN = --tx to the LLDP partner,
+  counted at the partner) and `send`; stage2/stage3 need the U-Boot console (dark cage, host capture).
 - Log: tmp/logs/spg_test.log; results appended to tmp/logs/spg_test.jsonl.
 """
 
@@ -35,7 +38,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # the _capture child runs as root: no root-owned __pycache__
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hw_probe  # noqa: E402
-from boards import LAB_IP, bench_nic  # noqa: E402
+from boards import SW1_IP, bench_nic  # noqa: E402
 from st1008_ramload import Console, network_on  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -409,6 +412,23 @@ def capture(nic: str, src: str, cap_s: float) -> int:
     return 0
 
 
+def linux_stage(a: argparse.Namespace) -> int:
+    import spg_linux
+    if a.stage == "stage1":
+        return spg_linux.cmd_status(argparse.Namespace(target=a.target, port=None))
+    if a.stage in ("stage4", "stage5", "send"):
+        port = a.port if a.stage == "send" else a.tx
+        count = a.count
+        ipg = a.ipg if a.stage != "stage5" or a.ipg != 12 else None
+        ln = getattr(a, "len", 128)
+        if a.stage == "stage5" and a.dry_run:
+            return stage5(None, a.tx, a.rx, a.count, a.ipg, True)
+        return spg_linux.cmd_send(argparse.Namespace(target=a.target, port=port, count=count, len=ln, ipg=ipg, da=None,
+                                                     da_ok=False, partner_ok=False))
+    raise SystemExit(f"{a.stage} needs the U-Boot console (dark cage / host capture): use --transport uboot on sw2, "
+                     f"or stage1/stage4/stage5/send on the Linux transport")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="stage", required=True)
@@ -432,7 +452,14 @@ def main() -> int:
     s5.add_argument("--count", type=int, default=4_000_000)
     s5.add_argument("--ipg", type=int, default=12, help="IPG_LEN, 12 = line rate")
     s5.add_argument("--dry-run", action="store_true", help="print every command, touch nothing")
-    ap.add_argument("--target", default="sw2", help="only sw2 (console daemon); sw1 is refused")
+    ap.add_argument("--target", default="sw2", help="sw1 | sw2")
+    ap.add_argument("--transport", choices=["auto", "uboot", "linux"], default="auto",
+                    help="auto: linux on sw1, uboot on sw2 (needs the console daemon)")
+    sl = sub.add_parser("send", help="Linux transport: burst out of lanN (--port) to the LLDP partner, counted there")
+    sl.add_argument("--port", type=int, required=True)
+    sl.add_argument("--count", type=int, default=100000)
+    sl.add_argument("--len", type=int, default=128)
+    sl.add_argument("--ipg", type=int, default=None)
     c = sub.add_parser("_capture")
     c.add_argument("--nic", required=True)
     c.add_argument("--src", required=True)
@@ -440,10 +467,15 @@ def main() -> int:
     a = ap.parse_args()
     if a.stage == "_capture":
         return capture(a.nic, a.src, a.cap)
-    if a.target.lower() in ("sw1", "st1008f-1", LAB_IP):
-        raise SystemExit("REFUSED: sw1 is the in-service house switch; the packet generator runs on sw2 only")
     LOG.parent.mkdir(parents=True, exist_ok=True)
-    log(f"=== spg_test {a.stage}")
+    tr = a.transport if a.transport != "auto" else ("linux" if a.target.lower() in ("sw1", "st1008f-1", SW1_IP) else "uboot")
+    if a.stage == "send":
+        tr = "linux"
+    log(f"=== spg_test {a.stage} target {a.target} transport {tr}")
+    if tr == "uboot" and a.target.lower() in ("sw1", "st1008f-1", SW1_IP):
+        raise SystemExit("U-Boot transport needs the serial console daemon, and sw1 has no serial console: use --transport linux")
+    if tr == "linux":
+        return linux_stage(a)
     if a.stage == "stage5" and a.dry_run:
         return stage5(None, a.tx, a.rx, a.count, a.ipg, True)
     con = Console()
