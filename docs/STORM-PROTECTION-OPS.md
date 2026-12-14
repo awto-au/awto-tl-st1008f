@@ -41,40 +41,40 @@ Facts, limits and code: [STORM-PROTECTION.md](STORM-PROTECTION.md).
 ### L1: Linux defaults
 
 - `./dev.py ramload mainline-kernel` (initramfs) with a 300-26 kernel.
-- Expect: dmesg `storm control bc/mc/uc 10000/20000/20000 pps per port, loop detect on (recover 60 s) (#111)`; debugfs as U1 plus `loop: on, period 1000 ms, recover 60 s, probes 0`.
+- Expect: dmesg `storm control bc/mc/uc 10000/20000/20000 pps per port, loop detect on (period 100 ms, recover 60 s) (#111)`; debugfs as U1 plus `loop: on, period 100 ms, recover 60 s, probes 0`.
 - Management traffic (SSH, TFTP) over the mgmt cage works as before (meters only drop floods).
 - CPU-port meter: a ping flood (`ping -f -b` on a test bridge, short) from the switch; `storm_s` on `cpu` > 0 means CPU TX is metered (open item).
 
 ### L2: STP blocks the loop (no shut)
 
 - Bridge `br-t` = lan3 + lan4 only, `stp_state 1`, forward_delay 2 s; bring both up (cage 3 ↔ 4 DAC).
-- Expect: STP blocks one port within ~4 s; `probes` rises 1/s; `ignored` rises (probe from the forwarding port lands on the blocked one); `loops 0`, no `SHUT`, no dmesg `loop:`.
+- Expect: STP blocks one port within ~4 s; `probes` rises 10/s per forwarding port; `ignored` rises (probe from the forwarding port lands on the blocked one); `loops 0`, no `SHUT`, no dmesg `loop:`.
 - Also read the drop/trap side: the probe reaching the CPU with RLDP reason (trapped) vs flooded. Trapped = `ignored` counts but the blocked port's MIB shows no RX broadcast forwarding; record which in STORM-PROTECTION.md (open item).
 
-### L3: loop without STP: shut within 1 s
+### L3: loop without STP: shut within 0.1-0.3 s
 
 - `br-t` = lan3 + lan4, `stp_state 0` (both forwarding at once).
-- Expect within ≤ 2 s of the ports forwarding: dmesg `loop: probe sent on lan3 came back on lan4: lan4 shut down for 60 s (#111)` (or lan4 → lan3 → lan4 shut: higher port shut either way); debugfs `lan4: loops 1 last with lan3 SHUT 5x s left`; `rtk`-style MAC read: `MAC_L2_PORT_CTRL(20)` bits 1:0 = 0.
-- During the < 1 s storm: `storm_s` on lan3/lan4 0 or 1, drop reason STORM_CONTROL > 0 possible. Host storm guard: no trip (traffic stayed in br-t).
+- Expect within ≤ 0.5 s of the ports forwarding: dmesg `loop: probe sent on lan3 came back on lan4: lan4 shut down for 60 s (#111)` (or lan4 → lan3 → lan4 shut: higher port shut either way); debugfs `lan4: loops 1 last with lan3 SHUT 5x s left`; `rtk`-style MAC read: `MAC_L2_PORT_CTRL(20)` bits 1:0 = 0.
+- During the < 0.3 s storm: `storm_s` on lan3/lan4 0 or 1, drop reason STORM_CONTROL > 0 possible. Host storm guard: no trip (traffic stayed in br-t).
 
 ### L4: recovery and re-detection
 
-- Leave L3 cabled. Expect at +60 s: `loop: lan4 back up after 60 s, probing again`, then a new `loop:` shut within 1 s; `loops 2`.
+- Leave L3 cabled. Expect at +60 s: `loop: lan4 back up after 60 s, probing again`, then a new `loop:` shut within 0.3 s (after the 3 s holdoff); `loops 2`.
 - `echo "loop off"` → lan4 TX/RX on, no new shut (now only the meters hold the loop: go straight to L5 or tear down).
 
 ### L5: meters alone cap a loop
 
 - `br-t` = lan3 + lan4, `stp_state 0`, `echo "loop off"` first; seed one broadcast (`arping -b -c 1 -I br-t` or the bridge's own ARP).
 - Expect: `NOW` on lan3/lan4 broadcast, `storm_s` rising 1/s, dmesg `storm: lan3 broadcast over the limit, excess dropped`; drop-counters STORM_CONTROL nonzero each read; CPU load bounded (≤ 2 × 10000 pps of broadcast reach the CPU).
-- Tear down after ≤ 10 s: `echo "loop on"` → shut within 1 s (proves L3 again from a running storm), then delete br-t.
+- Tear down after ≤ 10 s: `echo "loop on"` → shut within 0.3 s (proves L3 again from a running storm), then delete br-t.
 - Repeat L3 once on the fibre pair 7 ↔ 8 (lasers on both cages: one pair lit at a time).
 
 ### L6: management bridge (last, only after L3 + L5 pass)
 
 - OpenWrt (flash layout, bridge `switch` with STP on, mgmt cage included) + cage 3 ↔ 4 added: STP blocks (L2 behaviour), no `loop:` line.
-- Then STP off on `switch` (the 2026-10-10 incident shape): expect a `loop:` shut ≤ 1 s and the host storm guard not tripping. If it trips, the relay kill ends the test: record the storm_watch log and dmesg in #111.
+- Then STP off on `switch` (the 2026-10-10 incident shape): expect a `loop:` shut ≤ 0.3 s and the host storm guard not tripping. If it trips, the relay kill ends the test: record the storm_watch log and dmesg in #111.
 - Run: `./dev.py ramload openwrt-ours-6.18`, then `./dev.py storm-test l6` (fibre pair 7 ↔ 8 by default, `--pair` to change).
-- lan1 (mgmt/uplink) is taken out of `switch` for the test: the loop never reaches sw1 or the house LAN. Same bridge, kernel and netifd path; a shut that takes 1 s would still put ~1 s of storm on the uplink if lan1 stayed in.
+- lan1 (mgmt/uplink) is taken out of `switch` for the test: the loop never reaches sw1 or the house LAN. Same bridge, kernel and netifd path; a shut that takes 0.3 s would still put ~0.3 s of storm on the uplink if lan1 stayed in.
 - STP-on half (L2 behaviour in `switch`) not scripted yet.
 
 ## After the test

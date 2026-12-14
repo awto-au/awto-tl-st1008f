@@ -58,7 +58,7 @@
 ## Loop detection (Linux, 300-26)
 
 - RLDP trap set to CPU at probe.
-- Every 1 s: a probe out of each user port that is a forwarding bridge member with carrier.
+- Every `loop_period_ms` (default 100, clamp 20..5000, read-only param `rtl_otto_dsa.loop_period_ms`): a probe out of each user port that is a forwarding bridge member with carrier.
   - 60 B: DA ff:ff:ff:ff:ff:ff, SA 02:93:03:4c:44:<port> (no real host: learning it is harmless), ethertype 0x8899, proto 0x03 (RLDP), "STLD", tx port, per-boot random nonce, sequence.
 - RX: an `ETH_P_ALL` packet tap on each user netdev (runs before the bridge rx_handler; `ignore_outgoing`, no TX clones). Frees its reference before the bridge, so no extra clone per CPU-path frame.
 - A probe with our nonce, sent on port A, received on port B:
@@ -66,15 +66,16 @@
   - Otherwise counted `ignored` (STP blocks one side, or different bridges: the ASIC cannot loop it).
   - Probes from another switch (other nonce) are ignored.
 - Action: MAC TX/RX of the higher port number off; `dev_warn` `loop: probe sent on lanA came back on lanB: lanB shut down for 60 s (#111)`.
-- Recovery: after `loop_recover_s` (60 s) TX/RX back on (if the MAC link is up), carrier restored, 3 s probe holdoff on that port, then probing resumes; a loop still cabled is shut again within 4 s (1 s probe period + holdoff, #240).
-- While shut, the period re-clears TX/RX each second (phylink `link_up` sets them on a link flap).
+- Recovery: after `loop_recover_s` (60 s) TX/RX back on (if the MAC link is up), carrier restored, 3 s probe holdoff on that port, then probing resumes; a loop still cabled is shut again within 3.1 s (holdoff + one 100 ms probe period, #240).
+- Slow tick, fixed 1 s (storm flags, shut re-clear, recover countdown; not the probe period): while shut it re-clears TX/RX (phylink `link_up` sets them on a link flap).
 - Netdev carrier is dropped while shut (STP sees a link down and restarts the port discarding, #240); restored on recovery if the MAC link is up, else phylink raises it on link up. State shows in debugfs.
-- Detection time ≤ 1 s + one frame round trip. The meters cap the storm meanwhile.
+- Detection time ≤ one probe period (100 ms) + one frame round trip. The meters cap the storm meanwhile.
+- CPU cost, from code: 10 probes/s per forwarding port (60 B each), at most 8 user ports = 80 probes/s sent, each flooded to the other bridge members; no extra register reads (those stay on the 1 s tick).
 - The probe reaches the CPU either way: trapped (RLDP rule) or, if the chip does not classify proto 0x03 as RLDP, flooded as a broadcast. The trap only stops it circulating. Which one happens is still unverified (test plan).
 
 ## Storm reporting (Linux, 300-26)
 
-- EXCEED flags read + cleared every 1 s: `dev_warn` `storm: lanN broadcast over the limit, excess dropped (#111)` on the first period, `dev_info` `... back under the limit` at the end.
+- EXCEED flags read + cleared every 1 s (slow tick): `dev_warn` `storm: lanN broadcast over the limit, excess dropped (#111)` on the first period, `dev_info` `... back under the limit` at the end.
 - Per port and meter: seconds with the flag set (`storm_s`).
 - debugfs `/sys/kernel/debug/rtl838x/storm` (0600):
   - Read: mode, bypass bits, trap; per port each meter `pps/burst`, `storm_s`, `NOW`; loop state, probes, ignored; per port loops, last partner, `SHUT n s left`.
@@ -104,10 +105,10 @@ Conditions: our U-Boot RAM-loaded (U1), mainline kernel next-20261009 + 300-26 R
 | Step | Result |
 |---|---|
 | U1 U-Boot defaults | pass: every cage bc/mc/uc 10000/20000/20000 pps, CPU uc off, bypass bpdu/rma/rtkpkt 1, probe trap to CPU, cages forward to CPU only |
-| L1 Linux defaults | pass: same meters, `loop: on, period 1000 ms, recover 60 s` |
+| L1 Linux defaults | pass: same meters, `loop: on, period <ms>, recover 60 s` |
 | L2 STP on | pass: lan8 blocking (state 4), probes sent, no shut |
 | L3 STP off | pass: `probe sent on lan7 came back on lan8: lan8 shut down for 60 s` within 2 s |
-| L4 recovery | pass: `lan8 back up after 60 s`, shut again within 1 s |
+| L4 recovery | pass: `lan8 back up after 60 s`, shut again |
 | L5 meters alone (`loop off`) | pass: the loop circulates multicast; meters cap it (`storm_s` 3-4, `storm: lanN multicast over the limit, excess dropped`), loadavg 0.36; `loop on` then shuts lan8 within 1 s |
 
 - `loops` counts every returned probe while the loop runs (hundreds per event), not events.
@@ -117,14 +118,14 @@ Conditions: our U-Boot RAM-loaded (U1), mainline kernel next-20261009 + 300-26 R
 Conditions: OpenWrt 6.18.55 local image with 300-26 (build after 99f92b9; UC default off), RAM-loaded; `./dev.py storm-test l6`; lan7 + lan8 (fibre loop) added to OpenWrt's `switch` bridge with STP off; lan1 (uplink to sw1) taken out of `switch` first and put back after; host storm guard armed, no trip.
 
 - Result: pass. `loop: probe sent on lan7 came back on lan8: lan8 shut down for 60 s`, read 7 s after `ip link set up` (links + one probe period); `storm_s` 0 on both ports (the loop was cut before the meters engaged).
-- Defaults read back from debugfs: bc 10000 / mc 20000 pps per port, unknown-unicast off, CPU port same; loop on, period 1000 ms, recover 60 s.
+- Defaults read back from debugfs: bc 10000 / mc 20000 pps per port, unknown-unicast off, CPU port same; loop on, recover 60 s.
 - First attempt aborted on a long console line (BusyBox echo check) and left the loop up 12 s: loop detect had already shut lan8 (`dmesg`); torn down by hand. L6 now uses short commands and tears down in `finally`.
 
-## Loop detect vs RSTP (#240)
 ## Loop test sw1 <-> sw2 (2026-12-15)
 
 - Real loop over the DAC + fibre pair on two units: RSTP blocks one link within 0.2 s of the join, no loop detect action; with STP off loop detect shuts a port 0.8-1.0 s after the loop forms, storm bounded. Steps, numbers, findings: [STORM-PROTECTION-OPS.md](STORM-PROTECTION-OPS.md#loop-test-sw1---sw2-devpy-loop-test).
 
+## Loop detect vs RSTP (#240)
 
 - Facts, sw2 dmesg 2026-12-12 (uptime 778-1444 s, rc6v, ustpd):
   - 10:14:23 `probe sent on lan5 came back on lan5: lan5 shut down for 60 s` (own probe reflected by sw1 while its US-48 ports came up).

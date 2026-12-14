@@ -5,11 +5,11 @@ Subject: [PATCH] net: dsa: rtl83xx: RTL930x storm control defaults + loop detect
   (all), unknown unicast 20000; CPU port BC/MC only; burst 100 ms; BPDU/RMA/Realtek frames bypass.
   Params storm_bc/storm_mc/storm_uc (0 = off). Core shared with U-Boot: rtl930x_storm.h,
   copied by the build from awto-tl-st1008f shared/rtl930x-storm (never edit the copy).
-- Loop detection: RLDP trap to CPU; every 1 s a probe (ethertype 0x8899, RLDP proto, boot nonce)
+- Loop detection: RLDP trap to CPU; every loop_period_ms (100) a probe (ethertype 0x8899, RLDP proto, boot nonce)
   out of each forwarding bridge port. One back on a forwarding port of the same bridge = loop:
   MAC TX/RX of the higher port off for loop_recover_s (60), carrier dropped, dev_warn;
-  3 s probe holdoff after the port re-opens (#240, RSTP gets its first BPDU). Params loop_detect, loop_recover_s.
-- Storm EXCEED flags polled each period: dev_warn on start, dev_info on end, seconds per port/type.
+  3 s probe holdoff after the port re-opens (#240, RSTP gets its first BPDU). Params loop_detect, loop_period_ms (20..5000), loop_recover_s.
+- Storm EXCEED flags polled every 1 s: dev_warn on start, dev_info on end, seconds per port/type.
 - debugfs rtl838x/storm: state + counters; write "<bc> <mc> <uc>", "loop on|off", "unshut".
 ---
 diff --git a/drivers/net/dsa/rtl_otto/Makefile b/drivers/net/dsa/rtl_otto/Makefile
@@ -67,12 +67,12 @@ new file mode 100644
 index 000000000000..0103a099f5d2
 --- /dev/null
 +++ b/drivers/net/dsa/rtl_otto/otto_storm.c
-@@ -0,0 +1,424 @@
+@@ -0,0 +1,438 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * RTL930x storm control defaults + software loop detection (awto-tl-st1008f #111).
 + * Meters and the probe trap come from the core shared with U-Boot (shared/rtl930x-storm).
-+ * Loop detect: a probe out of every forwarding bridge port each period; one that comes back on a
++ * Loop detect: a probe out of every forwarding bridge port each period (100 ms default); one that comes back on a
 + * forwarding port of the same bridge = loop -> MAC TX/RX of the higher port off for loop_recover_s.
 + */
 +
@@ -117,8 +117,13 @@ index 000000000000..0103a099f5d2
 +static uint loop_recover_s = 60;
 +module_param(loop_recover_s, uint, 0444);
 +MODULE_PARM_DESC(loop_recover_s, "seconds a looped port stays shut before a retry");
++static uint loop_period_ms = 100;
++module_param(loop_period_ms, uint, 0444);
++MODULE_PARM_DESC(loop_period_ms, "loop probe period in ms, clamped 20..5000");
 +
-+#define LOOP_PERIOD_MS	1000	/* probe + storm-flag poll period; storm meters cap a loop meanwhile */
++#define LOOP_PERIOD_MIN_MS	20
++#define LOOP_PERIOD_MAX_MS	5000
++#define SLOW_PERIOD_MS	1000	/* storm-flag poll, shut re-clear, recover countdown */
 +#define PROBE_LEN	60	/* minimum frame without FCS */
 +#define NPORTS		29
 +/* After a port re-opens: no probes on it, returned probes ignored, so RSTP gets its first BPDU
@@ -133,7 +138,8 @@ index 000000000000..0103a099f5d2
 +	struct packet_type pt[NPORTS];
 +	bool pt_on;	/* handlers registered: only while loop detection is on (an ETH_P_ALL
 +			 * handler puts every packet of the port through the nit path) */
-+	u32 nonce, seq, pmask;
++	u32 nonce, seq, pmask, period_ms;
++	unsigned long slow_at;		/* next slow tick (SLOW_PERIOD_MS) */
 +	bool on;
 +	u32 bc, mc, uc;
 +	u64 probes;
@@ -287,26 +293,32 @@ index 000000000000..0103a099f5d2
 +{
 +	struct rtldsa_storm *s = container_of(to_delayed_work(w), struct rtldsa_storm, work);
 +	struct dsa_port *dp;
-+	bool retry;
++	bool retry, slow = time_after_eq(jiffies, s->slow_at);
 +	int p;
 +
-+	storm_poll(s);
++	if (slow) {
++		s->slow_at = jiffies + msecs_to_jiffies(SLOW_PERIOD_MS);
++		storm_poll(s);
++	}
 +	s->seq++;
 +	for (p = 0; p < NPORTS; p++) {
 +		dp = storm_dp(s, p);
 +		if (!dp || !dp->user)
 +			continue;
-+		spin_lock_bh(&s->lock);
-+		retry = s->shut_until[p] && time_after(jiffies, s->shut_until[p]);
-+		if (retry)
-+			s->shut_until[p] = 0;
-+		if (s->shut_until[p])
-+			port_shut(s, p, true);	/* phylink link_up sets TX/RX again after a flap */
-+		else if (retry && link_up(p))
-+			port_shut(s, p, false);
-+		else if (retry)
-+			s->carrier_off[p] = false;	/* link gone: phylink raises carrier on link up */
-+		spin_unlock_bh(&s->lock);
++		retry = false;
++		if (slow) {
++			spin_lock_bh(&s->lock);
++			retry = s->shut_until[p] && time_after(jiffies, s->shut_until[p]);
++			if (retry)
++				s->shut_until[p] = 0;
++			if (s->shut_until[p])
++				port_shut(s, p, true);	/* phylink link_up sets TX/RX again after a flap */
++			else if (retry && link_up(p))
++				port_shut(s, p, false);
++			else if (retry)
++				s->carrier_off[p] = false;	/* link gone: phylink raises carrier on link up */
++			spin_unlock_bh(&s->lock);
++		}
 +		if (retry)
 +			dev_info(s->priv->dev, "loop: %s back up after %u s, probing again\n", pname(s, p),
 +				 loop_recover_s);
@@ -314,7 +326,7 @@ index 000000000000..0103a099f5d2
 +		    netif_running(dp->user) && netif_carrier_ok(dp->user))
 +			probe_send(s, p, dp->user);
 +	}
-+	schedule_delayed_work(&s->work, msecs_to_jiffies(LOOP_PERIOD_MS));
++	schedule_delayed_work(&s->work, msecs_to_jiffies(s->period_ms));
 +}
 +
 +static void storm_apply(struct rtldsa_storm *s)
@@ -365,7 +377,7 @@ index 000000000000..0103a099f5d2
 +		seq_putc(m, '\n');
 +	}
 +	seq_printf(m, "loop: %s, period %u ms, recover %u s, probes %llu, ignored %u\n", s->on ? "on" : "off",
-+		   LOOP_PERIOD_MS, loop_recover_s, s->probes, s->ignored);
++		   s->period_ms, loop_recover_s, s->probes, s->ignored);
 +	for (p = 0; p < NPORTS; p++) {
 +		if (!storm_dp(s, p))
 +			continue;
@@ -453,6 +465,8 @@ index 000000000000..0103a099f5d2
 +	s->priv = priv;
 +	spin_lock_init(&s->lock);
 +	s->nonce = get_random_u32();
++	s->period_ms = clamp(loop_period_ms, LOOP_PERIOD_MIN_MS, LOOP_PERIOD_MAX_MS);
++	s->slow_at = jiffies;
 +	s->on = loop_detect;
 +	s->bc = storm_bc;
 +	s->mc = storm_mc;
@@ -472,12 +486,12 @@ index 000000000000..0103a099f5d2
 +	}
 +	storm_pt_set(s, s->on);
 +	INIT_DELAYED_WORK(&s->work, storm_work);
-+	schedule_delayed_work(&s->work, msecs_to_jiffies(LOOP_PERIOD_MS));
++	schedule_delayed_work(&s->work, msecs_to_jiffies(s->period_ms));
 +	if (priv->dbgfs_dir)
 +		s->dbg = debugfs_create_file("storm", 0600, priv->dbgfs_dir, s, &storm_fops);
 +	priv->storm = s;
-+	dev_info(priv->dev, "storm control bc/mc/uc %u/%u/%u pps per port, loop detect %s (recover %u s) (#111)\n",
-+		 s->bc, s->mc, s->uc, s->on ? "on" : "off", loop_recover_s);
++	dev_info(priv->dev, "storm control bc/mc/uc %u/%u/%u pps per port, loop detect %s (period %u ms, recover %u s) (#111)\n",
++		 s->bc, s->mc, s->uc, s->on ? "on" : "off", s->period_ms, loop_recover_s);
 +}
 +
 +void rtldsa_930x_storm_remove(struct otto_dsa_priv *priv)
