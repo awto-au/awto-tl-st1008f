@@ -95,8 +95,8 @@ def sw2_setup(c1: str) -> None:
 def arm_watchdog(c1: str) -> None:
     script = (f"[ -f /tmp/bounce_timer.pid ] && kill $(cat /tmp/bounce_timer.pid) 2>/dev/null\n"
               f"cat >/tmp/bounce_revert.sh <<'EOF'\n{REVERT}\nEOF\n"
-              f"setsid sh -c 'sleep {WATCHDOG_S}; sh /tmp/bounce_revert.sh {c1}' >/dev/null 2>&1 </dev/null &\n"
-              f"echo $! >/tmp/bounce_timer.pid\n")
+              f"setsid sh -c 'echo $$ >/tmp/bounce_timer.pid; sleep {WATCHDOG_S}; sh /tmp/bounce_revert.sh {c1}' >/dev/null 2>&1 </dev/null &\n"
+              f"sleep 1\n")  # pid file written by the timer shell itself ($! is the setsid wrapper, not the shell that must be killed)
     sh(SW2_IP, script, "arm watchdog", 10)
 
 
@@ -159,13 +159,18 @@ def sampler(dur_cs: int) -> str:
     st = lambda i: f"$(cat /sys/class/net/{i}/statistics/rx_packets) $(cat /sys/class/net/{i}/statistics/tx_packets)"  # noqa: E731
     return (L.PRE + f"te=$(( $(upc) + {dur_cs} ))\n: >/tmp/spg_rx\nrm -f /tmp/spg_rx_stop\n"
             f'echo "S0 {st("eth0")} {st("switch.1")}" >>/tmp/spg_rx\n'
+            f"bridge vlan show | grep -c 991 | sed 's/^/BRVLAN0 /' >>/tmp/spg_rx\n"
             f"echo 'ROUTES0' >>/tmp/spg_rx; echo 1 >/sys/kernel/debug/realtek_otto_l3/clear_route_hits\n"
+            f"i=0; while [ $i -lt 85 ]; do r $((0xb5b8+i*4)) >/dev/null; i=$((i+1)); done\n"  # drop counters: clear on read
             f"while [ ! -e /tmp/spg_rx_stop ] && [ $(upc) -lt $te ]; do\n"
+            f" bridge vlan add dev lan7 vid 991 2>/dev/null\n"  # netifd drops the unmanaged vid on lan7 when the link flaps (sw1 SPG_MODE)
             f' echo "$(upc) $(r {0x664 + (SW2_LAN7_PORT << 8) + 0x14}) $(r {0x664 + (SW2_LAN3_PORT << 8) + 0x2c}) '
             f'$(r {0x664 + (CPU_PORT << 8) + 0x2c})" >>/tmp/spg_rx\ndone\n'
             f'echo "S1 {st("eth0")} {st("switch.1")}" >>/tmp/spg_rx\n'
             f"grep -E '10.98.1.0|fd98:1::' /sys/kernel/debug/realtek_otto_l3/routes | sed 's/^/ROUTE /' >>/tmp/spg_rx\n"
             f"ip route show 10.98.1.0/24 | sed 's/^/IPROUTE /' >>/tmp/spg_rx; ip -6 route show fd98:1::/64 | sed 's/^/IPROUTE /' >>/tmp/spg_rx\n"
+            f"i=0; while [ $i -lt 85 ]; do v=$(( $(r $((0xb5b8+i*4))) & 0xffff )); [ $v -ne 0 ] && echo \"DROP $i $v\" >>/tmp/spg_rx; i=$((i+1)); done\n"
+            f"bridge vlan show | sed 's/^/BRVLAN /' >>/tmp/spg_rx; grep -c router_mac /sys/kernel/debug/realtek_otto_l3/router_macs | sed 's/^/RMACS /' >>/tmp/spg_rx\n"
             f"echo END >>/tmp/spg_rx\n")
 
 
@@ -176,8 +181,13 @@ def excess(rows: list[tuple], col: int) -> tuple[int, float]:
     return sum(round(d - bg * dt) for dt, d in iv if d > 3 * bg * dt + 100), bg
 
 
+def drop_name(i: int) -> str:
+    import drop_counters
+    return drop_counters.name(i)
+
+
 def parse_samples(txt: str) -> dict:
-    rows, s0, s1, routes, iproutes = [], None, None, [], []
+    rows, s0, s1, routes, iproutes, drops, brvlan = [], None, None, [], [], {}, []
     for ln in txt.splitlines():
         f = ln.split()
         if f[:1] == ["S0"]:
@@ -186,6 +196,10 @@ def parse_samples(txt: str) -> dict:
             s1 = [int(x) for x in f[1:]]
         elif f[:1] == ["ROUTE"]:
             routes.append(" ".join(f[1:]))
+        elif f[:1] == ["DROP"]:
+            drops[int(f[1])] = int(f[2])
+        elif f[:1] == ["BRVLAN"]:
+            brvlan.append(" ".join(f[1:]))
         elif f[:1] == ["IPROUTE"]:
             iproutes.append(" ".join(f[1:]))
         elif f and f[0].isdigit() and len(f) == 4:
@@ -194,7 +208,8 @@ def parse_samples(txt: str) -> dict:
     out3, bg3 = excess(rows, 2)
     cpu, _ = excess(rows, 3)
     return {"in7": in7, "out3": out3, "cpu28": cpu, "bg": round(max(bg7, bg3)),
-            "cpu_pkts": [b - a for a, b in zip(s0, s1)] if s0 and s1 else None, "routes": routes, "iproutes": iproutes}
+            "cpu_pkts": [b - a for a, b in zip(s0, s1)] if s0 and s1 else None, "routes": routes, "iproutes": iproutes,
+            "drops": {drop_name(i): v for i, v in drops.items()}, "brvlan": brvlan}
 
 
 # ---- sw1 MIB (lan2 ingress) ---------------------------------------------------------------------
@@ -235,6 +250,7 @@ def run_case(kind: str, vlan: int | None, length: int, count: int, c1: str, da: 
     log(f"{kind} {'vlan ' + str(vlan) if vlan else 'untagged'} {length} B x {count}: {m[1]} sent {row['sent']}, "
         f"sw2 in lan7 {smp['in7']}, out lan3 {smp['out3']}, sw2 CPU port out {smp['cpu28']} (eth0/switch.1 pkts "
         f"{smp['cpu_pkts']}), sw1 lan2 in {row['sw1_lan2_in']}; {' | '.join(smp['iproutes'])}")
+    log(f"    drop reasons {smp['drops'] or 'none'}")
     for r in smp["routes"]:
         log(f"    l3 row: {r}")
     return row

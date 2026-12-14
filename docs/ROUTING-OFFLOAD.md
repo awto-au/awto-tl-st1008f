@@ -334,7 +334,7 @@ Read-only, from docs and the driver source (no hardware, 2026-12-13).
 - Path: sw1 lan8 (fibre) -> sw2 lan7, DA = sw2 router MAC, UDP to a test prefix (`10.98.1.0/24`, `fd98:1::/64`) via a permanent neighbour whose MAC (sw1 lan2) is a static FDB entry on sw2 lan3 (DAC) -> sw1 lan2. Prefix rows `fwd` `chk,dec`, `ip route` flag `rt_offload`; `l3_onlink` unchanged (0).
 - Sink: sw1 lan2 is a standalone port with `conf.lan2.forwarding=0`: the kernel discards what reaches the CPU, nothing re-sent. Counts are port MIBs only: sw1 lan8 egress (sent), sw2 lan7 ingress and lan3 egress (sampled above idle), sw2 CPU-port 28 egress (0 in every case), sw1 lan2 ingress.
 - Rate offered: line rate (IPG 12), 2M frames per case (1500 B: 1.31M, 2 s bound). Nothing is rate-limited by the sender.
-- Untagged (same VLAN 1, in and out `switch.1`): all frames routed in the ASIC, no loss at any point (sent = sw2 in = sw2 out = sw1 lan2 in, +0..7 background):
+- Untagged (same VLAN 1, in and out `switch.1`): all frames routed in the ASIC, no loss at any point (sent = sw2 in = sw2 out = sw1 lan2 in, +0..13 background):
 
 | Family | Frame B | Sent | sw2 out lan3 | sw2 CPU port out |
 |---|---|---|---|---|
@@ -347,8 +347,10 @@ Read-only, from docs and the driver source (no hardware, 2026-12-13).
 | v6 | 512 | 2000000 | 2000000 | 0 |
 | v6 | 1500 | 1314789 | 1314789 | 0 |
 
-- Conclusion: the ASIC routes v4 and v6, 64-1500 B, at 10G line rate (8.4 Mfps at 128 B) with no CPU involvement and no #250 v6 cap on this ingress path (untagged lan7). The ~3.4 Gbit/s v6 cap on the VLAN-tagged lan1 ingress path is not reproduced here; a different ingress port/tag, not the v6 route.
-- VLAN-tagged template (VID 991 on lan7 into `switch.991`, route out `switch.1`): sw2 lan7 counts every frame but **nothing leaves lan3 and nothing reaches the CPU** (v4 all sizes; v6 128/512/1500 B) = dropped in the ASIC. Exception: v6 70 B tagged, the first tagged case after setup, routed 2M of 2M. Cause not isolated (tagged ingress into a second L3 interface on the same bridge); open.
+- Conclusion: the ASIC routes v4 and v6, 64-1500 B, at 10G line rate (8.4 Mfps at 128 B) with no CPU involvement and no #250 v6 cap on this ingress path, untagged or VLAN-tagged (below).
+- VLAN-tagged template (VID 991 on lan7 into `switch.991`, routed out `switch.1` = inter-VLAN), same rerun 2026-12-15T01:36-01:44 with sizes 70/128/512/1500: all 8 cases (v4 and v6) routed with no loss: sent = sw2 in = sw2 out = sw1 lan2 in, sw2 CPU port 0. Same counts as untagged.
+  - Earlier "tagged frames dropped" was our test setup: `bridge vlan add dev lan7 vid 991` is removed from the bridge when lan7's link flaps (sw1's SPG_MODE flaps the fibre; likely netifd reconciling unmanaged VIDs), and the ASIC then drops the frames with `VLAN_IGR_FILTER` (drop counter 0xB5B8 saturated at 3392 per 200k frames; sw2 lan7 still counts them). The first tagged case after setup always passed (the link had not flapped yet). Fix: the sw2 sampler re-adds the vid every ~20 ms during a case.
+- #250 comparison: no ~3.4 Gbit/s v6 cap with tag alone. v6 tagged routes at line rate at every size (8.4 Mfps-class at 128 B, 64-1500 B), same as v4 and untagged. The cap is not "VLAN tag on ingress"; remaining differences on the #250 path: ingress lan1 (10G copper SFP-T, host NIC), real TCP/UDP flows through a netns, egress to woomera over lan6, and the kernel v6 neighbour/route state. Not reproduced here.
 - Not tested: 9000 B (SPG length max 1518, shared 1536 B egress MTU); sw1 lan2 ingress read after the restart matches sw2 lan3 egress, so the MIB survives a network restart.
 
 ## Pending
