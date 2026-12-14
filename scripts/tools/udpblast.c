@@ -1,5 +1,6 @@
 /* udpblast: plain UDP sender for forwarding tests (scripts/zc_bench.py): no handshake, so NAT'd flows are fine.
- * usage: udpblast SRC_IP DST_IP DPORT PAYLOAD_BYTES SECONDS FLOWS [PATTERN]
+ * usage: udpblast SRC_IP DST_IP DPORT PAYLOAD_BYTES SECONDS FLOWS [PATTERN [SPORT_BASE [HOPLIMIT]]]
+ * IPv4 or IPv6 (an address containing ':' selects v6); SPORT_BASE default 40000; HOPLIMIT default = kernel's.
  * PATTERN=1: every packet carries a sequence number and a filler derived from it (checked by udpcheck.c).
  * FLOWS sockets with source ports 40000.. sending in batches (sendmmsg); prints packets sent. */
 #define _GNU_SOURCE
@@ -22,7 +23,10 @@ int main(int argc, char **argv)
 	}
 	int len = atoi(argv[4]), flows = atoi(argv[6]), s[64];
 	double secs = atof(argv[5]);
+	int v6 = strchr(argv[1], ':') != NULL;
+	int sport0 = argc > 8 ? atoi(argv[8]) : 40000, hops = argc > 9 ? atoi(argv[9]) : 0;
 	struct sockaddr_in src = { .sin_family = AF_INET }, dst = { .sin_family = AF_INET, .sin_port = htons(atoi(argv[3])) };
+	struct sockaddr_in6 src6 = { .sin6_family = AF_INET6 }, dst6 = { .sin6_family = AF_INET6, .sin6_port = htons(atoi(argv[3])) };
 	static char buf[1500];
 	struct mmsghdr msgs[BATCH];
 	struct iovec iov[BATCH];
@@ -32,14 +36,22 @@ int main(int argc, char **argv)
 	unsigned long sent = 0;
 	struct timespec t0, t;
 
-	inet_pton(AF_INET, argv[1], &src.sin_addr);
-	inet_pton(AF_INET, argv[2], &dst.sin_addr);
+	if (v6) {
+		inet_pton(AF_INET6, argv[1], &src6.sin6_addr);
+		inet_pton(AF_INET6, argv[2], &dst6.sin6_addr);
+	} else {
+		inet_pton(AF_INET, argv[1], &src.sin_addr);
+		inet_pton(AF_INET, argv[2], &dst.sin_addr);
+	}
 	if (flows > 64)
 		flows = 64;
 	for (int i = 0; i < flows; i++) {
-		src.sin_port = htons(40000 + i);
-		s[i] = socket(AF_INET, SOCK_DGRAM, 0);
-		if (bind(s[i], (struct sockaddr *)&src, sizeof(src)) || connect(s[i], (struct sockaddr *)&dst, sizeof(dst))) {
+		src.sin_port = src6.sin6_port = htons(sport0 + i);
+		s[i] = socket(v6 ? AF_INET6 : AF_INET, SOCK_DGRAM, 0);
+		if (hops)
+			setsockopt(s[i], v6 ? IPPROTO_IPV6 : IPPROTO_IP, v6 ? IPV6_UNICAST_HOPS : IP_TTL, &hops, sizeof(hops));
+		if (v6 ? (bind(s[i], (struct sockaddr *)&src6, sizeof(src6)) || connect(s[i], (struct sockaddr *)&dst6, sizeof(dst6)))
+		       : (bind(s[i], (struct sockaddr *)&src, sizeof(src)) || connect(s[i], (struct sockaddr *)&dst, sizeof(dst)))) {
 			perror("socket");
 			return 1;
 		}

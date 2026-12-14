@@ -793,6 +793,37 @@ def v6_run(secs: int, streams: int, onlink: bool, dst: str | None = None, revers
     return 0
 
 
+# ---- IPv4 far-to-far through the ASIC (same shape as the v6 pair; #250) -------------------------
+V4 = {LAN_VID: (SW_LAN, H_LAN, NS_LAN, "10.99.11.5", "10.99.11.0/24"),
+      WAN_VID: (SW_WAN, H_WAN, NS_WAN, "10.99.22.5", "10.99.22.0/24")}
+
+
+def v4_setup() -> int:
+    """Gateway-routed v4 (far /24 behind each host) -> ASIC forwarding, same as v6_setup."""
+    sw("; ".join(f"ip route replace {farnet} via {hip} dev {svi(vid)}" for vid, (_, hip, _, _, farnet) in V4.items()))
+    for vid, (svi4, hip, ns, far, farnet) in V4.items():
+        host(["ip", "-n", ns, "addr", "replace", f"{far}/32", "dev", f"{HOST_NIC}.{vid}"])
+        host(["ip", "-n", ns, "route", "replace", "default", "via", svi4])
+    r = host_run(["ip", "netns", "exec", NS_LAN, "ping", "-c", "3", "-W", "1", "-I", V4[LAN_VID][3], V4[WAN_VID][3]],
+                 check=False, timeout=10)
+    log(f"v4 ping far->far: {'OK' if r.returncode == 0 else 'FAIL'}")
+    log(sw("grep -E '10.99.(11|22)' /sys/kernel/debug/realtek_otto_l3/routes; true"))
+    return 0 if r.returncode == 0 else 1
+
+
+def v4_run(secs: int, streams: int, reverse: bool) -> int:
+    sw("echo 1 > /sys/kernel/debug/realtek_otto_l3/clear_route_hits; true")
+    a = snap()
+    res = iperf(NS_WAN, V4[WAN_VID][3], NS_LAN, secs, streams, reverse, None, None, src_ip=V4[LAN_VID][3])
+    b = snap()
+    if "error" in res:
+        log(f"iperf3 error: {res['error']}")
+        return 1
+    summarize(f"v4-far-tcp-P{streams}-{secs}s{'-R' if reverse else ''}", res, a, b, None)
+    log(sw("grep -E '10.99.(11|22)' /sys/kernel/debug/realtek_otto_l3/routes; true"))
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -837,6 +868,11 @@ def main() -> int:
     v.add_argument("--onlink", action="store_true", help="host-to-host on-link (expect CPU trap)")
     v.add_argument("--dst", default=None, help="far v6 address on natwan (e.g. one behind 2000::/3)")
     v.add_argument("--reverse", action="store_true")
+    sub.add_parser("v4-setup")
+    v4 = sub.add_parser("v4-run")
+    v4.add_argument("--secs", type=int, default=10)
+    v4.add_argument("-P", type=int, default=4)
+    v4.add_argument("--reverse", action="store_true")
     sub.add_parser("status")
     t = sub.add_parser("teardown")
     t.add_argument("--generator-only", action="store_true", help="remove idle generator benchmark namespaces without touching the switch")
@@ -868,6 +904,10 @@ def main() -> int:
         return v6_setup()
     if a.cmd == "v6-run":
         return v6_run(a.secs, a.P, a.onlink, a.dst, a.reverse)
+    if a.cmd == "v4-setup":
+        return v4_setup()
+    if a.cmd == "v4-run":
+        return v4_run(a.secs, a.P, a.reverse)
     if a.cmd == "offload":
         return offload(a.onlink, a.default_v4, a.default_v6)
     if a.cmd == "dflt-setup":

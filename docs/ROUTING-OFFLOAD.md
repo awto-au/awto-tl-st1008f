@@ -353,6 +353,40 @@ Read-only, from docs and the driver source (no hardware, 2026-12-13).
 - #250 comparison: no ~3.4 Gbit/s v6 cap with tag alone. v6 tagged routes at line rate at every size (8.4 Mfps-class at 128 B, 64-1500 B), same as v4 and untagged. The cap is not "VLAN tag on ingress"; remaining differences on the #250 path: ingress lan1 (10G copper SFP-T, host NIC), real TCP/UDP flows through a netns, egress to woomera over lan6, and the kernel v6 neighbour/route state. Not reproduced here.
 - Not tested: 9000 B (SPG length max 1518, shared 1536 B egress MTU); sw1 lan2 ingress read after the restart matches sw2 lan3 egress, so the MIB survives a network restart.
 
+## #250 isolated: selwyn NIC IPv6 TCP with scatter-gather, not the ASIC (2026-12-15, #250)
+- Tools: `scripts/lan1_bounce.py` (UDP, hardware counters; log `tmp/logs/lan1_bounce.log`, rows `lan1_bounce.jsonl`), `scripts/v6_tcp_isolate.py` (TCP one-factor sweep; log `tmp/logs/v6_tcp_isolate.log`), `nat_bench.py v4-setup/v4-run` (v4 twin of `v6-setup`/`v6-run`), `scripts/tools/udpblast.c` now takes v6 (+ sport base, hop limit). No woomera.
+- UDP path (`lan1_bounce.py`): selwyn RTL8127 (`enp7s0`, netns `bncl`, VLAN 991 sub-if or macvlan untagged, `udpblast`, N processes = N flows) -> sw2 lan1 -> ASIC route (`10.98.1.0/24`, `fd98:1::/64` via a permanent neighbour, static FDB on lan7) -> sw2 lan7 -> sw1 lan8. Sink = static FDB entry for the next-hop MAC on sw1 lan8 (egress = ingress port: ASIC drops). Counts = port MIBs (sw2 lan1 in, lan7 out, CPU port 28; sw1 lan8 in, sw1 eth0 rx) sampled above idle. pktgen is not in the Fedora kernel (no `pktgen.ko`).
+- Result (2026-12-15T06:46-06:51, 3.5 s per case, sw2 lan1 10G, no pause frames): out = in = sw1 lan8 in within ~0.01 %, CPU port 0, sw1 CPU flat, drop counters 0. All of v4/v6 x untagged/VID 991 x 128/512/1500 B IP x 1/4 flows route in the ASIC with no loss. The sender is NIC-limited at 0.64-0.82 Mpps (same with 4 processes), so 1500 B reached 8.0-8.8 Gbit L2, 128 B 0.9 Gbit; the ASIC never limited.
+
+| Family | IP B | Flows | out lan7 kpps | L2 Gbit |
+|---|---|---|---|---|
+| v6 tag 991 | 1500 | 4 | 723 | 8.78 |
+| v6 tag 991 | 1500 | 1 | 684 | 8.31 |
+| v6 untag | 1500 | 4 | 709 | 8.59 |
+| v6 untag | 1500 | 1 | 700 | 8.47 |
+| v4 tag 991 | 1500 | 4 | 685 | 8.32 |
+| v4 tag 991 | 1500 | 1 | 684 | 8.30 |
+| v4 untag | 1500 | 1 | 663 | 8.03 |
+| v6 tag 991 / untag | 512 | 1 / 4 | 734-775 | 3.11-3.28 |
+| v6 tag 991 / untag | 128 | 1 / 4 | 769-816 | 0.87-0.95 |
+
+- Not in the table: 4 v4 cases (untag 1500 x4, tag 128 x1/x4, tag 512 x1) ran while another session sent through the same NIC (host rx 0.1-5.9 M frames, lan1 in > lan7 out by 8.6k-430k); their lan7 rate is still 0.64-0.79 Mpps.
+- TCP reproduction without woomera: `NAT_SW_PORT=lan1 nat_bench.py setup; mode route; v6-setup; v4-setup` (ingress lan1 VID 991, egress lan1 VID 992, far prefixes `fd99:11::/64` -> `fd99:22::/64`, `10.99.11.0/24` -> `10.99.22.0/24`, both `fwd` rows, eth0 ~12 pps = no CPU), selwyn is sender and sink, iperf3 6 s:
+
+| Case | Mbit/s |
+|---|---|
+| v4 TCP P1 / P4 | 9377 |
+| v6 TCP P1 / P4 / reverse | 3324 / 3329 / 3323 |
+| v6 TCP, `sg off` | 5762 |
+| v4 TCP, `sg off` | 5875 |
+| v6 TCP with `tso`, `gso`, `gro`, `rx`, `tx`, rx/tx vlan offload off, flow label off, TSQ 16 MB, BBR, Reno | 3172-3326 |
+| v6 UDP (iperf3 -u, single process) | 5812 (v4: 5943), loss 0.07 % |
+
+- Reproduced: v6 TCP caps at 3.32-3.33 Gbit/s (same as #250 3.38), v4 9.38; unchanged by streams (1/4), direction, MTU, congestion control, flow label, TSQ. No retransmits, no reordering, no ASIC drops: sw2 lan1 in = lan1 out = 298 kpps; the sender is paced by something at 1.8 ms RTT with a standing queue.
+- Isolating factor: scatter-gather on the selwyn NIC (r8169, RTL8127 firmware `rtl8127a-1_0.0.5`). `ethtool -K enp7s0 sg off` lifts v6 TCP from 3.3 to 5.8 Gbit through the same ASIC path (the ASIC routes it at >= 5.8, so it is not the cap); with `sg off` v4 drops to 5.9 (CPU copy cost), so sg is the v6-only limiter on the TX path. `tso off`/`gso off` alone do not help (still sg frags). v6 UDP through the same NIC is not capped. This fits the #250 data: only the selwyn TX direction (forward v6 TCP) is slow; selwyn as receiver (reverse v6 9.27) and v4 (9.40) are fine.
+- Conclusion: the ~3.4 Gbit v6 cap is selwyn's NIC/driver TX path for IPv6 TCP with scatter-gather, not sw2's ASIC routing, tag, size, egress port or neighbour state. Open: which r8169 TX path (v6 TCP + frags) paces it; whether the real woomera run changes with `sg off` (not run, woomera belongs to another session).
+- Flow control: sw2 lan1 and selwyn negotiate pause (rx/tx on). Pause counters stayed 0 in every v6 run (v4: 1 pause frame once). Switching selwyn's pause off (`ethtool -A`) renegotiates the 10G link for several seconds and netifd then drops the VIDs on lan1 (re-add with `bridge vlan add`); not used further.
+
 ## Pending
 
 - True all-port routed test (ingress ≠ egress port, #22) needs a clean **second 10G endpoint** — host has one 10G SFP+ (single-port ConnectX), twin is SFP+-only.
