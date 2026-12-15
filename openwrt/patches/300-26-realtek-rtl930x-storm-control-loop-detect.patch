@@ -8,6 +8,7 @@ Subject: [PATCH] net: dsa: rtl83xx: RTL930x storm control defaults + loop detect
 - Loop detection: RLDP trap to CPU; every loop_period_ms (100) a probe (ethertype 0x8899, RLDP proto, boot nonce)
   out of each forwarding bridge port. One back on a forwarding port of the same bridge = loop:
   MAC TX/RX of the higher port off for loop_recover_s (60), carrier dropped, dev_warn;
+  Shut ports are re-cleared every probe tick; no probes on a bridge while one of its ports is shut.
   3 s probe holdoff after the port re-opens (#240, RSTP gets its first BPDU). Params loop_detect, loop_period_ms (20..5000), loop_recover_s.
 - Storm EXCEED flags polled every 1 s: dev_warn on start, dev_info on end, seconds per port/type.
 - debugfs rtl838x/storm: state + counters; write "<bc> <mc> <uc>", "loop on|off", "unshut".
@@ -67,7 +68,7 @@ new file mode 100644
 index 000000000000..0103a099f5d2
 --- /dev/null
 +++ b/drivers/net/dsa/rtl_otto/otto_storm.c
-@@ -0,0 +1,438 @@
+@@ -0,0 +1,451 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * RTL930x storm control defaults + software loop detection (awto-tl-st1008f #111).
@@ -123,7 +124,7 @@ index 000000000000..0103a099f5d2
 +
 +#define LOOP_PERIOD_MIN_MS	20
 +#define LOOP_PERIOD_MAX_MS	5000
-+#define SLOW_PERIOD_MS	1000	/* storm-flag poll, shut re-clear, recover countdown */
++#define SLOW_PERIOD_MS	1000	/* storm-flag poll, recover countdown */
 +#define PROBE_LEN	60	/* minimum frame without FCS */
 +#define NPORTS		29
 +/* After a port re-opens: no probes on it, returned probes ignored, so RSTP gets its first BPDU
@@ -176,6 +177,20 @@ index 000000000000..0103a099f5d2
 +static bool holding(struct rtldsa_storm *s, int port)
 +{
 +	return s->hold_until[port] && time_before(jiffies, s->hold_until[port]);
++}
++
++/* a shut port cut the loop: no probes on its bridge until it recovers (unmetered probes would circulate in re-open windows) */
++static bool bridge_has_shut(struct rtldsa_storm *s, struct net_device *br)
++{
++	struct dsa_port *dp;
++	int q;
++
++	for (q = 0; q < NPORTS; q++) {
++		dp = storm_dp(s, q);
++		if (dp && READ_ONCE(s->shut_until[q]) && dsa_port_bridge_dev_get(dp) == br)
++			return true;
++	}
++	return false;
 +}
 +
 +static bool link_up(int port)
@@ -294,6 +309,7 @@ index 000000000000..0103a099f5d2
 +	struct rtldsa_storm *s = container_of(to_delayed_work(w), struct rtldsa_storm, work);
 +	struct dsa_port *dp;
 +	bool retry, slow = time_after_eq(jiffies, s->slow_at);
++	struct net_device *br;
 +	int p;
 +
 +	if (slow) {
@@ -305,24 +321,22 @@ index 000000000000..0103a099f5d2
 +		dp = storm_dp(s, p);
 +		if (!dp || !dp->user)
 +			continue;
-+		retry = false;
-+		if (slow) {
-+			spin_lock_bh(&s->lock);
-+			retry = s->shut_until[p] && time_after(jiffies, s->shut_until[p]);
-+			if (retry)
-+				s->shut_until[p] = 0;
-+			if (s->shut_until[p])
-+				port_shut(s, p, true);	/* phylink link_up sets TX/RX again after a flap */
-+			else if (retry && link_up(p))
-+				port_shut(s, p, false);
-+			else if (retry)
-+				s->carrier_off[p] = false;	/* link gone: phylink raises carrier on link up */
-+			spin_unlock_bh(&s->lock);
-+		}
++		spin_lock_bh(&s->lock);
++		retry = slow && s->shut_until[p] && time_after(jiffies, s->shut_until[p]);
++		if (retry)
++			s->shut_until[p] = 0;
++		if (s->shut_until[p])
++			port_shut(s, p, true);	/* every probe tick: phylink link_up sets TX/RX again after a flap */
++		else if (retry && link_up(p))
++			port_shut(s, p, false);
++		else if (retry)
++			s->carrier_off[p] = false;	/* link gone: phylink raises carrier on link up */
++		spin_unlock_bh(&s->lock);
 +		if (retry)
 +			dev_info(s->priv->dev, "loop: %s back up after %u s, probing again\n", pname(s, p),
 +				 loop_recover_s);
-+		if (s->on && !s->shut_until[p] && !holding(s, p) && fwd_bridge(dp) &&
++		br = fwd_bridge(dp);
++		if (s->on && !s->shut_until[p] && !holding(s, p) && br && !bridge_has_shut(s, br) &&
 +		    netif_running(dp->user) && netif_carrier_ok(dp->user))
 +			probe_send(s, p, dp->user);
 +	}
