@@ -1,0 +1,49 @@
+diff --git a/drivers/net/ethernet/realtek/r8169_main.c b/drivers/net/ethernet/realtek/r8169_main.c
+index 62f34c7d2873..01d4e81c888f 100644
+--- a/drivers/net/ethernet/realtek/r8169_main.c
++++ b/drivers/net/ethernet/realtek/r8169_main.c
+@@ -3989,13 +3989,34 @@ static void rtl_hw_start_8126a(struct rtl8169_private *tp)
+ 	rtl_hw_start_8125_common(tp);
+ }
+ 
++static unsigned int exp;
++module_param(exp, uint, 0644);
++static unsigned int v3 = 1;
++module_param(v3, uint, 0644);
++static unsigned int tso_size;
++module_param(tso_size, uint, 0644);
++static unsigned int tso_segs;
++module_param(tso_segs, uint, 0644);
++
+ static void rtl_hw_start_8127a(struct rtl8169_private *tp)
+ {
+ 	rtl_set_def_aspm_entry_latency(tp);
+ 	rtl_hw_start_8125_common(tp);
+ 
+ 	/* TX descriptor format V3 (see rtl8169_tso_csum_v3()) */
+-	r8168_mac_ocp_modify(tp, 0xeb58, 0x0003, 0x0002);
++	r8168_mac_ocp_modify(tp, 0xeb58, 0x0003, v3 ? 0x0002 : 0x0000);
++	if (exp & 1)
++		RTL_W8(tp, 0x57, 0x10);
++	if (exp & 2)
++		r8168_mac_ocp_modify(tp, 0xe052, 0x0008, 0x0000);
++	if (exp & 4)
++		r8168_mac_ocp_modify(tp, 0xe0c0, 0x4f0f, 0x4400);
++	if (exp & 8)
++		r8168_mac_ocp_modify(tp, 0xe0c0, 0x4f0f, 0x4000);
++	if (tso_size)
++		netif_set_tso_max_size(tp->dev, tso_size);
++	if (tso_segs)
++		netif_set_tso_max_segs(tp->dev, tso_segs);
+ }
+ 
+ static void rtl_hw_config(struct rtl8169_private *tp)
+@@ -4644,7 +4665,7 @@ static netdev_tx_t rtl8169_start_xmit(struct sk_buff *skb,
+ 
+ 	if (!rtl_chip_supports_csum_v2(tp))
+ 		rtl8169_tso_csum_v1(skb, opts);
+-	else if (tp->mac_version == RTL_GIGA_MAC_VER_80) {
++	else if (tp->mac_version == RTL_GIGA_MAC_VER_80 && v3) {
+ 		if (!rtl8169_tso_csum_v3(tp, skb, opts))
+ 			goto err_dma_0;
+ 	} else if (!rtl8169_tso_csum_v2(tp, skb, opts))

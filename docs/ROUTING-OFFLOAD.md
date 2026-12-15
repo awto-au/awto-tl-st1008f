@@ -387,15 +387,36 @@ Read-only, from docs and the driver source (no hardware, 2026-12-13).
 - Conclusion: the ~3.4 Gbit v6 cap is selwyn's NIC/driver TX path for IPv6 TCP with scatter-gather, not sw2's ASIC routing, tag, size, egress port or neighbour state. Open: which r8169 TX path (v6 TCP + frags) paces it; whether the real woomera run changes with `sg off` (not run, woomera belongs to another session).
 - Flow control: sw2 lan1 and selwyn negotiate pause (rx/tx on). Pause counters stayed 0 in every v6 run (v4: 1 pause frame once). Switching selwyn's pause off (`ethtool -A`) renegotiates the 10G link for several seconds and netifd then drops the VIDs on lan1 (re-add with `bridge vlan add`); not used further.
 
-### #250 driver comparison (2026-12-15, selwyn kernel 7.3.8-300.fc45, `scripts/r8169_v3_test.py`)
+### #250 driver comparison and bisect (2026-12-15, selwyn kernel 7.3.8-300.fc45, `scripts/r8169_v3_*.py`)
 
-- Drivers tried on enp7s0 (07:00.0 only), same nat_bench lan1 route path: stock r8169; patched r8169 (`tools/r8169-rtl8127/`, TX descriptor V3 as the vendor driver); Realtek `r8127` 11.017.02 (`/vendors/realtek/r8127-11.017.02-openwrt/`).
-- Fresh boot, stock r8169: v6 P1 3330 Mbit/s, `tx-tcp6-segmentation off` 3323, `tso off` 3330, `sg off` 5737 (`features` phase). TSO is not the limiter: csum-only and software-GSO v6 skbs with SG are equally capped.
-- Patched r8169 (V3 mode + V3 encoding), first load after stock: v6 P1 3303, v6 P4 3300, v4 P1 8975, v4 P4 9377. The V3 encoding does not lift the v6 cap.
-- Vendor r8127 (sg on, tso on): v6 P1 9245, P4 9245, reverse 9244; v4 P1 9363, P4 9376; `sg off` v6 9224. The vendor driver has no cap, so something else in its init or TX path matters.
-- MAC OCP 0xEB58 (TX descriptor format) survives rmmod and FLR; stock r8169 clears only bit 0. After the V3 or vendor driver, stock r8169 runs V3 mode with legacy descriptors: v4 TCP 5-50 Mbit/s with hundreds of retransmits. Reboot or `0002-*.patch` clears it.
-- After the first driver reloads the 3.33 cap no longer reproduces on stock (v6 P1 6.0-8.7 Gbit, retransmits 25-100, v4 7-9 Gbit). Cause not isolated (link renegotiation with sw2 lan1 or leftover vendor register state); the original cap needs a fresh boot to re-test.
-- Untested vendor-vs-mainline init differences: TDFNR (0x57) = 0x10, MAC OCP 0xD430 (0x45F vs 0x47F; the 0x45F write dropped the link), 0xE052 bit 3, 0xE0C0 (0x4400/0x4000 vs 0x4403), multi-queue TX (0xE63E), TX ring 1024 vs 256, TSO max 256000/256 segs vs 64000/64.
+- Setup: selwyn NIC -> sw2 lan1 VLAN 991 -> ASIC route -> lan1 VLAN 992 -> selwyn (nat_bench route), iperf3 6 s P1, retransmits in the log. Driver swaps on 07:00.0 only (driver_override + per-device bind; r8169 also drives enp5s0, never unloaded).
+- Original cap (fresh boot, stock r8169): v6 P1 3330 Mbit/s with 0 retransmits; `tx-tcp6-segmentation off` 3323, `tso off` 3330, `sg off` 5737; v4 9.4 Gbit.
+- Realtek `r8127` 11.017.02 on the same path (first load, sg on): v6 P1/P4 9245/9245, v4 9363/9376, v6 `sg off` 9224.
+- Patched r8169 (`tools/r8169-rtl8127/`, V3 TX descriptor): v6 P1 3303, v4 P1 8975 (first load). The V3 descriptor is not the fix.
+- After the first driver reloads the 3.3 cap is gone on every driver, stock included. Stock r8169 now: v6 P1 7.7-9.0 Gbit with 50-110 retransmits, v4 8.6-9.4; `sg off` is slower (6.2 v6). Spread between repeated identical points: 6.3-9.2 Gbit.
+- Measured points since (exp build, v6 P1 x3 Mbit/s; v4 P1 in brackets), baseline = stock behaviour (`v3=0`):
+
+| Point | v6 P1 x3 | v4 |
+|---|---|---|
+| baseline | 6827 7315 7905 | 8865 |
+| baseline repeat | 6489 6322 6537 | 8635 |
+| V3 descriptors | 6363 6403 6520 | 8637 |
+| TDFNR 0x57=0x10 | 6918 7409 8114 | 8814 |
+| MAC OCP 0xE0C0=0x4400 | 6985 6574 6461 | 9007 |
+| MAC OCP 0xE0C0=0x4000 | 7000 6299 6353 | 9045 |
+| V3 + TDFNR + E052 bit3 + E0C0 | 9164 7135 6497 | 8664 |
+| TSO max 256000/256 segs | 8617 8549 6671 | 7075 |
+| V3 + TSO max 256000/256 | 6601 6837 6591 | 8799 |
+| EEE off | 7930 7723 8256 | 8149 |
+| EEE tx-lpi 19 | 7404 7835 7134 | 8153 |
+| coalesce rx/tx usecs 0, frames 1 | 8406 8517 8838 | 9129 |
+| baseline, later (separate load) | 9056 8959 8767 | 9363 |
+
+- No single setting removed a cap that is no longer present; only interrupt coalescing 0 / frames 1 sits above the baseline spread (8.4-8.8 vs 6.3-7.9), the later baseline (8.8-9.1) overlaps it.
+- MAC OCP 0xE052 bit 3 clear alone stops traffic (iperf fails); 0xD430 = 0x45F drops the link. Not usable.
+- Config diff stock vs vendor (lspci -vvv, ethtool -c/-g/-k/-a/--show-eee, register dump, `tmp/dump/diff.txt`): PCIe config identical; vendor uses MSI-X with about 34 vectors (multi-queue RSS), TX/RX ring 1024 (stock 256), Tx LPI 19 us (stock 1), TxConfig bit 6 set (TX no-close, vendor module param `tx_no_close_enable`, default on).
+- Untested: vendor `tx_no_close_enable=0` (the vendor run failed on a sw2 ssh timeout), TX ring 1024 build (`r8169_v3_build.py --exp --txdesc=1024`), multi-queue/MSI-X, NAPI weight, TX no-close in r8169.
+- 0xEB58 (TX descriptor format) survives driver unbind and FLR; stock r8169 clears only bit 0. After V3 or vendor, stock runs V3 mode with legacy descriptors (v4 5-50 Mbit/s). `scripts/r8169_v3_test.py` restore clears it through the exp build; `0002-*.patch` fixes it in the driver.
 
 ## Pending
 
