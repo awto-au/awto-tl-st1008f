@@ -152,3 +152,16 @@ Conditions: OpenWrt 6.18.55 local image with 300-26 (build after 99f92b9; UC def
   - Boot of sw2 (rc6w, slot a): `storm: lan5/lan7 broadcast over the limit` for 1 s at 39 s uptime (both inter-switch ports), no shut. sw1 was not booting (it ran rc6v).
     - dmesg: lan5 forwarding from 26.6 s; no port-state change 26.6-37.4 s (PHY bring-up of lan2/lan3 on the same boot, 31.6-37.3 s); then lan6/lan8/lan7 learning+forwarding at 37.5-37.8 s; lan7 back to blocking at 38.87 s. lan5 and lan7 both forwarding 37.82-38.87 s (1.05 s) = the storm window (ustpd timers expired during the gap, BPDUs processed afterwards).
     - Not inherent to RSTP: the usual handshake keeps one port blocking. Seen once in 3 sw2 boots on rc6w and 0 of 7 boots (sw2 x3, sw1 x4) on rc6x. Cause of the ~11 s gap not proven; no change applied, not allowlisted. Next occurrence: capture `bridge link` + ustpd state at 25-40 s.
+
+## 100 ms probe period: loop-test storm FAIL (2026-12-15, rc7g, #234)
+- Setup: sw2 rc7g (`loop_period_ms` 100), sw1 rc7f (1 s), `./dev.py loop-test --stp-off`. Logs `tmp/logs/loop-test-rc7g-sw2.out`, `-run1.out`, `-run3.out`; control rc7f on both: `tmp/logs/loop_test.log` (10:28), sw2 reflashed rc7f 11:52 `tmp/logs/loop-test-rc7f-sw2-run2.out`.
+- Result: rc7g 3 of 3 runs FAIL check d (phase 2 peak 330k-1.4M pps on the loop ports, 1 s mean 82k-550k vs ceiling 37.5k); rc7f/1 s on the same unit and cabling: peak 1.1k, PASS. Detection was fast in all runs (sw2 shut 0.07-0.09 s after the loop formed). Only the probe period differs.
+- Not a sampling artefact: `samples.txt` = netdev rx/tx_packets (port MIB), 4 Hz; the ring is closed in counters (sw2 lan7 rx = sw2 lan3 tx = sw1 lan2 rx, one direction); no meter flag (`storm_s` 0 on every port after the run).
+- Flood = the loop probes themselves: pcap on sw2 lan3/lan7 during phase 2 (`tmp/logs/loop_test/rc7g-pcap/`) is mostly ethertype 0x8899 broadcast with our probe source MACs (`02:93:03:4c:44:<port>`), hundreds in 3 s against ~30 sent; they bypass the meters (`bypass rtkpkt 1`), so a ring of two forwarding ports keeps them alive.
+- Shut port does not stay shut: sw2 lan7 goes disabled -> blocking -> forwarding 0.2-0.6 s after the shut, repeatedly (carrier returns via phylink; the 1 s slow tick re-clears TX/RX only once a second). Bursts in the counters coincide with these open windows (run1: +82k at the 18.36 s re-open, +20k at 20.45 s). The 1 s control shows the same re-open pattern (`disabled` each 1.04 s) but sends 1 probe/s instead of 10/s, so almost nothing gets in per window.
+- Conclusion: 100 ms is not safe to flash on sw1 as is. Detection speed is fine; the open windows + probes at 10/s per port let unmetered probes circulate.
+- Not caused by: sampling, 32-bit MIB wrap (values < 2^31), the fresh reboot. lan5 d2 WARN (30.6 s not forwarding) is identical on rc7f and rc7g on a fresh boot: not the image.
+- Proposed fix (untested, needs a build, tag rc7h) in `storm_work()`:
+  1. Re-clear shut ports on every tick (`period_ms`), not only on the 1 s slow tick: open window <= 100 ms.
+  2. While a port of the bridge is shut, send no probes on its forwarding siblings (the loop is already cut; probing resumes on recovery/holdoff).
+  3. Re-test: `loop-test --stp-off` x3 on rc7h sw2 (sw1 stays rc7f); pass = check d peak <= 37.5k.
