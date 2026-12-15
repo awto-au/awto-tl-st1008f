@@ -107,6 +107,7 @@ wait_ep $((S+B-3))
 L SETUP
 ip link add $BR type bridge forward_delay 400 hello_time 100 max_age 600 vlan_filtering 0 mcast_snooping 0 stp_state 0
 echo 1 >/proc/sys/net/ipv6/conf/$BR/disable_ipv6
+for p in $PA $PB; do echo 1 >/proc/sys/net/ipv6/conf/$p/disable_ipv6; done   # port MLD reports (SA = port MAC) flood round the loop = kernel "own address as source" warnings
 ubus call ustp add_bridge '{"name":"'$BR'","proto":"rstp","forward_delay":4,"hello_time":1,"max_age":6,"ageing_time":300,"priority":8}' >>$D/ev.log 2>&1
 ip link set $PB master $BR
 [ $COLD = 1 ] && ip link set $PA master $BR
@@ -175,7 +176,7 @@ for p in @@PA@@ @@PB@@; do ip link set $p nomaster 2>/dev/null; done
 ip link del $BR 2>/dev/null
 echo unshut >@@DBG@@ 2>/dev/null
 for p in @@MASTERED@@; do ip link set $p master switch 2>/dev/null; done
-for p in @@PA@@ @@PB@@; do ip link set $p up 2>/dev/null; done
+for p in @@PA@@ @@PB@@; do echo 0 >/proc/sys/net/ipv6/conf/$p/disable_ipv6; ip link set $p up 2>/dev/null; done
 ip -4 addr show dev switch.1 | grep -q "@@MGMT@@" || { echo "mgmt address missing: network restart" >>$D/revert.log; /etc/init.d/network restart >/dev/null 2>&1; }
 echo "$(date +%s) revert done" >>$D/revert.log
 """
@@ -827,7 +828,7 @@ def main() -> int:
         mine = set(UNITS[n][1])
         port_of = _port_of
         new = {k: v for k, v in new.items() if "loop_test marker" not in k[1]}
-        expected = {k: v for k, v in new.items() if re.search(r"loop:|storm:|own address as source", k[1])}
+        expected = {k: v for k, v in new.items() if re.search(r"loop:|storm:|own address as source|net_ratelimit: \d+ callbacks suppressed", k[1])}  # phase 2 loop: the kernel rate-limits its own-address warning; the summary line is the same expected event
         sfpw = {k: v for k, v in new.items() if "SFP watch" in k[1] and port_of(k[1]) in mine}
         unrelated = {k: v for k, v in new.items() if k not in expected and k not in sfpw and port_of(k[1]) not in mine and port_of(k[1])}
         other = {k: v for k, v in new.items() if k not in expected and k not in sfpw and k not in unrelated}
