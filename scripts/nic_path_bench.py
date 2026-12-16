@@ -44,9 +44,22 @@ def log(msg: str) -> None:
         fh.write(line + "\n")
 
 
-def boot(ramload: bool = True) -> int:
+NETBOOT_TURBO = "cpu=1350,ddr=662,lx=306,sram=500"  # bench clock picks (docs/CLOCKS.md)
+
+
+def boot(ramload: bool = True, netboot: str | None = None) -> int:
     from st1008_ramload import Console
-    if ramload:
+    if netboot:
+        # no UART/relay: ssh reboot -> our U-Boot's UDP window -> TFTP -> bootm; the image's /init does port-up
+        # (ST1008F_CHAIN_PORTUP baked in). prompt <= 90 s + TFTP ~10 s + boot <= 90 s; 300 s names a hang
+        r = subprocess.run([sys.executable, str(ROOT / "scripts/uboot_netboot.py"), netboot, "--reboot", "ssh",
+                            "--turbo", NETBOOT_TURBO, "--ip", BENCH_IP], timeout=300)
+        from st1008_ramload import ensure_server_ip
+        ensure_server_ip()  # the server NIC's link flaps at the unit's reset; NetworkManager drops the .25.30 alias
+        if r.returncode:
+            log(f"netboot failed rc={r.returncode}")
+            return r.returncode
+    elif ramload:
         # power cycle + rtk network on + 2 TFTPs + boot, ~25 s measured; 300 s names a hang
         r = subprocess.run([sys.executable, str(ROOT / "scripts/st1008_ramload.py"), "uboot-mainline",
                             "--then", "mainline-kernel", "--cage", "1",
@@ -76,11 +89,13 @@ def boot(ramload: bool = True) -> int:
             time.sleep(2)  # retry interval: one SSH ConnectTimeout is 5 s
     # setup's own ping fails until a mode gives natwan a way back; status after mode is the check.
     # each = a few ssh + host netns cmds, < 15 s; 60 s names a hang
+    if netboot:
+        nat_bench.sw("ip route add default via 192.168.25.254 2>/dev/null; true", tmo=8)
     for args, must in ((["setup"], False), (["mode", "nat-ft"], True), (["status"], True)):
         if subprocess.run([sys.executable, str(ROOT / "scripts/nat_bench.py"), *args], timeout=60).returncode and must:
             return 1
     from st1008_ramload import relay_check
-    if relay_check() == 3:  # relay rebooted during boot (#84): board lost power
+    if not netboot and relay_check() == 3:  # relay rebooted during boot (#84): board lost power
         log("boot: relay rebooted -> board was unpowered; rerun boot")
         return 1
     log("boot: ready (nat-ft)")
@@ -146,6 +161,7 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("boot")
     b.add_argument("--no-ramload", action="store_true", help="kernel already up with port-up done")
+    b.add_argument("--netboot", metavar="IMAGE", help="std-magic image in tmp/tftp via uboot_netboot.py (no UART, no relay)")
     r = sub.add_parser("run")
     r.add_argument("--tag", required=True)
     r.add_argument("--runs", type=int, default=3)
@@ -154,7 +170,7 @@ def main() -> int:
     t.add_argument("tags", nargs="*")
     a = ap.parse_args()
     if a.cmd == "boot":
-        return boot(not a.no_ramload)
+        return boot(not a.no_ramload, a.netboot)
     if a.cmd == "run":
         return run(a.tag, a.runs, a.only)
     return table(a.tags)

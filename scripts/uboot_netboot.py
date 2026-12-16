@@ -186,13 +186,19 @@ def main() -> int:
         t0 = time.monotonic()
         last = [0.0]
 
+        alias_t = [0.0]
+
         def esc():
             now = time.monotonic()
+            if now - alias_t[0] >= 1.0:  # the server NIC's link flaps at the unit's reset and NetworkManager drops the alias; local query ~5 ms
+                ensure_host_ip()
+                alias_t[0] = now
             if now - last[0] >= ESC_PERIOD_S:
                 send(sock, UBOOT_IP, "\x1b")
                 last[0] = now
         if not wire.wait(re.escape(PROMPT), PROMPT_CAP_S, 0, on_poll=esc):
             seen = wire.text()
+            log(f"netconsole tail: {seen[-800:]!r}")
             raise SystemExit(f"no U-Boot prompt in {PROMPT_CAP_S} s; netconsole output seen: {len(seen)} B "
                              f"({'window up, ESC not accepted: stdin nc?' if seen.strip() else 'nothing: slider not in M2, or no link on cage 1'})")
         log(f"prompt after {time.monotonic() - t0:.1f} s")

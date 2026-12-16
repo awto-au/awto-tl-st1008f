@@ -38,7 +38,7 @@ diff --git a/drivers/dma/rtl9300-gdma.c b/drivers/dma/rtl9300-gdma.c
 new file mode 100644
 --- /dev/null
 +++ b/drivers/dma/rtl9300-gdma.c
-@@ -0,0 +1,324 @@
+@@ -0,0 +1,325 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Realtek RTL9300 GDMA block as a dmaengine memcpy provider (one channel per block).
@@ -51,6 +51,7 @@ new file mode 100644
 +#include <linux/bitfield.h>
 +#include <linux/dmaengine.h>
 +#include <linux/dma-mapping.h>
++#include <linux/interrupt.h>
 +#include <linux/io.h>
 +#include <linux/kthread.h>
 +#include <linux/module.h>

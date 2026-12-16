@@ -132,11 +132,16 @@ def check_fragments(config: Path, fragments: list[Path]) -> list[str]:
     return [f"{ln}  (got {have.get(k, 'not set')})" for k, (v, ln) in want.items() if have.get(k) != v]
 
 
+# compiler-flag variants for A/B builds (#27); config-only variants are mainline/st1008f-v2-<name>.config
+VARIANT_KCFLAGS = {"tune34kc": "-mtune=34kc", "tune24kc": "-mtune=24kc"}
+
+
 def out_dir(no_highmem: bool, up: bool, lat: bool = False, bench: bool = False, clean: bool = False,
-            owrt: bool = False, owrt_bb: bool = False) -> Path:
+            owrt: bool = False, owrt_bb: bool = False, variant: str = "") -> Path:
     return ROOT / (f"tmp/build-mips-{kernel_base.selected()}"
                    + ("-nohighmem" if no_highmem else "") + ("-up" if up else "") + ("-lat" if lat else "")
-                   + ("-bench" if bench else "") + ("-clean" if clean else "") + ("-owrt3" if owrt_bb else "-owrt" if owrt else ""))
+                   + ("-bench" if bench else "") + ("-clean" if clean else "") + ("-owrt3" if owrt_bb else "-owrt" if owrt else "")
+                   + (f"-{variant}" if variant else ""))
 
 
 def run(cmd, cwd):
@@ -157,6 +162,9 @@ def main():
     ap.add_argument("--dtb-only", action="store_true")
     ap.add_argument("--apply-only", action="store_true", help="copy + patch the tree, no config/build")
     ap.add_argument("--out", default=None, help="default: out_dir() from the flags")
+    ap.add_argument("--variant", default="",
+                    help="A/B variant NAME (#27): own out dir, merges mainline/st1008f-v2-NAME.config last if present, "
+                         "KCFLAGS from VARIANT_KCFLAGS")
     ap.add_argument("--up", action="store_true", help="merge mainline/st1008f-v2-up.config (one VPE; A/B, #16)")
     ap.add_argument("--no-highmem", action="store_true",
                     help="merge mainline/st1008f-v2-nohighmem.config (256 MiB reference, #27)")
@@ -179,7 +187,7 @@ def main():
     a.owrt_userland = a.owrt_userland or a.owrt_busybox
     if a.owrt_userland and not a.bench:
         sys.exit("--owrt-userland needs --bench")
-    a.out = a.out or str(out_dir(a.no_highmem, a.up, a.latency, a.bench, a.clean, a.owrt_userland, a.owrt_busybox))
+    a.out = a.out or str(out_dir(a.no_highmem, a.up, a.latency, a.bench, a.clean, a.owrt_userland, a.owrt_busybox, a.variant))
     os.nice(19)  # owner: builds yield to interactive host work
     LOG.parent.mkdir(parents=True, exist_ok=True)
     LOG.write_text("")
@@ -199,6 +207,8 @@ def main():
         mk.write_text(mk.read_text() + line)
 
     base = ["make", "-C", str(tree), "ARCH=mips", f"CROSS_COMPILE={a.cross}", f"O={out}"]
+    if a.variant in VARIANT_KCFLAGS:
+        base.append(f"KCFLAGS={VARIANT_KCFLAGS[a.variant]}")
     if run(base + ["allnoconfig"], tree):
         sys.exit("allnoconfig failed, see log")
     frags = [ROOT / "mainline/st1008f-v2.config",
@@ -208,6 +218,7 @@ def main():
              *([ROOT / "mainline/st1008f-v2-bench.config"] if a.bench else []),
              *([ROOT / "mainline/st1008f-v2-clean.config"] if a.clean else []),
              *([ROOT / "mainline/st1008f-v2-clean-fw4.config"] if a.owrt_userland else []),
+             *([ROOT / f"mainline/st1008f-v2-{a.variant}.config"] if a.variant and (ROOT / f"mainline/st1008f-v2-{a.variant}.config").exists() else []),
              mainline_initramfs.build(bench=a.bench or None, owrt=a.owrt_userland, owrt_bb=a.owrt_busybox)]
     merge = tree / "scripts/kconfig/merge_config.sh"
     if run([str(merge), "-m", "-O", str(out), str(out / ".config"), *map(str, frags)], tree):
